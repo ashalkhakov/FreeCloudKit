@@ -1,0 +1,100 @@
+# FreeCloudKit on macOS: the framework and its tests, on Apple's Core Data
+# and ODataKit's frameworks.
+#
+#   make -f Makefile.apple          build/FreeCloudKit.framework, and
+#                                   build/fcl-serve, the server a container
+#                                   syncs with (Server/)
+#   make -f Makefile.apple check    the tests (xctest)
+#   make -f Makefile.apple clean
+#
+# ODataKit's frameworks come from .deps/, as XCFrameworks
+# (gnustep-release-actions' scripts/deps.sh apple fetches what
+# .github/pins.env names), or, built from its source, from the folder
+# ODATAKIT_PRODUCTS names:
+#
+#   make -f Makefile.apple check ODATAKIT_PRODUCTS=../ODataKit/build/DerivedData/Build/Products/Release
+
+BUILD = build
+DEPS ?= .deps
+CC = xcrun clang
+ARCHS ?= arm64 x86_64
+MACOSX_DEPLOYMENT_TARGET ?= 12.0
+
+ODATAKIT = ODataKit OTelKit ODataIncrementalStore HTTPServerKit ODataService ODataSync
+ifdef ODATAKIT_PRODUCTS
+ODATAKIT_DIRS = $(abspath $(ODATAKIT_PRODUCTS))
+ODATAKIT_HAS = $(ODATAKIT_PRODUCTS)/ODataSync.framework
+else
+ODATAKIT_DIRS = $(foreach f,$(ODATAKIT),$(abspath $(DEPS)/$(f).xcframework/macos-arm64_x86_64))
+ODATAKIT_HAS = $(DEPS)/ODataSync.xcframework
+endif
+comma = ,
+ODATAKIT_FLAGS = $(addprefix -F,$(ODATAKIT_DIRS))
+ODATAKIT_RPATHS = $(addprefix -Wl$(comma)-rpath$(comma),$(ODATAKIT_DIRS))
+ODATAKIT_LIBS = $(addprefix -framework ,$(ODATAKIT))
+
+FLAGS = $(addprefix -arch ,$(ARCHS)) -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET) -fobjc-arc -fblocks -g -O1 \
+	-Wall -Wno-unused-parameter
+SOURCE = Source/FreeCloudKit
+SOURCES = $(wildcard $(SOURCE)/*.m)
+HEADERS = $(wildcard $(SOURCE)/include/FreeCloudKit/*.h)
+FRAMEWORK = $(BUILD)/FreeCloudKit.framework
+SERVER = $(wildcard Server/*.m)
+TESTS = $(wildcard Tests/*.m)
+DEVELOPER := $(shell xcode-select -p)
+XCTEST_FRAMEWORKS = $(DEVELOPER)/Platforms/MacOSX.platform/Developer/Library/Frameworks
+XCTEST_LIBS = $(DEVELOPER)/Platforms/MacOSX.platform/Developer/usr/lib
+
+.PHONY: all deps test check clean
+all: $(FRAMEWORK) $(BUILD)/fcl-serve
+
+deps:
+	@test -d $(ODATAKIT_HAS) \
+	  || { echo "no ODataKit in $(ODATAKIT_HAS): gnustep-release-actions' scripts/deps.sh apple fetches what .github/pins.env names, or name its built frameworks' folder as ODATAKIT_PRODUCTS"; exit 1; }
+
+# A framework as Xcode lays one out: its headers by <FreeCloudKit/...>.
+# (<CloudKit/CloudKit.h> is Apple's here, and is not installed.)
+$(FRAMEWORK): $(SOURCES) $(HEADERS) $(wildcard $(SOURCE)/*.h) | deps
+	@rm -rf $@ && mkdir -p $@/Versions/A/Headers $@/Versions/A/Resources
+	cp $(HEADERS) $@/Versions/A/Headers/
+	printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>FreeCloudKit</string><key>CFBundleIdentifier</key><string>io.github.ashalkhakov.FreeCloudKit</string><key>CFBundleName</key><string>FreeCloudKit</string><key>CFBundlePackageType</key><string>FMWK</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>CFBundleVersion</key><string>1</string></dict></plist>\n' > $@/Versions/A/Resources/Info.plist
+	$(CC) $(FLAGS) -dynamiclib -I$(SOURCE)/include -I$(SOURCE) $(ODATAKIT_FLAGS) $(SOURCES) \
+	  $(ODATAKIT_LIBS) -framework CoreData -framework Foundation \
+	  -install_name @rpath/FreeCloudKit.framework/Versions/A/FreeCloudKit -o $@/Versions/A/FreeCloudKit || { rm -rf $@; exit 1; }
+	ln -s A $@/Versions/Current
+	ln -s Versions/Current/FreeCloudKit $@/FreeCloudKit
+	ln -s Versions/Current/Headers $@/Headers
+	ln -s Versions/Current/Resources $@/Resources
+
+# The server tool, over the framework beside it and ODataKit's where they
+# were found.
+$(BUILD)/fcl-serve: $(SERVER) $(wildcard Server/*.h) $(FRAMEWORK)
+	$(CC) $(FLAGS) -IServer -F$(BUILD) $(ODATAKIT_FLAGS) $(SERVER) \
+	  -framework FreeCloudKit $(ODATAKIT_LIBS) -framework CoreData -framework Foundation \
+	  -Wl,-rpath,@executable_path -Wl,-rpath,$(abspath $(BUILD)) $(ODATAKIT_RPATHS) -o $@
+
+# The server tests' model, compiled as an app's is (both its versions),
+# each time: a version's folder has a space in its name, which make cannot
+# depend on.
+.PHONY: $(BUILD)/Notes.momd
+$(BUILD)/Notes.momd:
+	@mkdir -p $(BUILD)
+	rm -rf $@ && xcrun momc $(abspath Tests/Notes.xcdatamodeld) $(abspath $@) >/dev/null
+
+$(BUILD)/FreeCloudKitTests.xctest: $(TESTS) $(wildcard Tests/*.h) $(FRAMEWORK)
+	@rm -rf $@ && mkdir -p $@/Contents/MacOS
+	printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>FreeCloudKitTests</string><key>CFBundleIdentifier</key><string>io.github.ashalkhakov.FreeCloudKitTests</string><key>CFBundlePackageType</key><string>BNDL</string></dict></plist>\n' > $@/Contents/Info.plist
+	$(CC) $(FLAGS) -bundle -ITests -F$(BUILD) $(ODATAKIT_FLAGS) $(TESTS) \
+	  -framework FreeCloudKit $(ODATAKIT_LIBS) -framework CoreData -framework Foundation \
+	  -Wl,-rpath,$(abspath $(BUILD)) $(ODATAKIT_RPATHS) \
+	  -F$(XCTEST_FRAMEWORKS) -framework XCTest -Wl,-rpath,$(XCTEST_FRAMEWORKS) -Wl,-rpath,$(XCTEST_LIBS) \
+	  -o $@/Contents/MacOS/FreeCloudKitTests || { rm -rf $@; exit 1; }
+
+test: $(BUILD)/FreeCloudKitTests.xctest $(BUILD)/fcl-serve $(BUILD)/Notes.momd
+	FREECLOUDKIT_SERVE=$(abspath $(BUILD)/fcl-serve) FREECLOUDKIT_TEST_MODEL=$(abspath $(BUILD)/Notes.momd) \
+	  xcrun xctest $(XCTEST_ARGS) $(BUILD)/FreeCloudKitTests.xctest
+
+check: test
+
+clean:
+	rm -rf $(BUILD)

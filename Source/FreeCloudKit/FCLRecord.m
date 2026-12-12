@@ -1,0 +1,372 @@
+// Copyright (C) 2026 FreeCloudKit contributors
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+#import "FCLInternal.h"
+
+NSString * const FCLRecordZoneDefaultName = @"_defaultZone";
+NSString * const FCLCurrentUserDefaultName = @"__defaultOwner__";
+NSString * const FCLCoreDataZoneName = @"com.apple.coredata.cloudkit.zone";
+
+@implementation FCLRecordZoneID
+
+- (instancetype)initWithZoneName:(NSString *)zoneName ownerName:(NSString *)ownerName
+{
+  self = [super init];
+  if (!self) return nil;
+  _zoneName = [zoneName copy];
+  _ownerName = [ownerName copy];
+  return self;
+}
+
++ (BOOL)supportsSecureCoding
+{
+  return YES;
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder
+{
+  NSString *zoneName = [coder decodeObjectOfClass:[NSString class] forKey:@"zoneName"];
+  NSString *ownerName = [coder decodeObjectOfClass:[NSString class] forKey:@"ownerName"];
+  if (!zoneName) return nil;
+  self = [super init];
+  if (!self) return nil;
+  _zoneName = [zoneName copy];
+  _ownerName = [ownerName ?: FCLCurrentUserDefaultName copy];
+  return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder
+{
+  [coder encodeObject:_zoneName forKey:@"zoneName"];
+  [coder encodeObject:_ownerName forKey:@"ownerName"];
+}
+
+- (id)copyWithZone:(NSZone *)zone
+{
+  return self;
+}
+
+- (BOOL)isEqual:(id)other
+{
+  return [other isKindOfClass:[FCLRecordZoneID class]] && [_zoneName isEqualToString:[other zoneName]] &&
+         [_ownerName isEqualToString:[other ownerName]];
+}
+
+- (NSUInteger)hash
+{
+  return _zoneName.hash ^ _ownerName.hash;
+}
+
+- (NSString *)description
+{
+  return [NSString stringWithFormat:@"<%@ %@:%@>", NSStringFromClass([self class]), _zoneName, _ownerName];
+}
+
+@end
+
+@implementation FCLRecordID
+
+@synthesize fcl_recordType = _fcl_recordType;
+
+- (instancetype)initWithRecordName:(NSString *)recordName
+{
+  return [self initWithRecordName:recordName
+                           zoneID:[[FCLRecordZoneID alloc] initWithZoneName:FCLRecordZoneDefaultName ownerName:FCLCurrentUserDefaultName]];
+}
+
+- (instancetype)initWithRecordName:(NSString *)recordName zoneID:(FCLRecordZoneID *)zoneID
+{
+  self = [super init];
+  if (!self) return nil;
+  _recordName = [recordName copy];
+  _zoneID = [zoneID copy];
+  return self;
+}
+
++ (BOOL)supportsSecureCoding
+{
+  return YES;
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder
+{
+  NSString *recordName = [coder decodeObjectOfClass:[NSString class] forKey:@"recordName"];
+  FCLRecordZoneID *zoneID = [coder decodeObjectOfClass:[FCLRecordZoneID class] forKey:@"zoneID"];
+  if (!recordName || !zoneID) return nil;
+  self = [super init];
+  if (!self) return nil;
+  _recordName = [recordName copy];
+  _zoneID = zoneID;
+  _fcl_recordType = [[coder decodeObjectOfClass:[NSString class] forKey:@"recordType"] copy];
+  return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder
+{
+  [coder encodeObject:_recordName forKey:@"recordName"];
+  [coder encodeObject:_zoneID forKey:@"zoneID"];
+  if (_fcl_recordType) [coder encodeObject:_fcl_recordType forKey:@"recordType"];
+}
+
++ (NSString *)fcl_recordNameNamedBy:(id)value
+{
+  if ([value isKindOfClass:[FCLReference class]]) return [(FCLReference *)value recordID].recordName;
+  if ([value isKindOfClass:[FCLRecordID class]]) return [(FCLRecordID *)value recordName];
+  if ([value isKindOfClass:[FCLRecord class]]) return [(FCLRecord *)value recordID].recordName;
+  if ([value isKindOfClass:[NSString class]]) return value;
+  return nil;
+}
+
+- (FCLRecordID *)fcl_IDOfType:(NSString *)recordType
+{
+  if (recordType ? [recordType isEqualToString:_fcl_recordType] : !_fcl_recordType) return self;
+  FCLRecordID *typed = [[FCLRecordID alloc] initWithRecordName:_recordName zoneID:_zoneID];
+  typed->_fcl_recordType = [recordType copy];
+  return typed;
+}
+
+- (id)copyWithZone:(NSZone *)zone
+{
+  return self;
+}
+
+- (BOOL)isEqual:(id)other
+{
+  return [other isKindOfClass:[FCLRecordID class]] && [_recordName isEqualToString:[other recordName]] && [_zoneID isEqual:[other zoneID]];
+}
+
+- (NSUInteger)hash
+{
+  return _recordName.hash ^ _zoneID.hash;
+}
+
+- (NSString *)description
+{
+  return [NSString stringWithFormat:@"<%@ %@ in %@>", NSStringFromClass([self class]), _recordName, _zoneID];
+}
+
+@end
+
+// What a field may hold, archived.
+static NSSet<Class> *FCLFieldClasses(void)
+{
+  return [NSSet setWithObjects:[NSDictionary class], [NSArray class], [NSString class], [NSNumber class], [NSDate class], [NSData class],
+                               [FCLReference class], [FCLRecordID class], nil];
+}
+
+@implementation FCLRecord {
+  NSMutableDictionary<NSString *, id> *_values;
+  NSMutableSet<NSString *> *_changed;
+  NSString *_etag;
+}
+
+- (instancetype)initWithRecordType:(NSString *)recordType
+{
+  return [self initWithRecordType:recordType recordID:[[FCLRecordID alloc] initWithRecordName:[NSUUID UUID].UUIDString]];
+}
+
+- (instancetype)initWithRecordType:(NSString *)recordType recordID:(FCLRecordID *)recordID
+{
+  self = [super init];
+  if (!self) return nil;
+  _recordType = [recordType copy];
+  // Its own ID knows the type, which a database then need not look for;
+  // the caller's is left as it was made.
+  _recordID = [recordID fcl_IDOfType:recordType];
+  _values = [NSMutableDictionary dictionary];
+  _changed = [NSMutableSet set];
+  return self;
+}
+
++ (BOOL)supportsSecureCoding
+{
+  return YES;
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder
+{
+  NSString *recordType = [coder decodeObjectOfClass:[NSString class] forKey:@"recordType"];
+  FCLRecordID *recordID = [coder decodeObjectOfClass:[FCLRecordID class] forKey:@"recordID"];
+  if (!recordType || !recordID) return nil;
+  self = [super init];
+  if (!self) return nil;
+  _recordType = [recordType copy];
+  _recordID = [recordID fcl_IDOfType:recordType];
+  _recordChangeTag = [[coder decodeObjectOfClass:[NSString class] forKey:@"changeTag"] copy];
+  _etag = [[coder decodeObjectOfClass:[NSString class] forKey:@"etag"] copy];
+  _modificationDate = [[coder decodeObjectOfClass:[NSDate class] forKey:@"modified"] copy];
+  NSDictionary *values = [coder decodeObjectOfClasses:FCLFieldClasses() forKey:@"values"];
+  NSArray *changed = [coder decodeObjectOfClasses:[NSSet setWithObjects:[NSArray class], [NSString class], nil] forKey:@"changed"];
+  _values = [NSMutableDictionary dictionaryWithDictionary:[values isKindOfClass:[NSDictionary class]] ? values : @{}];
+  _changed = [NSMutableSet setWithArray:[changed isKindOfClass:[NSArray class]] ? changed : @[]];
+  return self;
+}
+
+- (void)encodeSystemFieldsWithCoder:(NSCoder *)coder
+{
+  [coder encodeObject:_recordType forKey:@"recordType"];
+  [coder encodeObject:_recordID forKey:@"recordID"];
+  if (_recordChangeTag) [coder encodeObject:_recordChangeTag forKey:@"changeTag"];
+  if (_etag) [coder encodeObject:_etag forKey:@"etag"];
+  if (_modificationDate) [coder encodeObject:_modificationDate forKey:@"modified"];
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder
+{
+  [self encodeSystemFieldsWithCoder:coder];
+  [coder encodeObject:[_values copy] forKey:@"values"];
+  [coder encodeObject:_changed.allObjects forKey:@"changed"];
+}
+
+- (id)copyWithZone:(NSZone *)zone
+{
+  FCLRecord *copy = [[FCLRecord alloc] initWithRecordType:_recordType recordID:_recordID];
+  [copy->_values setDictionary:_values];
+  [copy->_changed setSet:_changed];
+  copy->_recordChangeTag = [_recordChangeTag copy];
+  copy->_etag = [_etag copy];
+  copy->_modificationDate = [_modificationDate copy];
+  return copy;
+}
+
+- (NSDate *)creationDate
+{
+  return nil;
+}
+
+#pragma mark What a container and a database know of it
+
+- (void)fcl_setRecordChangeTag:(NSString *)tag
+{
+  _recordChangeTag = [tag copy];
+}
+
+- (NSString *)fcl_ETag
+{
+  return _etag;
+}
+
+- (void)fcl_takeValue:(id)value forKey:(NSString *)key
+{
+  if (value) _values[key] = value;
+  else [_values removeObjectForKey:key];
+}
+
+- (NSSet<NSString *> *)fcl_namesReferredTo
+{
+  NSMutableSet<NSString *> *names = [NSMutableSet set];
+  for (NSString *key in [self allKeys]) {
+    NSString *name = [FCLRecordID fcl_recordNameNamedBy:self[key]];
+    if (name) [names addObject:name];
+  }
+  return names;
+}
+
+- (void)fcl_isAtService:(NSString *)etag modified:(NSDate *)modified
+{
+  _etag = [etag copy];
+  _recordChangeTag = [etag copy];
+  if (modified) _modificationDate = [modified copy];
+  [_changed removeAllObjects];
+}
+
+#pragma mark Fields
+
+- (id)objectForKey:(NSString *)key
+{
+  return _values[key];
+}
+
+- (void)setObject:(id)object forKey:(NSString *)key
+{
+  if (object) _values[key] = object;
+  else [_values removeObjectForKey:key];
+  [_changed addObject:key];
+}
+
+- (NSArray<NSString *> *)allKeys
+{
+  return [_values.allKeys sortedArrayUsingSelector:@selector(compare:)];
+}
+
+- (NSArray<NSString *> *)changedKeys
+{
+  return [_changed.allObjects sortedArrayUsingSelector:@selector(compare:)];
+}
+
+- (id)objectForKeyedSubscript:(NSString *)key
+{
+  return [self objectForKey:key];
+}
+
+- (void)setObject:(id)object forKeyedSubscript:(NSString *)key
+{
+  [self setObject:object forKey:key];
+}
+
+- (NSString *)description
+{
+  return [NSString stringWithFormat:@"<%@ %@ %@ %@>", NSStringFromClass([self class]), _recordType, _recordID.recordName, _values];
+}
+
+@end
+
+@implementation FCLReference
+
+- (instancetype)initWithRecordID:(FCLRecordID *)recordID action:(FCLReferenceAction)action
+{
+  self = [super init];
+  if (!self) return nil;
+  _recordID = [recordID copy];
+  _referenceAction = action;
+  return self;
+}
+
+- (instancetype)initWithRecord:(FCLRecord *)record action:(FCLReferenceAction)action
+{
+  return [self initWithRecordID:record.recordID action:action];
+}
+
++ (BOOL)supportsSecureCoding
+{
+  return YES;
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder
+{
+  FCLRecordID *recordID = [coder decodeObjectOfClass:[FCLRecordID class] forKey:@"recordID"];
+  if (!recordID) return nil;
+  self = [super init];
+  if (!self) return nil;
+  _recordID = recordID;
+  _referenceAction = (FCLReferenceAction)[coder decodeIntegerForKey:@"action"];
+  return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder
+{
+  [coder encodeObject:_recordID forKey:@"recordID"];
+  [coder encodeInteger:(NSInteger)_referenceAction forKey:@"action"];
+}
+
+- (id)copyWithZone:(NSZone *)zone
+{
+  return self;
+}
+
+- (BOOL)isEqual:(id)other
+{
+  return [other isKindOfClass:[FCLReference class]] && [_recordID isEqual:[other recordID]];
+}
+
+- (NSUInteger)hash
+{
+  return _recordID.hash;
+}
+
+- (NSString *)description
+{
+  return [NSString stringWithFormat:@"<%@ %@>", NSStringFromClass([self class]), _recordID.recordName];
+}
+
+@end

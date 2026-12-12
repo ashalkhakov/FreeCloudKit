@@ -1,0 +1,81 @@
+// FCLModel — what a model needs to be kept in the cloud, and what each of
+// its parts knows of that.
+// Copyright (C) 2026 FreeCloudKit contributors
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//
+// Apple's NSPersistentCloudKitContainer keeps what it needs of each object
+// (its record's name, its change tag) in tables of its own beside the
+// app's. ODataSync, which FreeCloudKit syncs with, keeps them in the
+// object: a key, a version vector and a stamp, each an attribute. So a
+// model is made ready first: each entity of the mirrored configuration
+// that says nothing of syncing itself is given
+//
+//   fclRecordName   String, the key (OData.key), a UUID made when an
+//                   object is first saved: its record's name
+//   fclVersions     String, the version vector (ODataSync.versions)
+//   fclModified     String, the stamp (ODataSync.modified)
+//
+// and goes both ways (ODataSync.direction both), the later change of an
+// object winning (ODataSync.conflicts lastwriter), as with CloudKit. An
+// entity that says its ODataSync.direction itself is the app's own, and
+// left as it is: one with a key of its own (a UUID the app already keeps),
+// one that only comes down, or one that stays on the device ("local").
+//
+// A container does this to its own model. A server that serves the same
+// model does it too, before ODataSync's bookkeeping:
+//
+//   NSManagedObjectModel *model = ODataSyncModelAtURL(momd, &error);
+//   [model fcl_prepareForCloudKitInConfiguration:nil];
+//   [ODataSyncService addBookkeepingToModel:model configuration:nil];
+
+#pragma once
+#import <FreeCloudKit/FCLDefines.h>
+#import <ODataKit/OISCoreData.h>
+
+@class FCLRecord, FCLRecordID;
+
+NS_ASSUME_NONNULL_BEGIN
+
+FCL_EXPORT NSString * const FCLRecordNameAttribute;   // @"fclRecordName"
+FCL_EXPORT NSString * const FCLVersionsAttribute;     // @"fclVersions"
+FCL_EXPORT NSString * const FCLModifiedAttribute;     // @"fclModified"
+
+@interface NSManagedObjectModel (FCLModel)
+// A model of the receiver's entities that is its caller's own, and can be
+// changed: Apple's Core Data lets a model it loaded, or one a coordinator
+// uses, be changed no more.
+- (NSManagedObjectModel *)fcl_editableCopy;
+// Made ready (above): the entities of configuration (nil: all of them).
+// Before a coordinator uses the model. Done twice, it changes nothing more.
+- (void)fcl_prepareForCloudKitInConfiguration:(nullable NSString *)configuration;
+// The entities a sync exchanges: those with an ODataSync.direction.
+- (NSArray<NSEntityDescription *> *)fcl_mirroredEntities;
+@end
+
+@interface NSEntityDescription (FCLModel)
+// The entity it derives from that derives from none.
+- (NSEntityDescription *)fcl_rootEntity;
+// Whether its objects are exchanged with the service.
+- (BOOL)fcl_isMirrored;
+// Whether they are the service's to change: what is changed of them here
+// is not sent (ODataSync.direction down).
+- (BOOL)fcl_comesDownOnly;
+// The attribute that keeps its objects' record names: its one key
+// attribute, when that is a String. nil: not mirrored, or keyed otherwise.
+- (nullable NSAttributeDescription *)fcl_recordNameAttribute;
+// Its records' type at CloudKit, as Core Data names it: CD_<name>.
+- (NSString *)fcl_recordType;
+@end
+
+@interface NSManagedObject (FCLModel)
+// Its record's name; nil before it is first saved (or not mirrored).
+- (nullable NSString *)fcl_recordName;
+// Given a record name, when it is mirrored and has none: what a save does
+// for each object it inserts.
+- (void)fcl_nameRecord;
+- (nullable FCLRecordID *)fcl_recordID;
+// The object as a record (FCLRecord.h); nil with no record name.
+- (nullable FCLRecord *)fcl_record;
+@end
+
+NS_ASSUME_NONNULL_END

@@ -1,0 +1,228 @@
+// Copyright (C) 2026 FreeCloudKit contributors
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+#import "FCLInternal.h"
+#import <objc/runtime.h>
+#import <ODataKit/ODataExpression.h>
+#import <ODataKit/ODataSchema.h>
+
+NSString * const FCLRecordNameAttribute = @"fclRecordName";
+NSString * const FCLVersionsAttribute = @"fclVersions";
+NSString * const FCLModifiedAttribute = @"fclModified";
+
+// An optional String attribute of that name, to add to an entity.
+static NSAttributeDescription *FCLStringAttribute(NSString *name)
+{
+  NSAttributeDescription *attribute = [[NSAttributeDescription alloc] init];
+  attribute.name = name;
+  attribute.attributeType = NSStringAttributeType;
+  attribute.optional = YES;
+  return attribute;
+}
+
+@implementation NSManagedObjectModel (FCLModel)
+
+- (NSManagedObjectModel *)fcl_editableCopy
+{
+  // A copy is its own, and can be changed, whatever uses the original. On
+  // Apple's Core Data a copy of a loaded model can point into the original
+  // (ODataSync, #46): it keeps the original for as long as it is there.
+  static char kept;
+  NSManagedObjectModel *copy = [self copy];
+  objc_setAssociatedObject(copy, &kept, self, OBJC_ASSOCIATION_RETAIN);
+  return copy;
+}
+
+- (void)fcl_prepareForCloudKitInConfiguration:(NSString *)configuration
+{
+  NSArray<NSEntityDescription *> *entities = configuration.length ? [self entitiesForConfiguration:configuration] : self.entities;
+  for (NSEntityDescription *entity in entities) {
+    // An entity's root says how its family syncs; one that says so itself
+    // is the app's own.
+    if (entity.superentity || entity.userInfo[ODataSyncDirectionKey]) continue;
+    NSMutableDictionary *userInfo = [NSMutableDictionary dictionaryWithDictionary:entity.userInfo ?: @{}];
+    NSMutableArray<NSPropertyDescription *> *properties = [NSMutableArray arrayWithArray:entity.properties];
+    NSDictionary *has = entity.attributesByName;
+    if (!has[FCLRecordNameAttribute]) {
+      NSAttributeDescription *name = FCLStringAttribute(FCLRecordNameAttribute);
+      name.userInfo = @{ ODataUserInfoKey: @"YES" };
+      // A deletion is sent by its key, read from history.
+      name.preservesValueInHistoryOnDeletion = YES;
+      [properties addObject:name];
+    }
+    if (!has[FCLVersionsAttribute]) [properties addObject:FCLStringAttribute(FCLVersionsAttribute)];
+    if (!has[FCLModifiedAttribute]) [properties addObject:FCLStringAttribute(FCLModifiedAttribute)];
+    userInfo[ODataSyncDirectionKey] = @"both";
+    userInfo[ODataSyncVersionsKey] = FCLVersionsAttribute;
+    userInfo[ODataSyncModifiedKey] = FCLModifiedAttribute;
+    if (!userInfo[ODataSyncConflictsKey]) userInfo[ODataSyncConflictsKey] = @"lastwriter";
+    entity.properties = properties;
+    entity.userInfo = userInfo;
+  }
+}
+
+- (NSArray<NSEntityDescription *> *)fcl_mirroredEntities
+{
+  NSMutableArray *mirrored = [NSMutableArray array];
+  for (NSEntityDescription *entity in self.entities) {
+    if ([entity fcl_isMirrored]) [mirrored addObject:entity];
+  }
+  return mirrored;
+}
+
+@end
+
+@implementation NSEntityDescription (FCLModel)
+
+- (NSEntityDescription *)fcl_rootEntity
+{
+  NSEntityDescription *root = self;
+  while (root.superentity) root = root.superentity;
+  return root;
+}
+
+// As ODataSync reads it: what the nearest that says, says.
+- (NSString *)fcl_direction
+{
+  for (NSEntityDescription *each = self; each; each = each.superentity) {
+    NSString *direction = [[each.userInfo[ODataSyncDirectionKey] description] lowercaseString];
+    if (direction) return direction;
+  }
+  return nil;
+}
+
+- (BOOL)fcl_isMirrored
+{
+  NSString *direction = [self fcl_direction];
+  return direction && [@[ @"down", @"up", @"both" ] containsObject:direction];
+}
+
+- (BOOL)fcl_comesDownOnly
+{
+  return [[self fcl_direction] isEqualToString:@"down"];
+}
+
+// The family's key, as ODataKit finds one with no schema to ask: the
+// attributes flagged OData.key, else one of the names a key goes by.
+- (NSAttributeDescription *)fcl_recordNameAttribute
+{
+  if (![self fcl_isMirrored]) return nil;
+  NSEntityDescription *root = [self fcl_rootEntity];
+  NSDictionary<NSString *, NSAttributeDescription *> *attributes = root.attributesByName;
+  NSMutableArray<NSAttributeDescription *> *key = [NSMutableArray array];
+  for (NSString *name in attributes) {
+    id flag = attributes[name].userInfo[ODataUserInfoKey];
+    if ([flag isEqual:@"YES"] || [flag isEqual:@YES]) [key addObject:attributes[name]];
+  }
+  if (!key.count) {
+    for (NSString *name in @[ @"id", @"ID", @"Id", [NSString stringWithFormat:@"%@ID", root.name ?: @""] ]) {
+      if (!attributes[name]) continue;
+      [key addObject:attributes[name]];
+      break;
+    }
+  }
+  // A record has one name, and it is text.
+  return key.count == 1 && key[0].attributeType == NSStringAttributeType ? key[0] : nil;
+}
+
+- (NSString *)fcl_recordType
+{
+  return [@"CD_" stringByAppendingString:self.name ?: @""];
+}
+
+@end
+
+@implementation NSEntityDescription (FCLSchema)
+
+- (NSArray<NSString *> *)fcl_recordFields
+{
+  NSMutableArray *fields = [NSMutableArray array];
+  for (NSString *name in [self.propertiesByName.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+    [fields addObject:[@"CD_" stringByAppendingString:name]];
+  }
+  return fields;
+}
+
+@end
+
+@implementation NSManagedObjectModel (FCLSchema)
+
+- (NSArray<NSString *> *)fcl_problemsForCloudKit
+{
+  ODataPropertyMapper *mapper = [[ODataPropertyMapper alloc] init];
+  NSMutableArray<NSString *> *problems = [NSMutableArray array];
+  for (NSEntityDescription *entity in [self fcl_mirroredEntities]) {
+    // The names requests are written of.
+    if (!ODataIsIdentifier([mapper entitySetForEntity:[entity fcl_rootEntity]])) [problems addObject:[entity.name stringByAppendingString:@": no OData identifier"]];
+    for (NSPropertyDescription *property in entity.properties) {
+      if (property.isTransient || ![mapper servesProperty:property]) continue;
+      if (!ODataIsIdentifier(property.name)) [problems addObject:[NSString stringWithFormat:@"%@.%@: no OData identifier", entity.name, property.name]];
+    }
+    if (!entity.superentity && ![mapper keyAttributesForEntity:entity].count) [problems addObject:[entity.name stringByAppendingString:@": no key"]];
+  }
+  return problems;
+}
+
+- (NSArray<NSString *> *)fcl_problemsWithServiceMetadata:(NSData *)metadata error:(NSError **)error
+{
+  ODataPropertyMapper *mapper = [[ODataPropertyMapper alloc] init];
+  mapper.schema = [ODataSchema schemaWithData:metadata error:error];
+  if (!mapper.schema) return nil;
+  // The entities a sync exchanges, as ODataSync lists them.
+  return [mapper problemsWithModel:self configuration:ODataSyncPeerConfiguration];
+}
+
+@end
+
+@implementation NSManagedObject (FCLModel)
+
+- (NSString *)fcl_recordName
+{
+  NSAttributeDescription *attribute = [self.entity fcl_recordNameAttribute];
+  return attribute ? [self valueForKey:attribute.name] : nil;
+}
+
+- (void)fcl_nameRecord
+{
+  NSAttributeDescription *attribute = [self.entity fcl_recordNameAttribute];
+  if (attribute && ![self valueForKey:attribute.name]) [self setValue:[NSUUID UUID].UUIDString forKey:attribute.name];
+}
+
+- (FCLRecordID *)fcl_recordID
+{
+  NSString *name = [self fcl_recordName];
+  if (!name) return nil;
+  FCLRecordZoneID *zone = [[FCLRecordZoneID alloc] initWithZoneName:FCLCoreDataZoneName ownerName:FCLCurrentUserDefaultName];
+  return [[FCLRecordID alloc] initWithRecordName:name zoneID:zone];
+}
+
+- (FCLRecord *)fcl_record
+{
+  FCLRecordID *recordID = [self fcl_recordID];
+  if (!recordID) return nil;
+  NSEntityDescription *entity = self.entity;
+  FCLRecord *record = [[FCLRecord alloc] initWithRecordType:[entity fcl_recordType] recordID:recordID];
+  record[@"CD_entityName"] = entity.name;
+  // What the sync keeps of the object is the record's own (its name, its
+  // change tag), not a field of it.
+  NSString *versions = nil, *modified = nil;
+  for (NSEntityDescription *each = entity; each && !versions; each = each.superentity) {
+    versions = each.userInfo[ODataSyncVersionsKey];
+    modified = each.userInfo[ODataSyncModifiedKey];
+  }
+  NSString *key = [entity fcl_recordNameAttribute].name;
+  for (NSString *name in entity.attributesByName) {
+    NSAttributeDescription *attribute = entity.attributesByName[name];
+    if (attribute.isTransient || [name isEqualToString:key] || [name isEqual:versions] || [name isEqual:modified]) continue;
+    record[[@"CD_" stringByAppendingString:name]] = [self valueForKey:name];
+  }
+  for (NSString *name in entity.relationshipsByName) {
+    NSRelationshipDescription *relationship = entity.relationshipsByName[name];
+    if (relationship.isToMany || relationship.isTransient) continue;
+    record[[@"CD_" stringByAppendingString:name]] = [(NSManagedObject *)[self valueForKey:name] fcl_recordName];
+  }
+  if (versions) [record fcl_setRecordChangeTag:[self valueForKey:versions]];
+  return record;
+}
+
+@end

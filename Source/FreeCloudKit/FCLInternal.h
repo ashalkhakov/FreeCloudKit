@@ -1,0 +1,152 @@
+// What FreeCloudKit's own files share, and its users do not see.
+// Copyright (C) 2026 FreeCloudKit contributors
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+#pragma once
+#import <FreeCloudKit/FreeCloudKit.h>
+#import <ODataSync/ODataSync.h>
+#import <ODataKit/ODataPropertyMapper.h>
+#import <ODataKit/ODataError.h>
+#import <ODataIncrementalStore/ODataClient.h>
+
+@class FCLRecordSchema, FCLAnswer, ODataBatchPart;
+
+NS_ASSUME_NONNULL_BEGIN
+
+@interface FCLRecordID ()
+// The type of the record it names, when FreeCloudKit knows it (the ID of
+// a record it read, or of one made with a type): where a database looks
+// for the record first. No part of what an ID is: two of a name and a
+// zone are equal.
+@property (atomic, readonly, copy, nullable) NSString *fcl_recordType;
+// The same ID, knowing that.
+- (FCLRecordID *)fcl_IDOfType:(nullable NSString *)recordType;
+// The name of the record a value names: a reference's, a record ID's, a
+// record's, or the name itself. nil for what names none.
++ (nullable NSString *)fcl_recordNameNamedBy:(nullable id)value;
+@end
+
+@interface FCLRecord ()
+// A persistent container's: the object's version vector.
+- (void)fcl_setRecordChangeTag:(nullable NSString *)tag;
+// A database's. The ETag the service gave of the row; nil for a record
+// that is not known to be there.
+@property (nonatomic, readonly, copy, nullable) NSString *fcl_ETag;
+// A field as the service has it: no change of the record's.
+- (void)fcl_takeValue:(nullable id)value forKey:(NSString *)key;
+// The record is at the service as it is here, under that ETag: nothing of
+// it is changed any more.
+- (void)fcl_isAtService:(nullable NSString *)etag modified:(nullable NSDate *)modified;
+// The names its fields name records by: those of the records it refers
+// to are among them.
+- (NSSet<NSString *> *)fcl_namesReferredTo;
+@end
+
+// The errors of the record API, as CloudKit says them.
+@interface NSError (FCLRecordErrors)
+// An operation's, of what went wrong with some of its records
+// (CKErrorPartialFailure, each one's under CKPartialErrorsByItemIDKey);
+// nil when nothing did.
++ (nullable NSError *)fcl_errorOfItems:(NSDictionary<FCLRecordID *, NSError *> *)errors;
+// One record's own error of an operation's: its own where the
+// operation's says each one's, else the operation's.
+- (NSError *)fcl_errorOfItem:(FCLRecordID *)recordID;
+// Of one not saved or deleted because another taken with it was refused.
++ (NSError *)fcl_errorOfItemRefusedWithOthers;
++ (NSError *)fcl_errorOfNoZone:(FCLRecordZoneID *)zoneID;
++ (NSError *)fcl_errorOfNoRecordType:(NSString *)recordType;
++ (NSError *)fcl_errorOfInvalidArguments:(NSString *)format, ... NS_FORMAT_FUNCTION(1, 2);
+@end
+
+// What a service answered to one request of a batch, or that it answered
+// nothing.
+@interface FCLAnswer : NSObject
+- (instancetype)initWithPart:(nullable ODataBatchPart *)part;
+// The HTTP status; 0 with no answer.
+@property (nonatomic, readonly) NSInteger status;
+@property (nonatomic, readonly) BOOL wasTaken;
+// Refused, and for what it asked itself: not because another request
+// taken with it was.
+@property (nonatomic, readonly) BOOL wasRefusedForItself;
+// Why it was not taken, in CloudKit's terms; nil when it was.
+@property (nonatomic, readonly, nullable) NSError *error;
+// What it answered: the row, or the rows of a read.
+@property (nonatomic, readonly, nullable) NSDictionary *row;
+@property (nonatomic, readonly) NSArray<NSDictionary *> *rows;
+// The version of the row it answered with.
+@property (nonatomic, readonly, nullable) NSString *ETag;
+@end
+
+@interface FCLPersistentCloudKitContainerEvent ()
+// One that begins now.
+- (instancetype)initWithType:(FCLPersistentCloudKitContainerEventType)type storeIdentifier:(NSString *)storeIdentifier;
+// The same event, ended now: with the error, or well.
+- (instancetype)eventEndedWithError:(nullable NSError *)error;
+@end
+
+// The account of a service that wants someone signed in, with nobody
+// signed in (-accountForDatabaseScope:).
+extern NSString * const FCLAccountOfNoOne;
+
+@interface FCLContainer ()
+// Whose a database's rows are, as a store mirrored in it keeps them: the
+// database's service and who is signed in there, as one text. nil when
+// that cannot be said (no service named, or the service not asked yet
+// what it wants of who signs in); FCLAccountOfNoOne with nobody signed in
+// to a service that wants someone.
+- (nullable NSString *)accountForDatabaseScope:(FCLDatabaseScope)scope;
+// The sign-in of the container's service, made when first needed; nil
+// with no service.
+- (nullable ODataSignIn *)signInIfAny;
+// What a database's service says it serves (its $metadata), asked the way
+// the container reaches it, as whoever is signed in. On the calling thread.
+- (nullable NSData *)metadataForDatabaseScope:(FCLDatabaseScope)scope error:(NSError **)error;
+@end
+
+@interface FCLContainer (FCLDatabases)
+// A database's client: requests as whoever is signed in, sent the way
+// the container reaches its service. nil with no service for the scope.
+- (nullable ODataClient *)clientForDatabaseScope:(FCLDatabaseScope)scope;
+@end
+
+@interface FCLDatabase ()
+- (instancetype)initWithContainer:(FCLContainer *)container scope:(FCLDatabaseScope)scope;
+// Its record types: the service's $metadata, read the first time (on the
+// calling thread), and again when the database is another service's.
+// nil, and why: no service (CKErrorNotAuthenticated; CKErrorBadDatabase
+// for the shared database), or one that did not say.
+- (nullable FCLRecordSchema *)schema:(NSError **)error;
+// Requests (FCLRecordSchema.h) sent as one $batch, or one for each
+// hundred: each one's answer in their order. together: one atomicity
+// group, all of them taken or none. nil, and why, when the service was
+// not reached or refused the batch itself.
+- (nullable NSArray<FCLAnswer *> *)answersTo:(NSArray<NSDictionary *> *)requests together:(BOOL)together error:(NSError **)error;
+// A page of rows: what a GET of the URL answers ({ value, @odata.nextLink }),
+// of at most pageSize rows when that is not 0.
+- (nullable NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize error:(NSError **)error;
+@end
+
+@interface FCLQueryCursor ()
+// The service's link to the next page of a type's records, named in a zone.
+- (instancetype)initWithURL:(NSURL *)url recordType:(NSString *)recordType zoneID:(FCLRecordZoneID *)zoneID NS_DESIGNATED_INITIALIZER;
+@property (nonatomic, readonly, copy) NSURL *URL;
+@property (nonatomic, readonly, copy) NSString *recordType;
+@property (nonatomic, readonly, copy) FCLRecordZoneID *zoneID;
+@end
+
+// Whether a model can be kept at a service, which the model knows.
+@interface NSManagedObjectModel (FCLSchema)
+// What of its mirrored entities a service could not be asked for: a name
+// that is no OData identifier, an entity with no key. Empty: nothing.
+- (NSArray<NSString *> *)fcl_problemsForCloudKit;
+// What of them the service whose $metadata that is does not serve as the
+// model has it. Empty: they agree. nil: the $metadata could not be read.
+- (nullable NSArray<NSString *> *)fcl_problemsWithServiceMetadata:(NSData *)metadata error:(NSError **)error;
+@end
+
+@interface NSEntityDescription (FCLSchema)
+// Its records' fields, as Core Data names them at CloudKit: CD_<property>.
+- (NSArray<NSString *> *)fcl_recordFields;
+@end
+
+NS_ASSUME_NONNULL_END

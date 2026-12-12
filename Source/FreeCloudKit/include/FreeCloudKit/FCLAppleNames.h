@@ -1,0 +1,135 @@
+// FCLAppleNames — Apple's names for FreeCloudKit's classes, so that source
+// written for CloudKit builds against FreeCloudKit as it is.
+// Copyright (C) 2026 FreeCloudKit contributors
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//
+// FreeCloudKit's classes have names of their own (FCL...), on GNUstep and
+// on Apple's systems alike, so that it can be linked beside Apple's
+// CloudKit and Core Data, which have classes of the other names. This
+// header says each of Apple's names means FreeCloudKit's, from here to the
+// end of the file that imports it (<FreeCloudKit/CloudKit.h> does; on
+// GNUstep <CloudKit/CloudKit.h> is that).
+//
+// They are macros: a name Apple's headers declared before is FreeCloudKit's
+// after. Import nothing of Apple's CloudKit after it.
+
+#pragma once
+
+// CKContainer.h, CKDatabase.h
+#define CKContainer FCLContainer
+#define CKAccountStatus FCLAccountStatus
+#define CKAccountStatusCouldNotDetermine FCLAccountStatusCouldNotDetermine
+#define CKAccountStatusAvailable FCLAccountStatusAvailable
+#define CKAccountStatusRestricted FCLAccountStatusRestricted
+#define CKAccountStatusNoAccount FCLAccountStatusNoAccount
+#define CKAccountStatusTemporarilyUnavailable FCLAccountStatusTemporarilyUnavailable
+#define CKAccountChangedNotification FCLAccountChangedNotification
+#define CKDatabaseScope FCLDatabaseScope
+#define CKDatabaseScopePublic FCLDatabaseScopePublic
+#define CKDatabaseScopePrivate FCLDatabaseScopePrivate
+#define CKDatabaseScopeShared FCLDatabaseScopeShared
+
+#define CKDatabase FCLDatabase
+
+// CKRecord.h, CKRecordID.h, CKRecordZoneID.h, CKRecordZone.h, CKReference.h
+#define CKRecord FCLRecord
+#define CKRecordID FCLRecordID
+#define CKRecordZoneID FCLRecordZoneID
+#define CKRecordZoneDefaultName FCLRecordZoneDefaultName
+#define CKCurrentUserDefaultName FCLCurrentUserDefaultName
+#define CKRecordZone FCLRecordZone
+#define CKRecordZoneCapabilities FCLRecordZoneCapabilities
+#define CKRecordZoneCapabilityFetchChanges FCLRecordZoneCapabilityFetchChanges
+#define CKRecordZoneCapabilityAtomic FCLRecordZoneCapabilityAtomic
+#define CKRecordZoneCapabilitySharing FCLRecordZoneCapabilitySharing
+#define CKRecordZoneCapabilityZoneWideSharing FCLRecordZoneCapabilityZoneWideSharing
+#define CKReference FCLReference
+#define CKReferenceAction FCLReferenceAction
+#define CKReferenceActionNone FCLReferenceActionNone
+#define CKReferenceActionDeleteSelf FCLReferenceActionDeleteSelf
+// Swift's names for the same, which newer Objective-C source uses too.
+#define CKRecordReference FCLReference
+#define CKRecordReferenceAction FCLReferenceAction
+#define CKRecordReferenceActionNone FCLReferenceActionNone
+#define CKRecordReferenceActionDeleteSelf FCLReferenceActionDeleteSelf
+
+// CKQuery.h, CKOperation.h, CKDatabaseOperation.h, CKFetchRecordsOperation.h,
+// CKModifyRecordsOperation.h, CKQueryOperation.h
+#define CKQuery FCLQuery
+#define CKQueryCursor FCLQueryCursor
+#define CKOperation FCLOperation
+#define CKDatabaseOperation FCLDatabaseOperation
+#define CKFetchRecordsOperation FCLFetchRecordsOperation
+#define CKModifyRecordsOperation FCLModifyRecordsOperation
+#define CKRecordSavePolicy FCLRecordSavePolicy
+#define CKRecordSaveIfServerRecordUnchanged FCLRecordSaveIfServerRecordUnchanged
+#define CKRecordSaveChangedKeys FCLRecordSaveChangedKeys
+#define CKRecordSaveAllKeys FCLRecordSaveAllKeys
+#define CKQueryOperation FCLQueryOperation
+#define CKQueryOperationMaximumResults FCLQueryOperationMaximumResults
+
+// CKError.h
+#define CKErrorDomain FCLErrorDomain
+#define CKPartialErrorsByItemIDKey FCLPartialErrorsByItemIDKey
+#define CKRecordChangedErrorServerRecordKey FCLRecordChangedErrorServerRecordKey
+#define CKRecordChangedErrorClientRecordKey FCLRecordChangedErrorClientRecordKey
+#define CKRecordChangedErrorAncestorRecordKey FCLRecordChangedErrorAncestorRecordKey
+#define CKErrorRetryAfterKey FCLErrorRetryAfterKey
+#define CKErrorCode FCLErrorCode
+#define CKErrorInternalError FCLErrorInternalError
+#define CKErrorPartialFailure FCLErrorPartialFailure
+#define CKErrorNetworkUnavailable FCLErrorNetworkUnavailable
+#define CKErrorNetworkFailure FCLErrorNetworkFailure
+#define CKErrorBadContainer FCLErrorBadContainer
+#define CKErrorServiceUnavailable FCLErrorServiceUnavailable
+#define CKErrorRequestRateLimited FCLErrorRequestRateLimited
+#define CKErrorMissingEntitlement FCLErrorMissingEntitlement
+#define CKErrorNotAuthenticated FCLErrorNotAuthenticated
+#define CKErrorPermissionFailure FCLErrorPermissionFailure
+#define CKErrorUnknownItem FCLErrorUnknownItem
+#define CKErrorInvalidArguments FCLErrorInvalidArguments
+#define CKErrorResultsTruncated FCLErrorResultsTruncated
+#define CKErrorServerRecordChanged FCLErrorServerRecordChanged
+#define CKErrorServerRejectedRequest FCLErrorServerRejectedRequest
+#define CKErrorAssetFileNotFound FCLErrorAssetFileNotFound
+#define CKErrorAssetFileModified FCLErrorAssetFileModified
+#define CKErrorIncompatibleVersion FCLErrorIncompatibleVersion
+#define CKErrorConstraintViolation FCLErrorConstraintViolation
+#define CKErrorOperationCancelled FCLErrorOperationCancelled
+#define CKErrorChangeTokenExpired FCLErrorChangeTokenExpired
+#define CKErrorBatchRequestFailed FCLErrorBatchRequestFailed
+#define CKErrorZoneBusy FCLErrorZoneBusy
+#define CKErrorBadDatabase FCLErrorBadDatabase
+#define CKErrorQuotaExceeded FCLErrorQuotaExceeded
+#define CKErrorZoneNotFound FCLErrorZoneNotFound
+#define CKErrorLimitExceeded FCLErrorLimitExceeded
+#define CKErrorUserDeletedZone FCLErrorUserDeletedZone
+#define CKErrorTooManyParticipants FCLErrorTooManyParticipants
+#define CKErrorAlreadyShared FCLErrorAlreadyShared
+#define CKErrorReferenceViolation FCLErrorReferenceViolation
+#define CKErrorManagedAccountRestricted FCLErrorManagedAccountRestricted
+#define CKErrorParticipantMayNeedVerification FCLErrorParticipantMayNeedVerification
+#define CKErrorServerResponseLost FCLErrorServerResponseLost
+#define CKErrorAssetNotAvailable FCLErrorAssetNotAvailable
+#define CKErrorAccountTemporarilyUnavailable FCLErrorAccountTemporarilyUnavailable
+
+// Core Data's NSPersistentCloudKitContainer.h, ...Options.h, ...Event.h
+#define NSPersistentCloudKitContainer FCLPersistentCloudKitContainer
+#define NSPersistentCloudKitContainerOptions FCLPersistentCloudKitContainerOptions
+#define cloudKitContainerOptions fclCloudKitContainerOptions
+#define setCloudKitContainerOptions setFclCloudKitContainerOptions
+#define NSPersistentCloudKitContainerEvent FCLPersistentCloudKitContainerEvent
+#define NSPersistentCloudKitContainerEventType FCLPersistentCloudKitContainerEventType
+#define NSPersistentCloudKitContainerEventTypeSetup FCLPersistentCloudKitContainerEventTypeSetup
+#define NSPersistentCloudKitContainerEventTypeImport FCLPersistentCloudKitContainerEventTypeImport
+#define NSPersistentCloudKitContainerEventTypeExport FCLPersistentCloudKitContainerEventTypeExport
+#define NSPersistentCloudKitContainerEventChangedNotification FCLPersistentCloudKitContainerEventChangedNotification
+// Core Data exports these and declares them in no header: source that
+// declares them itself, or names them by their text, meets FreeCloudKit's.
+#define NSCloudKitMirroringDelegateWillResetSyncNotificationName FCLPersistentCloudKitContainerWillResetSyncNotification
+#define NSCloudKitMirroringDelegateDidResetSyncNotificationName FCLPersistentCloudKitContainerDidResetSyncNotification
+#define NSPersistentCloudKitContainerEventUserInfoKey FCLPersistentCloudKitContainerEventUserInfoKey
+#define NSPersistentCloudKitContainerSchemaInitializationOptions FCLPersistentCloudKitContainerSchemaInitializationOptions
+#define NSPersistentCloudKitContainerSchemaInitializationOptionsNone FCLPersistentCloudKitContainerSchemaInitializationOptionsNone
+#define NSPersistentCloudKitContainerSchemaInitializationOptionsDryRun FCLPersistentCloudKitContainerSchemaInitializationOptionsDryRun
+#define NSPersistentCloudKitContainerSchemaInitializationOptionsPrintSchema FCLPersistentCloudKitContainerSchemaInitializationOptionsPrintSchema

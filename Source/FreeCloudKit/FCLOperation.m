@@ -1,0 +1,455 @@
+// Copyright (C) 2026 FreeCloudKit contributors
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+#import "FCLRecordSchema.h"
+
+const NSUInteger FCLQueryOperationMaximumResults = 0;
+
+@implementation FCLOperation
+@end
+
+@implementation FCLDatabaseOperation
+
+// The operation's database and its record types, or why it cannot run:
+// no database, cancelled, or a service that did not say what it serves.
+- (FCLRecordSchema *)schema:(NSError **)error
+{
+  FCLDatabase *database = _database;
+  if (!database) {
+    if (error) *error = [NSError fcl_errorWithCode:FCLErrorBadDatabase message:@"The operation has no database."];
+    return nil;
+  }
+  if (self.isCancelled) {
+    if (error) *error = [NSError fcl_errorWithCode:FCLErrorOperationCancelled message:@"The operation was cancelled."];
+    return nil;
+  }
+  return [database schema:error];
+}
+
+@end
+
+#pragma mark -
+
+// Records looked for by their IDs: which types each may be of, what is
+// asked for them, and which record each answer's rows are.
+@interface FCLRecordSearch : NSObject
+- (instancetype)initWithSchema:(FCLRecordSchema *)schema;
+// Looked for: where its type says, or in every set when it says none.
+// NO, and why, for an ID of a type or a zone the database has not.
+- (BOOL)add:(FCLRecordID *)recordID error:(NSError **)error;
+@property (nonatomic, readonly) NSUInteger count;
+// Asks the database; NO, and why, when it did not answer.
+- (BOOL)runIn:(FCLDatabase *)database desiredKeys:(nullable NSArray<NSString *> *)desiredKeys error:(NSError **)error;
+// What was found, by the ID asked for; and for one not found, why the
+// service could not be asked (nil: it has none).
+@property (nonatomic, readonly) NSDictionary<FCLRecordID *, FCLRecord *> *records;
+@property (nonatomic, readonly) NSDictionary<FCLRecordID *, NSError *> *errors;
+@end
+
+@implementation FCLRecordSearch {
+  FCLRecordSchema *_schema;
+  NSMutableArray<FCLRecordType *> *_types;
+  // For each type (by its name), the IDs looked for there, by record name.
+  NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSMutableArray<FCLRecordID *> *> *> *_asked;
+  NSMutableDictionary<FCLRecordID *, FCLRecord *> *_found;
+  NSMutableDictionary<FCLRecordID *, NSError *> *_failed;
+}
+
+- (instancetype)initWithSchema:(FCLRecordSchema *)schema
+{
+  self = [super init];
+  if (!self) return nil;
+  _schema = schema;
+  _types = [NSMutableArray array];
+  _asked = [NSMutableDictionary dictionary];
+  _found = [NSMutableDictionary dictionary];
+  _failed = [NSMutableDictionary dictionary];
+  return self;
+}
+
+- (BOOL)add:(FCLRecordID *)recordID error:(NSError **)error
+{
+  NSArray<FCLRecordType *> *types = nil;
+  NSString *known = recordID.fcl_recordType;
+  if (known) {
+    FCLRecordType *type = [_schema typeNamed:known];
+    if (!type) {
+      if (error) *error = [NSError fcl_errorOfNoRecordType:known];
+      return NO;
+    }
+    types = @[ type ];
+  } else {
+    types = [_schema typesInZone:recordID.zoneID];
+    if (!types) {
+      if (error) *error = [NSError fcl_errorOfNoZone:recordID.zoneID];
+      return NO;
+    }
+  }
+  for (FCLRecordType *type in types) {
+    NSMutableDictionary<NSString *, NSMutableArray<FCLRecordID *> *> *byName = _asked[type.name];
+    if (!byName) {
+      byName = [NSMutableDictionary dictionary];
+      _asked[type.name] = byName;
+      [_types addObject:type];
+    }
+    NSMutableArray<FCLRecordID *> *ids = byName[recordID.recordName];
+    if (!ids) byName[recordID.recordName] = ids = [NSMutableArray array];
+    if (![ids containsObject:recordID]) [ids addObject:recordID];
+  }
+  _count++;
+  return YES;
+}
+
+- (BOOL)runIn:(FCLDatabase *)database desiredKeys:(NSArray<NSString *> *)desiredKeys error:(NSError **)error
+{
+  NSMutableArray<NSDictionary *> *requests = [NSMutableArray array];
+  NSMutableArray<FCLRecordType *> *asked = [NSMutableArray array];
+  for (FCLRecordType *type in _types) {
+    NSDictionary *request = [type requestReadingNames:[_asked[type.name].allKeys sortedArrayUsingSelector:@selector(compare:)] desiredKeys:desiredKeys error:error];
+    if (!request) return NO;
+    [requests addObject:request];
+    [asked addObject:type];
+  }
+  if (!requests.count) return YES;
+  NSArray<FCLAnswer *> *answers = [database answersTo:requests together:NO error:error];
+  if (!answers) return NO;
+  for (NSUInteger i = 0; i < answers.count; i++) {
+    FCLRecordType *type = asked[i];
+    FCLAnswer *answer = answers[i];
+    NSDictionary<NSString *, NSMutableArray<FCLRecordID *> *> *byName = _asked[type.name];
+    if (!answer.wasTaken) {
+      NSError *failure = answer.error;
+      for (NSString *name in byName) for (FCLRecordID *recordID in byName[name]) if (!_failed[recordID]) _failed[recordID] = failure;
+      continue;
+    }
+    for (NSDictionary *row in answer.rows) {
+      for (FCLRecordID *recordID in byName[[type nameOfRow:row] ?: @""]) {
+        FCLRecord *record = [type recordOfRow:row zoneID:recordID.zoneID];
+        if (record) _found[recordID] = record;
+      }
+    }
+  }
+  for (FCLRecordID *recordID in _found) [_failed removeObjectForKey:recordID];
+  return YES;
+}
+
+- (NSDictionary<FCLRecordID *, FCLRecord *> *)records
+{
+  return _found;
+}
+
+- (NSDictionary<FCLRecordID *, NSError *> *)errors
+{
+  return _failed;
+}
+
+@end
+
+#pragma mark -
+
+@implementation FCLFetchRecordsOperation
+
+- (instancetype)init
+{
+  return [super init];
+}
+
+- (instancetype)initWithRecordIDs:(NSArray<FCLRecordID *> *)recordIDs
+{
+  self = [super init];
+  if (!self) return nil;
+  _recordIDs = [recordIDs copy];
+  return self;
+}
+
+- (void)main
+{
+  NSArray<FCLRecordID *> *recordIDs = _recordIDs ?: @[];
+  NSMutableDictionary<FCLRecordID *, NSError *> *errors = [NSMutableDictionary dictionary];
+  NSError *failure = nil;
+  FCLRecordSchema *schema = [self schema:&failure];
+  FCLRecordSearch *search = schema ? [[FCLRecordSearch alloc] initWithSchema:schema] : nil;
+  for (FCLRecordID *recordID in search ? recordIDs : @[]) {
+    NSError *each = nil;
+    if (![search add:recordID error:&each]) errors[recordID] = each;
+  }
+  if (search && ![search runIn:self.database desiredKeys:_desiredKeys error:&failure]) search = nil;
+  void (^completion)(NSDictionary<FCLRecordID *, FCLRecord *> *, NSError *) = _fetchRecordsCompletionBlock;
+  if (!search) {
+    if (completion) completion(nil, failure);
+    return;
+  }
+  NSDictionary<FCLRecordID *, FCLRecord *> *records = search.records;
+  for (FCLRecordID *recordID in recordIDs) {
+    if (!records[recordID] && !errors[recordID]) {
+      errors[recordID] = search.errors[recordID] ?: [NSError fcl_errorWithCode:FCLErrorUnknownItem message:[NSString stringWithFormat:@"The database has no record %@.", recordID.recordName]];
+    }
+    if (_perRecordCompletionBlock) _perRecordCompletionBlock(records[recordID], recordID, records[recordID] ? nil : errors[recordID]);
+  }
+  if (completion) completion(records, [NSError fcl_errorOfItems:errors]);
+}
+
+@end
+
+#pragma mark -
+
+@implementation FCLModifyRecordsOperation
+
+- (instancetype)init
+{
+  self = [super init];
+  if (!self) return nil;
+  _atomic = YES;
+  return self;
+}
+
+- (instancetype)initWithRecordsToSave:(NSArray<FCLRecord *> *)records recordIDsToDelete:(NSArray<FCLRecordID *> *)recordIDs
+{
+  self = [self init];
+  if (!self) return nil;
+  _recordsToSave = [records copy];
+  _recordIDsToDelete = [recordIDs copy];
+  return self;
+}
+
+// One of the records to save put in order: after those of them it refers to.
+- (void)place:(FCLRecord *)record
+        among:(NSDictionary<NSString *, FCLRecord *> *)byName
+           in:(NSMutableArray<FCLRecord *> *)ordered
+       placed:(NSMutableSet<NSString *> *)placed
+     visiting:(NSMutableSet<NSString *> *)visiting
+{
+  NSString *name = record.recordID.recordName;
+  if ([placed containsObject:name] || [visiting containsObject:name]) return;
+  [visiting addObject:name];
+  for (NSString *referred in [[record fcl_namesReferredTo].allObjects sortedArrayUsingSelector:@selector(compare:)]) {
+    if (byName[referred]) [self place:byName[referred] among:byName in:ordered placed:placed visiting:visiting];
+  }
+  [visiting removeObject:name];
+  [placed addObject:name];
+  [ordered addObject:record];
+}
+
+// The records to save in an order the service can take them in: one after
+// those of them it refers to. (Records that refer to each other stay as
+// given.)
+- (NSArray<FCLRecord *> *)savesInOrder
+{
+  NSArray<FCLRecord *> *records = _recordsToSave ?: @[];
+  NSMutableDictionary<NSString *, FCLRecord *> *byName = [NSMutableDictionary dictionary];
+  for (FCLRecord *record in records) byName[record.recordID.recordName] = record;
+  NSMutableArray<FCLRecord *> *ordered = [NSMutableArray arrayWithCapacity:records.count];
+  NSMutableSet<NSString *> *placed = [NSMutableSet set], *visiting = [NSMutableSet set];
+  for (FCLRecord *record in records) [self place:record among:byName in:ordered placed:placed visiting:visiting];
+  return ordered;
+}
+
+- (void)main
+{
+  NSArray<FCLRecord *> *saves = _recordsToSave ?: @[];
+  NSArray<FCLRecordID *> *deletes = _recordIDsToDelete ?: @[];
+  void (^completion)(NSArray<FCLRecord *> *, NSArray<FCLRecordID *> *, NSError *) = _modifyRecordsCompletionBlock;
+  FCLDatabase *database = self.database;
+  NSError *failure = nil;
+  FCLRecordSchema *schema = [self schema:&failure];
+  if (!schema) {
+    if (completion) completion(nil, nil, failure);
+    return;
+  }
+  NSMutableDictionary<FCLRecordID *, NSError *> *errors = [NSMutableDictionary dictionary];
+
+  // Where each record to delete is: its type says, or the service is
+  // asked. Records taken together are asked about in any case: one that
+  // is not there would be refused, and the rest with it.
+  NSMutableDictionary<FCLRecordID *, FCLRecordType *> *typeOfDeleted = [NSMutableDictionary dictionary];
+  NSMutableSet<FCLRecordID *> *gone = [NSMutableSet set];
+  FCLRecordSearch *search = [[FCLRecordSearch alloc] initWithSchema:schema];
+  for (FCLRecordID *recordID in deletes) {
+    NSString *known = recordID.fcl_recordType;
+    FCLRecordType *type = known ? [schema typeNamed:known] : nil;
+    if (known && !type) {
+      errors[recordID] = [NSError fcl_errorOfNoRecordType:known];
+    } else if (type && !_atomic) {
+      typeOfDeleted[recordID] = type;
+    } else {
+      NSError *each = nil;
+      if (![search add:recordID error:&each]) errors[recordID] = each;
+    }
+  }
+  if (search.count) {
+    if (![search runIn:database desiredKeys:@[] error:&failure]) {
+      if (completion) completion(nil, nil, failure);
+      return;
+    }
+    for (FCLRecordID *recordID in deletes) {
+      if (errors[recordID] || typeOfDeleted[recordID]) continue;
+      FCLRecord *found = search.records[recordID];
+      FCLRecordType *type = found ? [schema typeNamed:found.recordType] : nil;
+      if (type) typeOfDeleted[recordID] = type;
+      else if (search.errors[recordID]) errors[recordID] = search.errors[recordID];
+      else [gone addObject:recordID];   // not there: deleted
+    }
+  }
+
+  // What is asked: each save, then each deletion.
+  NSMutableArray<NSDictionary *> *requests = [NSMutableArray array];
+  NSMutableArray *subjects = [NSMutableArray array];   // a record saved, or a record ID deleted
+  NSMutableDictionary<FCLRecordID *, FCLRecordType *> *typeOfSaved = [NSMutableDictionary dictionary];
+  for (FCLRecord *record in [self savesInOrder]) {
+    FCLRecordType *type = [schema typeNamed:record.recordType];
+    NSError *each = type ? nil : [NSError fcl_errorOfNoRecordType:record.recordType];
+    NSDictionary *request = type ? [type requestSaving:record policy:_savePolicy error:&each] : nil;
+    if (!request) {
+      errors[record.recordID] = each;
+      continue;
+    }
+    typeOfSaved[record.recordID] = type;
+    [requests addObject:request];
+    [subjects addObject:record];
+  }
+  for (FCLRecordID *recordID in deletes) {
+    FCLRecordType *type = typeOfDeleted[recordID];
+    if (!type) continue;
+    NSError *each = nil;
+    NSDictionary *request = [type requestDeletingName:recordID.recordName error:&each];
+    if (!request) {
+      errors[recordID] = each;
+      continue;
+    }
+    [requests addObject:request];
+    [subjects addObject:recordID];
+  }
+
+  // Taken together, nothing is sent once one of them cannot be.
+  BOOL refused = _atomic && errors.count > 0;
+  NSArray<FCLAnswer *> *answers = @[];
+  if (!refused && requests.count) {
+    if (self.isCancelled) failure = [NSError fcl_errorWithCode:FCLErrorOperationCancelled message:@"The operation was cancelled."];
+    answers = self.isCancelled ? nil : [database answersTo:requests together:_atomic error:&failure];
+    if (!answers) {
+      if (completion) completion(nil, nil, failure);
+      return;
+    }
+    for (FCLAnswer *answer in _atomic ? answers : @[]) refused = refused || !answer.wasTaken;
+  }
+
+  NSMutableArray<FCLRecord *> *changedThere = [NSMutableArray array];
+  NSMutableSet<FCLRecordID *> *done = [NSMutableSet set];
+  for (NSUInteger i = 0; i < subjects.count; i++) {
+    id subject = subjects[i];
+    // Nothing was sent: no answer.
+    FCLAnswer *answer = i < answers.count ? answers[i] : [[FCLAnswer alloc] initWithPart:nil];
+    BOOL saving = [subject isKindOfClass:[FCLRecord class]];
+    FCLRecordID *recordID = saving ? [(FCLRecord *)subject recordID] : subject;
+    BOOL changed = saving && answer.status == 412;
+    if (refused) {
+      // Its own refusal, or the others'.
+      BOOL own = answer.wasRefusedForItself;
+      errors[recordID] = own ? answer.error : [NSError fcl_errorOfItemRefusedWithOthers];
+      if (own && changed) [changedThere addObject:subject];
+    } else if (answer.wasTaken || (!saving && answer.status == 404)) {
+      if (saving) [typeOfSaved[recordID] record:subject wasSavedWithAnswer:answer];
+      [done addObject:recordID];
+    } else {
+      errors[recordID] = answer.error;
+      if (changed) [changedThere addObject:subject];
+    }
+  }
+  if (!refused) [done unionSet:gone];
+  else for (FCLRecordID *recordID in gone) errors[recordID] = [NSError fcl_errorOfItemRefusedWithOthers];
+
+  // A record the service has another version of: that version, for
+  // whoever settles it.
+  if (changedThere.count) {
+    FCLRecordSearch *there = [[FCLRecordSearch alloc] initWithSchema:schema];
+    for (FCLRecord *record in changedThere) [there add:record.recordID error:NULL];
+    BOOL asked = [there runIn:database desiredKeys:nil error:NULL];
+    for (FCLRecord *record in changedThere) {
+      FCLRecord *server = asked ? there.records[record.recordID] : nil;
+      NSMutableDictionary *userInfo = [errors[record.recordID].userInfo mutableCopy] ?: [NSMutableDictionary dictionary];
+      userInfo[FCLRecordChangedErrorClientRecordKey] = record;
+      if (server) userInfo[FCLRecordChangedErrorServerRecordKey] = server;
+      userInfo[NSLocalizedDescriptionKey] = server ? @"The service has another version of the record." : @"The service has the record no more.";
+      // One read here that is gone there is no record any more.
+      errors[record.recordID] = [NSError errorWithDomain:FCLErrorDomain code:server || !asked ? FCLErrorServerRecordChanged : FCLErrorUnknownItem userInfo:userInfo];
+    }
+  }
+
+  NSMutableArray<FCLRecord *> *saved = [NSMutableArray array];
+  for (FCLRecord *record in saves) {
+    FCLRecordID *recordID = record.recordID;
+    BOOL was = [done containsObject:recordID];
+    if (!was && !errors[recordID]) errors[recordID] = [NSError fcl_errorOfItemRefusedWithOthers];
+    if (was) [saved addObject:record];
+    if (_perRecordSaveBlock) _perRecordSaveBlock(recordID, was ? record : nil, was ? nil : errors[recordID]);
+    if (_perRecordCompletionBlock) _perRecordCompletionBlock(record, was ? nil : errors[recordID]);
+  }
+  NSMutableArray<FCLRecordID *> *deleted = [NSMutableArray array];
+  for (FCLRecordID *recordID in deletes) {
+    BOOL was = [done containsObject:recordID];
+    if (!was && !errors[recordID]) errors[recordID] = [NSError fcl_errorOfItemRefusedWithOthers];
+    if (was) [deleted addObject:recordID];
+    if (_perRecordDeleteBlock) _perRecordDeleteBlock(recordID, was ? nil : errors[recordID]);
+  }
+  if (completion) completion(saved, deleted, [NSError fcl_errorOfItems:errors]);
+}
+
+@end
+
+#pragma mark -
+
+@implementation FCLQueryOperation
+
+- (instancetype)init
+{
+  return [super init];
+}
+
+- (instancetype)initWithQuery:(FCLQuery *)query
+{
+  self = [super init];
+  if (!self) return nil;
+  _query = [query copy];
+  return self;
+}
+
+- (instancetype)initWithCursor:(FCLQueryCursor *)cursor
+{
+  self = [super init];
+  if (!self) return nil;
+  _cursor = [cursor copy];
+  return self;
+}
+
+- (void)main
+{
+  void (^completion)(FCLQueryCursor *, NSError *) = _queryCompletionBlock;
+  NSError *failure = nil;
+  FCLRecordSchema *schema = [self schema:&failure];
+  NSString *recordType = _cursor ? _cursor.recordType : _query.recordType;
+  FCLRecordType *type = schema && recordType ? [schema typeNamed:recordType] : nil;
+  if (schema && !type) failure = recordType ? [NSError fcl_errorOfNoRecordType:recordType] : [NSError fcl_errorWithCode:FCLErrorInvalidArguments message:@"The operation has no query."];
+  FCLRecordZoneID *zoneID = _cursor ? _cursor.zoneID : (_zoneID ?: type.zoneID);
+  if (type && ![schema zoneWithID:zoneID]) {
+    failure = [NSError fcl_errorOfNoZone:zoneID];
+    type = nil;
+  }
+  NSURL *url = !type ? nil : _cursor ? _cursor.URL : [type URLOfQuery:_query desiredKeys:_desiredKeys error:&failure];
+  NSDictionary *page = url ? [self.database pageAtURL:url pageSize:_resultsLimit error:&failure] : nil;
+  if (!page) {
+    if (completion) completion(nil, failure);
+    return;
+  }
+  id rows = page[@"value"];
+  for (NSDictionary *row in [rows isKindOfClass:[NSArray class]] ? rows : @[]) {
+    FCLRecord *record = [type recordOfRow:row zoneID:zoneID];
+    if (!record) continue;
+    if (_recordMatchedBlock) _recordMatchedBlock(record.recordID, record, nil);
+    if (_recordFetchedBlock) _recordFetchedBlock(record);
+  }
+  id link = page[@"@odata.nextLink"] ?: page[@"@nextLink"];
+  NSURL *next = [link isKindOfClass:[NSString class]] ? [NSURL URLWithString:link relativeToURL:url].absoluteURL : nil;
+  if (completion) completion(next ? [[FCLQueryCursor alloc] initWithURL:next recordType:type.name zoneID:zoneID] : nil, nil);
+}
+
+@end

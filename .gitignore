@@ -1,0 +1,19 @@
+# Xcode
+xcuserdata/
+DerivedData/
+*.xcuserstate
+build/
+.DS_Store
+
+# GNUstep / gnustep-make
+obj/
+*.bundle
+*.o
+*.d
+*.so
+*.so.*
+*.momd
+
+# What it builds on: fetched (.deps), or built from ODataKit's source (.deps-build)
+.deps/
+.deps-build/

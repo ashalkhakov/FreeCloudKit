@@ -1,0 +1,203 @@
+// Source written for Apple's CloudKit and Core Data, built against
+// FreeCloudKit as it is: nothing in this file but its imports, and where
+// the test says when to sync, says FreeCloudKit.
+// Copyright (C) 2026 FreeCloudKit contributors
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+#import "FCLTestSupport.h"
+#import <CoreData/CoreData.h>
+#import <FreeCloudKit/CloudKit.h>
+
+// An app's stack, as Apple's documentation sets it up.
+@interface FCLAppleNamesStack : NSObject
+@property (nonatomic, strong) NSPersistentCloudKitContainer *container;
+@property (nonatomic, strong) NSMutableArray<NSPersistentCloudKitContainerEvent *> *events;
+@end
+
+@implementation FCLAppleNamesStack
+
+- (instancetype)initWithModel:(NSManagedObjectModel *)model storeURL:(NSURL *)url containerIdentifier:(NSString *)identifier
+{
+  self = [super init];
+  if (!self) return nil;
+  _events = [NSMutableArray array];
+  _container = [[NSPersistentCloudKitContainer alloc] initWithName:@"Notes" managedObjectModel:model];
+  NSPersistentStoreDescription *description = [NSPersistentStoreDescription persistentStoreDescriptionWithURL:url];
+  NSPersistentCloudKitContainerOptions *options = [[NSPersistentCloudKitContainerOptions alloc] initWithContainerIdentifier:identifier];
+  options.databaseScope = CKDatabaseScopePrivate;
+  description.cloudKitContainerOptions = options;
+  [description setOption:@YES forKey:NSPersistentHistoryTrackingKey];
+  _container.persistentStoreDescriptions = @[ description ];
+  // FreeCloudKit's own: the test says when to sync.
+  _container.importInterval = 0;
+  _container.exportDelay = 3600;
+  [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(eventChanged:)
+                                               name:NSPersistentCloudKitContainerEventChangedNotification object:_container];
+  [_container loadPersistentStoresWithCompletionHandler:^(NSPersistentStoreDescription *loaded, NSError *error) {
+    if (error) NSLog(@"The store did not load: %@", error);
+  }];
+  _container.viewContext.automaticallyMergesChangesFromParent = YES;
+  // FreeCloudKit's own: the sync the store starts with has ended.
+  [_container syncAndWait:NULL];
+  return self;
+}
+
+- (void)dealloc
+{
+  [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)eventChanged:(NSNotification *)notification
+{
+  NSPersistentCloudKitContainerEvent *event = notification.userInfo[NSPersistentCloudKitContainerEventUserInfoKey];
+  @synchronized (_events) {
+    if (event.endDate && event.type == NSPersistentCloudKitContainerEventTypeExport) [_events addObject:event];
+  }
+}
+
+- (CKRecord *)recordOf:(NSManagedObject *)object
+{
+  return [self.container recordForManagedObjectID:object.objectID];
+}
+
+@end
+
+@interface FCLAppleNamesTests : FCLTestCase
+@end
+
+@implementation FCLAppleNamesTests
+
+- (void)testSourceWrittenForCloudKitSyncs
+{
+  FCLAppleNamesStack *one = [[FCLAppleNamesStack alloc] initWithModel:FCLTestModel() storeURL:[self temporaryURLNamed:@"one.sqlite"]
+                                                  containerIdentifier:self.containerIdentifier];
+  FCLAppleNamesStack *other = [[FCLAppleNamesStack alloc] initWithModel:FCLTestModel() storeURL:[self temporaryURLNamed:@"other.sqlite"]
+                                                    containerIdentifier:self.containerIdentifier];
+  XCTAssertEqualObjects(NSStringFromClass([one.container class]), @"FCLPersistentCloudKitContainer");
+  XCTAssertTrue([one.container isKindOfClass:[NSPersistentContainer class]]);
+  XCTAssertEqualObjects(one.container.persistentStoreDescriptions.firstObject.cloudKitContainerOptions.containerIdentifier, self.containerIdentifier);
+
+  CKContainer *cloud = [CKContainer containerWithIdentifier:self.containerIdentifier];
+  __block CKAccountStatus status = CKAccountStatusCouldNotDetermine;
+  __block BOOL answered = NO;
+  [cloud accountStatusWithCompletionHandler:^(CKAccountStatus accountStatus, NSError *error) {
+    status = accountStatus;
+    answered = YES;
+  }];
+  XCTAssertTrue([self waitFor:10 until:^BOOL {
+    return answered;
+  }]);
+  XCTAssertEqual(status, CKAccountStatusAvailable);
+
+  NSManagedObject *note = [NSEntityDescription insertNewObjectForEntityForName:@"Note" inManagedObjectContext:one.container.viewContext];
+  [note setValue:@"Milk" forKey:@"title"];
+  NSError *error = nil;
+  XCTAssertTrue([one.container.viewContext save:&error], @"%@", error);
+  CKRecord *record = [one recordOf:note];
+  CKRecordID *recordID = record.recordID;
+  XCTAssertEqualObjects(record.recordType, @"CD_Note");
+  XCTAssertNotNil(recordID.recordName);
+
+  // FreeCloudKit's own, to have the test wait: an app's saves go on their own.
+  XCTAssertTrue([one.container syncAndWait:&error], @"%@", error);
+  XCTAssertTrue([other.container syncAndWait:&error], @"%@", error);
+  XCTAssertEqual([self objectsOf:@"Note" in:other.container.viewContext sortedBy:@"title"].count, (NSUInteger)1);
+  @synchronized (one.events) {
+    XCTAssertGreaterThanOrEqual(one.events.count, (NSUInteger)1);
+    XCTAssertTrue(one.events.firstObject.succeeded);
+  }
+
+  NSError *none = [NSError errorWithDomain:CKErrorDomain code:CKErrorNotAuthenticated userInfo:nil];
+  XCTAssertEqualObjects(none.domain, @"CKErrorDomain");
+  XCTAssertEqual(none.code, 9);
+  [one.container syncAndWait:NULL];
+  [other.container syncAndWait:NULL];
+}
+
+// The record API, as source written for CloudKit uses it.
+- (void)testSourceWrittenForCloudKitRecordsSavesAndFinds
+{
+  CKDatabase *database = [CKContainer containerWithIdentifier:self.containerIdentifier].privateCloudDatabase;
+  XCTAssertEqual(database.databaseScope, CKDatabaseScopePrivate);
+
+  CKRecord *folder = [[CKRecord alloc] initWithRecordType:@"Folder"];
+  folder[@"name"] = @"Shopping";
+  CKRecordID *noteID = [[CKRecordID alloc] initWithRecordName:[NSUUID UUID].UUIDString];
+  CKRecord *note = [[CKRecord alloc] initWithRecordType:@"Note" recordID:noteID];
+  [note setObject:@"Milk" forKey:@"title"];
+  note[@"folder"] = [[CKReference alloc] initWithRecord:folder action:CKReferenceActionNone];
+
+  CKModifyRecordsOperation *modify = [[CKModifyRecordsOperation alloc] initWithRecordsToSave:@[ folder, note ] recordIDsToDelete:nil];
+  modify.savePolicy = CKRecordSaveIfServerRecordUnchanged;
+  __block NSError *failure = nil;
+  __block NSUInteger saved = 0;
+  modify.modifyRecordsCompletionBlock = ^(NSArray<CKRecord *> *records, NSArray<CKRecordID *> *recordIDs, NSError *operationError) {
+    saved = records.count;
+    failure = operationError;
+  };
+  [database addOperation:modify];
+  [modify waitUntilFinished];
+  XCTAssertNil(failure, @"%@", failure);
+  XCTAssertEqual(saved, (NSUInteger)2);
+
+  CKQuery *query = [[CKQuery alloc] initWithRecordType:@"Note" predicate:[NSPredicate predicateWithFormat:@"folder == %@", folder.recordID]];
+  query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"title" ascending:YES] ];
+  CKQueryOperation *find = [[CKQueryOperation alloc] initWithQuery:query];
+  find.zoneID = [CKRecordZone defaultRecordZone].zoneID;
+  find.resultsLimit = CKQueryOperationMaximumResults;
+  NSMutableArray<CKRecord *> *found = [NSMutableArray array];
+  find.recordFetchedBlock = ^(CKRecord *record) { [found addObject:record]; };
+  __block CKQueryCursor *more = nil;
+  find.queryCompletionBlock = ^(CKQueryCursor *cursor, NSError *operationError) {
+    more = cursor;
+    failure = operationError;
+  };
+  [database addOperation:find];
+  [find waitUntilFinished];
+  XCTAssertNil(failure, @"%@", failure);
+  XCTAssertNil(more);
+  XCTAssertEqual(found.count, (NSUInteger)1);
+  XCTAssertEqualObjects(found.firstObject.recordID, noteID);
+  XCTAssertEqualObjects([found.firstObject objectForKey:@"title"], @"Milk");
+  CKReference *reference = found.firstObject[@"folder"];
+  XCTAssertEqualObjects(reference.recordID, folder.recordID);
+
+  // An older version saved over a newer one: the error, as CloudKit says it.
+  CKRecord *newer = found.firstObject;
+  newer[@"title"] = @"Oat milk";
+  __block BOOL told = NO;
+  [database saveRecord:newer completionHandler:^(CKRecord *record, NSError *error) {
+    failure = error;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:10 until:^BOOL { return told; }]);
+  XCTAssertNil(failure, @"%@", failure);
+  note[@"title"] = @"Soy milk";
+  told = NO;
+  [database saveRecord:note completionHandler:^(CKRecord *record, NSError *error) {
+    failure = error;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:10 until:^BOOL { return told; }]);
+  XCTAssertEqualObjects(failure.domain, CKErrorDomain);
+  XCTAssertEqual(failure.code, CKErrorServerRecordChanged, @"%@", failure);
+  CKRecord *server = failure.userInfo[CKRecordChangedErrorServerRecordKey];
+  XCTAssertEqualObjects(server[@"title"], @"Oat milk");
+
+  told = NO;
+  [database deleteRecordWithID:noteID completionHandler:^(CKRecordID *recordID, NSError *error) {
+    failure = error;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:10 until:^BOOL { return told; }]);
+  XCTAssertNil(failure, @"%@", failure);
+  told = NO;
+  [database fetchRecordWithID:noteID completionHandler:^(CKRecord *record, NSError *error) {
+    failure = error;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:10 until:^BOOL { return told; }]);
+  XCTAssertEqual(failure.code, CKErrorUnknownItem);
+}
+
+@end

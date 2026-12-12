@@ -1,0 +1,79 @@
+// FCLRecordSchema, FCLRecordType — a database's record types, and what
+// each knows of its records at the service.
+// Copyright (C) 2026 FreeCloudKit contributors
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//
+// A database's record types are the entities its service serves, read
+// from the service's $metadata. A type knows how its records are rows
+// there: which set they are in, which property is the record's name,
+// which fields are which properties, and so what to ask the service to
+// read, find, save or delete one, and what record a row it answers is.
+//
+// Each entity is two types, one for each way to name its records
+// (FCLRecord.h): Note, and Core Data's CD_Note.
+//
+// What a type asks is a request of a JSON $batch, as the service reads
+// one: { method, url, headers, body }. A database sends them
+// (FCLDatabase's -answersTo:together:error:).
+
+#pragma once
+#import "FCLInternal.h"
+#import <ODataKit/ODataBatch.h>
+
+@class FCLRecordType;
+
+NS_ASSUME_NONNULL_BEGIN
+
+@interface FCLRecordSchema : NSObject
+// nil, and why, for what is no $metadata.
+- (nullable instancetype)initWithMetadata:(NSData *)metadata serviceRoot:(NSURL *)serviceRoot error:(NSError **)error;
+@property (nonatomic, readonly, copy) NSURL *serviceRoot;
+// The type of that name; nil when the service serves no such entity, or
+// one whose rows are not records (their key is not one text).
+- (nullable FCLRecordType *)typeNamed:(NSString *)recordType;
+// The zones its records are in: the two ways they are named.
+@property (nonatomic, readonly) NSArray<FCLRecordZone *> *zones;
+// The one of them an ID names; nil: no such zone.
+- (nullable FCLRecordZone *)zoneWithID:(FCLRecordZoneID *)zoneID;
+// The types a record of no known type may be of, by the zone its ID is
+// in: each set's own type, named as that zone names them. nil: no such
+// zone.
+- (nullable NSArray<FCLRecordType *> *)typesInZone:(FCLRecordZoneID *)zoneID;
+@end
+
+@interface FCLRecordType : NSObject
+- (instancetype)init FCL_UNAVAILABLE;
+@property (nonatomic, readonly, copy) NSString *name;
+// The zone its records are named in when nothing else says.
+@property (nonatomic, readonly, copy) FCLRecordZoneID *zoneID;
+
+#pragma mark Reading
+
+// The rows of those names, of the type and the types derived from it:
+// desiredKeys' fields of each (nil: all).
+- (nullable NSDictionary *)requestReadingNames:(NSArray<NSString *> *)names
+                                   desiredKeys:(nullable NSArray<NSString *> *)desiredKeys
+                                         error:(NSError **)error;
+// Where a query's rows are read from (a GET); nil, and
+// CKErrorInvalidArguments, for a predicate or a sort the service cannot
+// be asked.
+- (nullable NSURL *)URLOfQuery:(FCLQuery *)query desiredKeys:(nullable NSArray<NSString *> *)desiredKeys error:(NSError **)error;
+// The name of the record a row is; nil for what is no row of the type.
+- (nullable NSString *)nameOfRow:(NSDictionary *)row;
+// The record a row is, named in zoneID: of this type, or of the type
+// derived from it that the row says it is. As the service has it.
+- (nullable FCLRecord *)recordOfRow:(NSDictionary *)row zoneID:(FCLRecordZoneID *)zoneID;
+
+#pragma mark Saving and deleting
+
+// The record's fields sent (FCLRecordSavePolicy says which, and whether
+// the service's version matters); nil, and CKErrorInvalidArguments, for a
+// field the type has not or a value the field cannot hold.
+- (nullable NSDictionary *)requestSaving:(FCLRecord *)record policy:(FCLRecordSavePolicy)policy error:(NSError **)error;
+// The service took the save: the record is there as it is here, under
+// the change tag the answer gives.
+- (void)record:(FCLRecord *)record wasSavedWithAnswer:(FCLAnswer *)answer;
+- (nullable NSDictionary *)requestDeletingName:(NSString *)name error:(NSError **)error;
+@end
+
+NS_ASSUME_NONNULL_END
