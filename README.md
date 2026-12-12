@@ -258,7 +258,16 @@ make -f Makefile.apple check ODATAKIT_PRODUCTS=<folder of ODataKit's built frame
 
 or with ODataKit's XCFrameworks in `.deps/`. It makes
 `build/FreeCloudKit.framework` and `build/fcl-serve` (which finds the
-framework beside it, and ODataKit's where they were when it was built).
+framework beside it, and ODataKit's where they were when it was built);
+`install DESTDIR=<dir>` puts `FreeCloudKit.xcframework` there.
+
+Every push is built and tested on GitHub
+([.github/workflows/build.yml](.github/workflows/build.yml), with
+[gnustep-release-actions](https://github.com/ashalkhakov/gnustep-release-actions)'
+workflows): Linux on x86_64 and aarch64, and macOS. Each run uploads what
+it installs, and a `v*` tag attaches the same to the tag's release: the
+GNUstep archives (`freecloudkit-<version>-ubuntu22.04-<arch>.tar.xz`,
+unpacked at `/`) and the XCFramework (`freecloudkit-<version>-apple.zip`).
 
 ## Trying it
 
@@ -314,7 +323,8 @@ default: [Where the cloud is](#where-the-cloud-is)).
 - Of the server: a permissions file for the public database, stores other
   than SQLite files, and a way to give rows no one owns to a user
   ([docs/server.md](docs/server.md), What is not there).
-- Release archives, an Xcode project, CI.
+- A release (no tag has been made yet), an Xcode project, and builds for
+  Windows and iOS.
 
 ## Design
 
