@@ -5,7 +5,14 @@
 #                                   build/fcl-serve, the server a container
 #                                   syncs with (Server/)
 #   make -f Makefile.apple check    the tests (xctest)
+#   make -f Makefile.apple install DESTDIR=<dir>
+#                                   FreeCloudKit.xcframework, for what builds
+#                                   on it (unpacked into its .deps/)
 #   make -f Makefile.apple clean
+#
+# The framework's version is its Info.plist's
+# (Source/FreeCloudKit/Info.plist), which the release workflows stamp from
+# the tag (gnustep-release-actions' scripts/stamp-version.sh).
 #
 # ODataKit's frameworks come from .deps/, as XCFrameworks
 # (gnustep-release-actions' scripts/deps.sh apple fetches what
@@ -45,7 +52,7 @@ DEVELOPER := $(shell xcode-select -p)
 XCTEST_FRAMEWORKS = $(DEVELOPER)/Platforms/MacOSX.platform/Developer/Library/Frameworks
 XCTEST_LIBS = $(DEVELOPER)/Platforms/MacOSX.platform/Developer/usr/lib
 
-.PHONY: all deps test check clean
+.PHONY: all deps test check install clean
 all: $(FRAMEWORK) $(BUILD)/fcl-serve
 
 deps:
@@ -54,10 +61,10 @@ deps:
 
 # A framework as Xcode lays one out: its headers by <FreeCloudKit/...>.
 # (<CloudKit/CloudKit.h> is Apple's here, and is not installed.)
-$(FRAMEWORK): $(SOURCES) $(HEADERS) $(wildcard $(SOURCE)/*.h) | deps
+$(FRAMEWORK): $(SOURCES) $(HEADERS) $(wildcard $(SOURCE)/*.h) $(SOURCE)/Info.plist | deps
 	@rm -rf $@ && mkdir -p $@/Versions/A/Headers $@/Versions/A/Resources
 	cp $(HEADERS) $@/Versions/A/Headers/
-	printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>FreeCloudKit</string><key>CFBundleIdentifier</key><string>io.github.ashalkhakov.FreeCloudKit</string><key>CFBundleName</key><string>FreeCloudKit</string><key>CFBundlePackageType</key><string>FMWK</string><key>CFBundleShortVersionString</key><string>0.1.0</string><key>CFBundleVersion</key><string>1</string></dict></plist>\n' > $@/Versions/A/Resources/Info.plist
+	cp $(SOURCE)/Info.plist $@/Versions/A/Resources/Info.plist
 	$(CC) $(FLAGS) -dynamiclib -I$(SOURCE)/include -I$(SOURCE) $(ODATAKIT_FLAGS) $(SOURCES) \
 	  $(ODATAKIT_LIBS) -framework CoreData -framework Foundation \
 	  -install_name @rpath/FreeCloudKit.framework/Versions/A/FreeCloudKit -o $@/Versions/A/FreeCloudKit || { rm -rf $@; exit 1; }
@@ -95,6 +102,16 @@ test: $(BUILD)/FreeCloudKitTests.xctest $(BUILD)/fcl-serve $(BUILD)/Notes.momd
 	  xcrun xctest $(XCTEST_ARGS) $(BUILD)/FreeCloudKitTests.xctest
 
 check: test
+
+# The framework as an XCFramework, as what builds on FreeCloudKit finds
+# ODataKit's: <DESTDIR>/FreeCloudKit.xcframework/macos-<archs>/. (fcl-serve
+# is not installed: it finds its frameworks where they were when it was
+# built.)
+install: $(FRAMEWORK)
+	@test -n "$(DESTDIR)" || { echo "install: give DESTDIR"; exit 1; }
+	mkdir -p "$(DESTDIR)"
+	rm -rf "$(DESTDIR)/FreeCloudKit.xcframework"
+	xcodebuild -create-xcframework -framework $(abspath $(FRAMEWORK)) -output "$(DESTDIR)/FreeCloudKit.xcframework"
 
 clean:
 	rm -rf $(BUILD)
