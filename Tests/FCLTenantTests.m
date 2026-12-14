@@ -1,0 +1,487 @@
+// fcl-serve's tenants: each on storage of its own, used by its group's
+// users alone, and set up through the admin API by an administrator.
+// Copyright (C) 2026 FreeCloudKit contributors
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+#import "FCLServerTestCase.h"
+
+// The server's administrator, as its Administrators setting names them.
+static NSString * const FCLTestAdministrator = @"root";
+
+@interface FCLTenantTests : FCLServerTestCase
+@end
+
+@implementation FCLTenantTests
+
+// The server with a sign-in (a proxy's headers) and one administrator.
+- (BOOL)startServer
+{
+  return [self startServerWithModelURL:[self modelURLOfVersion:2]
+                             arguments:@[ @"-TrustedUserHeader", @"X-Forwarded-User", @"-Administrators", FCLTestAdministrator ]] != nil;
+}
+
+- (FCLTestAnswer *)administratorSends:(NSString *)method to:(NSString *)path body:(id)body
+{
+  return [self send:method to:[@"admin/" stringByAppendingString:path] body:body asUser:FCLTestAdministrator groups:nil];
+}
+
+// A tenant added through the admin API, its users the group's.
+- (void)addTenant:(NSString *)name group:(NSString *)group
+{
+  FCLTestAnswer *added = [self administratorSends:@"POST" to:@"Tenants" body:(@{ @"Name": name, @"Group": group })];
+  XCTAssertEqual(added.status, (NSInteger)201, @"%@", added.message);
+}
+
+- (NSString *)notesOf:(NSString *)tenant
+{
+  return [tenant stringByAppendingString:@"/private/Notes"];
+}
+
+#pragma mark Tests
+
+- (void)testTheAdminAPIIsTheAdministratorsAlone
+{
+  if (![self startServer]) return;
+  // No one reads how to sign in, and nothing else.
+  XCTAssertEqual([self get:@"admin/$metadata" asUser:nil].status, (NSInteger)200);
+  XCTAssertEqual([self get:@"admin/Tenants" asUser:nil].status, (NSInteger)401);
+  XCTAssertEqual([self get:@"admin/Tenants" asUser:@"alice"].status, (NSInteger)403);
+  XCTAssertEqual([self send:@"POST" to:@"admin/Tenants" body:(@{ @"Name": @"mine", @"Group": @"mine" }) asUser:@"alice" groups:@"mine"].status,
+                 (NSInteger)403);
+  FCLTestAnswer *tenants = [self administratorSends:@"GET" to:@"Tenants" body:nil];
+  XCTAssertEqual(tenants.status, (NSInteger)200);
+  XCTAssertEqualObjects([tenants.JSON objectForKey:@"value"], @[]);
+  // The registry's store answers: the server is ready.
+  XCTAssertEqual([self get:@"../ready" asUser:nil].status, (NSInteger)200);
+}
+
+- (void)testATenantAddedWhileTheServerRunsHasDatabasesOnItsOwnStore
+{
+  if (![self startServer]) return;
+  XCTAssertEqual([self get:[self notesOf:@"acme"] asUser:@"ann" groups:@"acme-staff"].status, (NSInteger)404);
+  [self addTenant:@"acme" group:@"acme-staff"];
+  [self addTenant:@"globex" group:@"globex-staff"];
+
+  // Two of a tenant's users sync through it, each with their own rows; a
+  // user of the other tenant, and one of the server's own databases, have
+  // none of them.
+  FCLPersistentCloudKitContainer *phone = [self deviceOfUser:@"ann" groups:@"acme-staff" tenant:@"acme"];
+  FCLPersistentCloudKitContainer *laptop = [self deviceOfUser:@"ann" groups:@"acme-staff" tenant:@"acme"];
+  FCLPersistentCloudKitContainer *colleague = [self deviceOfUser:@"art" groups:@"acme-staff" tenant:@"acme"];
+  FCLPersistentCloudKitContainer *other = [self deviceOfUser:@"gus" groups:@"globex-staff" tenant:@"globex"];
+  [self noteTitled:@"Acme's" on:phone];
+  [self noteTitled:@"Globex's" on:other];
+  [self sync:phone];
+  [self sync:other];
+  [self sync:laptop];
+  [self sync:colleague];
+  [self sync:other];
+  XCTAssertEqualObjects([self titlesOn:laptop], @[ @"Acme's" ]);
+  XCTAssertEqualObjects([self titlesOn:colleague], @[]);
+  XCTAssertEqualObjects([self titlesOn:other], @[ @"Globex's" ]);
+  XCTAssertEqualObjects([self titlesOn:[self deviceOfUser:@"ann"]], @[]);
+  XCTAssertEqual(phone.syncEngine.issues.count, (NSUInteger)0);
+  XCTAssertEqual(other.syncEngine.issues.count, (NSUInteger)0);
+
+  // The administrator asks whether its stores answer, which opens the one
+  // not asked for yet.
+  FCLTestAnswer *check = [self administratorSends:@"POST" to:@"CheckTenant" body:(@{ @"Name": @"acme" })];
+  XCTAssertEqual(check.status, (NSInteger)200, @"%@", check.message);
+  XCTAssertEqualObjects([[check.JSON objectForKey:@"value"] objectForKey:@"Ready"], @YES);
+  XCTAssertEqual([self administratorSends:@"POST" to:@"CheckTenant" body:(@{ @"Name": @"nobody" })].status, (NSInteger)404);
+  // Each tenant's rows are in files of its own.
+  NSFileManager *files = [NSFileManager defaultManager];
+  for (NSString *path in @[ @"tenants/acme/private.sqlite", @"tenants/acme/public.sqlite", @"tenants/globex/private.sqlite", @"tenants.sqlite" ]) {
+    XCTAssertTrue([files fileExistsAtPath:[self.stores URLByAppendingPathComponent:path].path], @"%@", path);
+  }
+}
+
+- (void)testOnlyATenantsGroupUsesIt
+{
+  if (![self startServer]) return;
+  [self addTenant:@"acme" group:@"acme-staff"];
+  [self addTenant:@"globex" group:@"globex-staff"];
+  NSString *notes = [self notesOf:@"acme"];
+  XCTAssertEqual([self get:notes asUser:@"ann" groups:@"acme-staff"].status, (NSInteger)200);
+  XCTAssertEqual([self get:notes asUser:@"ann" groups:@"friends,acme-staff"].status, (NSInteger)200);
+  XCTAssertEqual([self get:@"acme/public/Notes" asUser:@"ann" groups:@"acme-staff"].status, (NSInteger)200);
+  // Another tenant's user, a user of none, and the administrator.
+  XCTAssertEqual([self get:notes asUser:@"gus" groups:@"globex-staff"].status, (NSInteger)403);
+  XCTAssertEqual([self get:@"acme/public/Notes" asUser:@"gus" groups:@"globex-staff"].status, (NSInteger)403);
+  XCTAssertEqual([self get:notes asUser:@"eve" groups:nil].status, (NSInteger)403);
+  XCTAssertEqual([self get:notes asUser:@"eve" groups:@"acme"].status, (NSInteger)403);
+  XCTAssertEqual([self get:notes asUser:FCLTestAdministrator groups:nil].status, (NSInteger)403);
+  XCTAssertEqual([self send:@"POST" to:notes body:(@{ @"Title": @"Theirs now" }) asUser:@"gus" groups:@"globex-staff"].status, (NSInteger)403);
+  // No one: how to sign in, and nothing else.
+  XCTAssertEqual([self get:notes asUser:nil].status, (NSInteger)401);
+  XCTAssertEqual([self get:@"acme/private/$metadata" asUser:nil].status, (NSInteger)200);
+  // Nothing else is under a tenant's name.
+  XCTAssertEqual([self get:@"acme/shared/Notes" asUser:@"ann" groups:@"acme-staff"].status, (NSInteger)404);
+  XCTAssertEqual([self get:@"acme/admin/Tenants" asUser:@"ann" groups:@"acme-staff"].status, (NSInteger)404);
+
+  // The group changed: the users of the old one are out at once.
+  XCTAssertEqual([self administratorSends:@"PATCH" to:@"Tenants('acme')" body:(@{ @"Group": @"acme-all" })].status, (NSInteger)204);
+  XCTAssertEqual([self get:notes asUser:@"ann" groups:@"acme-staff"].status, (NSInteger)403);
+  XCTAssertEqual([self get:notes asUser:@"ann" groups:@"acme-all"].status, (NSInteger)200);
+  // Disabled: no one is served; enabled again, its users are.
+  XCTAssertEqual([self administratorSends:@"PATCH" to:@"Tenants('acme')" body:(@{ @"Enabled": @NO })].status, (NSInteger)204);
+  XCTAssertEqual([self get:notes asUser:@"ann" groups:@"acme-all"].status, (NSInteger)503);
+  XCTAssertEqual([self administratorSends:@"PATCH" to:@"Tenants('acme')" body:(@{ @"Enabled": @YES })].status, (NSInteger)204);
+  XCTAssertEqual([self get:notes asUser:@"ann" groups:@"acme-all"].status, (NSInteger)200);
+  // Removed: its address is no one's; its stores are left where they are.
+  XCTAssertEqual([self administratorSends:@"DELETE" to:@"Tenants('acme')" body:nil].status, (NSInteger)204);
+  XCTAssertEqual([self get:notes asUser:@"ann" groups:@"acme-all"].status, (NSInteger)404);
+  XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:[self.stores URLByAppendingPathComponent:@"tenants/acme/private.sqlite"].path]);
+}
+
+- (void)testATenantsRulesAreItsRows
+{
+  if (![self startServer]) return;
+  // Names: lower case, and none of the server's own.
+  for (NSString *name in @[ @"Acme", @"a b", @"-acme", @"", @"private", @"public", @"admin", @"../etc" ]) {
+    FCLTestAnswer *refused = [self administratorSends:@"POST" to:@"Tenants" body:(@{ @"Name": name, @"Group": @"staff" })];
+    XCTAssertEqual(refused.status, (NSInteger)400, @"%@", name);
+  }
+  // A group is required: a tenant is never everyone's.
+  XCTAssertEqual([self administratorSends:@"POST" to:@"Tenants" body:(@{ @"Name": @"open" })].status, (NSInteger)400);
+  XCTAssertEqual([self administratorSends:@"POST" to:@"Tenants" body:(@{ @"Name": @"open", @"Group": @" " })].status, (NSInteger)400);
+  // Storage: a kind there is, at a place that kind can be.
+  XCTAssertEqual([self administratorSends:@"POST" to:@"Tenants" body:(@{ @"Name": @"a", @"Group": @"a", @"StoreKind": @"oracle" })].status,
+                 (NSInteger)400);
+  XCTAssertEqual([self administratorSends:@"POST" to:@"Tenants"
+                                     body:(@{ @"Name": @"a", @"Group": @"a", @"StoreKind": @"sqlite", @"StoreLocation": @"relative/folder" })].status,
+                 (NSInteger)400);
+  XCTAssertEqual([self administratorSends:@"POST" to:@"Tenants"
+                                     body:(@{ @"Name": @"a", @"Group": @"a", @"StoreKind": @"postgresql", @"StoreLocation": @"/var/lib/a" })].status,
+                 (NSInteger)400);
+
+  // A folder of its own.
+  NSString *folder = [self temporaryURLNamed:@"own"].path;
+  FCLTestAnswer *added = [self administratorSends:@"POST" to:@"Tenants"
+                                             body:(@{ @"Name": @"acme", @"Group": @"acme-staff", @"DisplayName": @"Acme Ltd", @"StoreLocation": folder })];
+  XCTAssertEqual(added.status, (NSInteger)201, @"%@", added.message);
+  XCTAssertEqualObjects([added.JSON objectForKey:@"StoreKind"], @"sqlite");
+  XCTAssertNil([added.JSON objectForKey:@"StoreSecret"]);
+  XCTAssertEqual([self get:[self notesOf:@"acme"] asUser:@"ann" groups:@"acme-staff"].status, (NSInteger)200);
+  XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:[folder stringByAppendingPathComponent:@"private.sqlite"]]);
+  // Twice the same name; and neither its name nor its storage changed by
+  // writing them.
+  XCTAssertEqual([self administratorSends:@"POST" to:@"Tenants" body:(@{ @"Name": @"acme", @"Group": @"x" })].status, (NSInteger)400);
+  XCTAssertEqual([[[self administratorSends:@"GET" to:@"Tenants" body:nil].JSON objectForKey:@"value"] count], (NSUInteger)1);
+  FCLTestAnswer *moved = [self administratorSends:@"PATCH" to:@"Tenants('acme')" body:(@{ @"StoreLocation": [folder stringByAppendingString:@"2"] })];
+  XCTAssertEqual(moved.status, (NSInteger)400);
+  XCTAssertTrue([moved.message containsString:@"MoveTenant"], @"%@", moved.message);
+  XCTAssertEqual([self administratorSends:@"PATCH" to:@"Tenants('acme')" body:(@{ @"StoreKind": @"mysql" })].status, (NSInteger)400);
+  XCTAssertEqual([self administratorSends:@"PATCH" to:@"Tenants('acme')" body:(@{ @"DisplayName": @"Acme Limited" })].status, (NSInteger)204);
+}
+
+- (void)testTenantsNeedASignIn
+{
+  // A server that asks no one, on loopback: whoever reaches it administers
+  // it, and its own two databases are everyone's.
+  if (![self startServerWithModelURL:[self modelURLOfVersion:2] arguments:@[]]) return;
+  FCLTestAnswer *added = [self send:@"POST" to:@"admin/Tenants" body:(@{ @"Name": @"acme", @"Group": @"acme-staff" }) asUser:nil groups:nil];
+  XCTAssertEqual(added.status, (NSInteger)201, @"%@", added.message);
+  XCTAssertEqual([self get:@"private/Notes" asUser:nil].status, (NSInteger)200);
+  // No one can be told to belong to a tenant, so no one is served it.
+  FCLTestAnswer *refused = [self get:[self notesOf:@"acme"] asUser:@"ann" groups:@"acme-staff"];
+  XCTAssertEqual(refused.status, (NSInteger)403);
+  XCTAssertTrue([refused.message containsString:@"sign-in"], @"%@", refused.message);
+}
+
+- (void)testATenantsStoreOfAnOlderModelVersionIsBroughtToTheCurrentOne
+{
+  NSArray *arguments = @[ @"-TrustedUserHeader", @"X-Forwarded-User", @"-Administrators", FCLTestAdministrator ];
+  NSTask *first = [self startServerWithModelURL:[self modelURLOfVersion:1] arguments:arguments];
+  if (!first) return;
+  [self addTenant:@"acme" group:@"acme-staff"];
+  FCLPersistentCloudKitContainer *old = [self deviceOfUser:@"ann" groups:@"acme-staff" tenant:@"acme" container:@"ann.old"
+                                                     model:[self modelOfVersion:1] scope:FCLDatabaseScopePrivate];
+  [self noteTitled:@"Milk" on:old];
+  [self sync:old];
+  [self forget:old];
+  [self.made removeObject:old];
+  [self stopServer:first];
+
+  // The app's second version: the tenant is still there, and its store is
+  // brought over when it is first asked for.
+  if (![self startServerWithModelURL:[self modelURLOfVersion:2] arguments:arguments]) return;
+  FCLPersistentCloudKitContainer *phone = [self deviceOfUser:@"ann" groups:@"acme-staff" tenant:@"acme"];
+  XCTAssertEqualObjects([self titlesOn:phone], @[ @"Milk" ]);
+  NSString *before = [self.stores URLByAppendingPathComponent:@"tenants/acme/private.sqlite.old"].path;
+  XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:before], @"the store before is kept");
+  NSManagedObject *note = [self objectsOf:@"Note" in:phone.viewContext sortedBy:@"title"].firstObject;
+  [note setValue:@"food" forKey:@"tag"];
+  NSError *error = nil;
+  XCTAssertTrue([phone.viewContext save:&error], @"%@", error);
+  [self sync:phone];
+  XCTAssertEqual(phone.syncEngine.issues.count, (NSUInteger)0);
+}
+
+#pragma mark Moving
+
+- (FCLTestAnswer *)moveTenant:(NSString *)name to:(NSDictionary *)storage
+{
+  NSMutableDictionary *body = [storage mutableCopy];
+  body[@"Name"] = name;
+  return [self administratorSends:@"POST" to:@"MoveTenant" body:body];
+}
+
+// A tenant with two users' rows and a public row, moved to that storage:
+// nothing of it is lost, a change a device had not sent yet goes up after,
+// and its devices carry on.
+- (void)moveTenantNamed:(NSString *)name to:(NSDictionary *)storage
+{
+  NSString *group = [name stringByAppendingString:@"-staff"];
+  FCLPersistentCloudKitContainer *phone = [self deviceOfUser:@"ann" groups:group tenant:name container:[name stringByAppendingString:@".phone"]
+                                                       model:[self modelOfVersion:2] scope:FCLDatabaseScopePrivate];
+  FCLPersistentCloudKitContainer *laptop = [self deviceOfUser:@"ann" groups:group tenant:name container:[name stringByAppendingString:@".laptop"]
+                                                        model:[self modelOfVersion:2] scope:FCLDatabaseScopePrivate];
+  FCLPersistentCloudKitContainer *colleague = [self deviceOfUser:@"art" groups:group tenant:name container:[name stringByAppendingString:@".art"]
+                                                           model:[self modelOfVersion:2] scope:FCLDatabaseScopePrivate];
+  FCLPersistentCloudKitContainer *shared = [self deviceOfUser:@"art" groups:group tenant:name container:[name stringByAppendingString:@".all"]
+                                                        model:[self modelOfVersion:2] scope:FCLDatabaseScopePublic];
+  [self noteTitled:@"Ann's" on:phone];
+  [self noteTitled:@"Art's" on:colleague];
+  [self noteTitled:@"Everyone's" on:shared];
+  for (FCLPersistentCloudKitContainer *each in @[ phone, colleague, shared, laptop ]) [self sync:each];
+  XCTAssertEqualObjects([self titlesOn:laptop], @[ @"Ann's" ], @"%@", name);
+  // Saved on the phone, and not sent before the move.
+  [self noteTitled:@"Ann's later" on:phone];
+
+  FCLTestAnswer *moved = [self moveTenant:name to:storage];
+  XCTAssertEqual(moved.status, (NSInteger)200, @"%@: %@", name, moved.message);
+  // Two notes and their folders in the private database, one and its
+  // folder in the public one.
+  XCTAssertEqualObjects([[moved.JSON objectForKey:@"value"] objectForKey:@"Rows"], @6, @"%@: %@", name, moved.JSON);
+  NSDictionary *row = [self administratorSends:@"GET" to:[NSString stringWithFormat:@"Tenants('%@')", name] body:nil].JSON;
+  XCTAssertEqualObjects(row[@"StoreKind"], storage[@"StoreKind"], @"%@", name);
+
+  [self sync:phone];
+  [self sync:laptop];
+  [self sync:colleague];
+  [self sync:shared];
+  XCTAssertEqualObjects([self titlesOn:laptop], (@[ @"Ann's", @"Ann's later" ]), @"%@", name);
+  XCTAssertEqualObjects([self titlesOn:phone], (@[ @"Ann's", @"Ann's later" ]), @"%@", name);
+  XCTAssertEqualObjects([self titlesOn:colleague], @[ @"Art's" ], @"%@", name);
+  XCTAssertEqualObjects([self titlesOn:shared], @[ @"Everyone's" ], @"%@", name);
+  NSManagedObject *theirs = [self objectsOf:@"Note" in:laptop.viewContext sortedBy:@"title"].firstObject;
+  XCTAssertEqualObjects([theirs valueForKeyPath:@"folder.name"], @"Shopping", @"%@", name);
+  // A change after the move reaches the other device.
+  [theirs setValue:@"Ann's own" forKey:@"title"];
+  NSError *error = nil;
+  XCTAssertTrue([laptop.viewContext save:&error], @"%@", error);
+  [self sync:laptop];
+  [self sync:phone];
+  XCTAssertEqualObjects([self titlesOn:phone], (@[ @"Ann's later", @"Ann's own" ]), @"%@", name);
+  XCTAssertEqual(phone.syncEngine.issues.count, (NSUInteger)0, @"%@: %@", name, phone.syncEngine.issues);
+  XCTAssertEqual(laptop.syncEngine.issues.count, (NSUInteger)0, @"%@: %@", name, laptop.syncEngine.issues);
+  for (FCLPersistentCloudKitContainer *each in @[ phone, laptop, colleague, shared ]) {
+    [self forget:each];
+    [self.made removeObject:each];
+  }
+}
+
+- (void)testATenantMovedToOtherStorageKeepsItsDataAndItsDevices
+{
+  if (![self startServer]) return;
+  [self addTenant:@"acme" group:@"acme-staff"];
+  NSString *folder = [self temporaryURLNamed:@"moved"].path;
+  [self moveTenantNamed:@"acme" to:@{ @"StoreKind": @"sqlite", @"StoreLocation": folder }];
+  NSFileManager *files = [NSFileManager defaultManager];
+  XCTAssertTrue([files fileExistsAtPath:[folder stringByAppendingPathComponent:@"private.sqlite"]]);
+  XCTAssertTrue([files fileExistsAtPath:[folder stringByAppendingPathComponent:@"public.sqlite"]]);
+  // The storage it had is left as it was.
+  XCTAssertTrue([files fileExistsAtPath:[self.stores URLByAppendingPathComponent:@"tenants/acme/private.sqlite"].path]);
+
+  // Where it is already; where data is already; a tenant there is not; and
+  // storage no tenant can have.
+  XCTAssertEqual([self moveTenant:@"acme" to:(@{ @"StoreKind": @"sqlite", @"StoreLocation": folder })].status, (NSInteger)400);
+  FCLTestAnswer *back = [self moveTenant:@"acme" to:(@{ @"StoreKind": @"sqlite" })];
+  XCTAssertEqual(back.status, (NSInteger)409);
+  XCTAssertTrue([back.message containsString:@"holds data already"], @"%@", back.message);
+  XCTAssertEqual([self moveTenant:@"nobody" to:(@{ @"StoreKind": @"sqlite", @"StoreLocation": folder })].status, (NSInteger)404);
+  XCTAssertEqual([self moveTenant:@"acme" to:(@{ @"StoreKind": @"sqlite", @"StoreLocation": @"relative" })].status, (NSInteger)400);
+  // Refused, it is served where it was.
+  XCTAssertEqual([self get:[self notesOf:@"acme"] asUser:@"ann" groups:@"acme-staff"].status, (NSInteger)200);
+  XCTAssertEqual([self moveTenant:@"acme" to:(@{ @"StoreKind": @"sqlite", @"StoreLocation": folder }) ].status, (NSInteger)400);
+}
+
+- (void)testATenantMovesFromFilesToADatabaseServerAndBack
+{
+  NSArray<NSArray<NSString *> *> *servers = [self databaseServers];
+  if (!servers.count || ![self startServer]) return;
+  for (NSArray<NSString *> *server in servers) {
+    NSString *name = [server[0] stringByAppendingString:@"-moved"];
+    [self addTenant:name group:[name stringByAppendingString:@"-staff"]];
+    [self moveTenantNamed:name to:@{ @"StoreKind": server[1], @"StoreLocation": server[2], @"StoreSchema": [self schemaNamed:@"moved"] }];
+    // The password went with it, and is kept apart.
+    NSDictionary *row = [self administratorSends:@"GET" to:[NSString stringWithFormat:@"Tenants('%@')", name] body:nil].JSON;
+    XCTAssertEqualObjects(row[@"StoreLocation"], [self URL:server[2] withPassword:nil], @"%@", name);
+
+    // And back to files: the rows the devices added since (a note and its
+    // folder) are among them.
+    NSString *folder = [self temporaryURLNamed:name].path;
+    FCLTestAnswer *back = [self moveTenant:name to:(@{ @"StoreKind": @"sqlite", @"StoreLocation": folder })];
+    XCTAssertEqual(back.status, (NSInteger)200, @"%@: %@", name, back.message);
+    XCTAssertEqualObjects([[back.JSON objectForKey:@"value"] objectForKey:@"Rows"], @8, @"%@: %@", name, back.JSON);
+    FCLPersistentCloudKitContainer *fresh = [self deviceOfUser:@"ann" groups:[name stringByAppendingString:@"-staff"] tenant:name
+                                                     container:[name stringByAppendingString:@".fresh"] model:[self modelOfVersion:2]
+                                                         scope:FCLDatabaseScopePrivate];
+    XCTAssertEqualObjects([self titlesOn:fresh], (@[ @"Ann's later", @"Ann's own" ]), @"%@", name);
+  }
+}
+
+#pragma mark Database servers
+
+// The database servers the environment names, as the workflows and
+// docs/building.md start them (POSTGRES_URL, MYSQL_URL, MARIADB_URL): for
+// each, a name, the tenant storage kind it is, and its URL. None on a
+// server built against Apple's Core Data, which opens no such store.
+- (NSArray<NSArray<NSString *> *> *)databaseServers
+{
+  NSMutableArray *servers = [NSMutableArray array];
+#if !defined(__APPLE__)
+  NSDictionary *environment = [NSProcessInfo processInfo].environment;
+  for (NSArray<NSString *> *each in @[ @[ @"postgres", @"postgresql", @"POSTGRES_URL" ], @[ @"mysql", @"mysql", @"MYSQL_URL" ],
+                                       @[ @"mariadb", @"mysql", @"MARIADB_URL" ] ]) {
+    NSString *url = environment[each[2]];
+    if (url.length) [servers addObject:@[ each[0], each[1], url ]];
+  }
+#endif
+  if (!servers.count) NSLog(@"no POSTGRES_URL, MYSQL_URL or MARIADB_URL: the tenants in database servers are not tested");
+  return servers;
+}
+
+// A schema prefix no other run of the tests has used in that server.
+- (NSString *)schemaNamed:(NSString *)name
+{
+  NSString *run = [[self.run stringByReplacingOccurrencesOfString:@"-" withString:@""] substringToIndex:10].lowercaseString;
+  return [NSString stringWithFormat:@"t%@_%@", run, name];
+}
+
+- (NSString *)URL:(NSString *)url withPassword:(NSString *)password
+{
+  NSURLComponents *parts = [NSURLComponents componentsWithString:url];
+  parts.password = password;
+  return parts.string;
+}
+
+- (void)testATenantInADatabaseServerSyncsItsUsersAndKeepsItsPassword
+{
+  NSArray<NSArray<NSString *> *> *servers = [self databaseServers];
+  if (!servers.count || ![self startServer]) return;
+  for (NSArray<NSString *> *server in servers) {
+    NSString *name = server[0], *group = [server[0] stringByAppendingString:@"-staff"];
+    NSDictionary *tenant = @{ @"Name": name, @"Group": group, @"StoreKind": server[1], @"StoreLocation": server[2],
+                              @"StoreSchema": [self schemaNamed:name] };
+    FCLTestAnswer *added = [self administratorSends:@"POST" to:@"Tenants" body:tenant];
+    XCTAssertEqual(added.status, (NSInteger)201, @"%@: %@", name, added.message);
+    // The password is the server's: no answer has it.
+    NSString *password = [NSURLComponents componentsWithString:server[2]].password;
+    XCTAssertTrue(password.length > 0);
+    NSString *shown = [added.JSON objectForKey:@"StoreLocation"];
+    XCTAssertEqualObjects(shown, [self URL:server[2] withPassword:nil], @"%@", name);
+    NSString *listed = [[NSString alloc] initWithData:[self administratorSends:@"GET" to:@"Tenants" body:nil].data encoding:NSUTF8StringEncoding];
+    NSString *secret = [NSString stringWithFormat:@":%@@", password];
+    XCTAssertFalse([listed containsString:secret], @"%@", name);
+
+    FCLTestAnswer *check = [self administratorSends:@"POST" to:@"CheckTenant" body:(@{ @"Name": name })];
+    XCTAssertEqualObjects([[check.JSON objectForKey:@"value"] objectForKey:@"Ready"], @YES, @"%@: %@", name, check.JSON);
+
+    // Its users sync through it, each with their own rows, as in files.
+    FCLPersistentCloudKitContainer *phone = [self deviceOfUser:@"ann" groups:group tenant:name];
+    FCLPersistentCloudKitContainer *laptop = [self deviceOfUser:@"ann" groups:group tenant:name];
+    FCLPersistentCloudKitContainer *colleague = [self deviceOfUser:@"art" groups:group tenant:name];
+    NSManagedObject *note = [self noteTitled:@"Milk" on:phone];
+    [self sync:phone];
+    [self sync:laptop];
+    [self sync:colleague];
+    XCTAssertEqualObjects([self titlesOn:laptop], @[ @"Milk" ], @"%@", name);
+    XCTAssertEqualObjects([self titlesOn:colleague], @[], @"%@", name);
+    NSManagedObject *theirs = [self objectsOf:@"Note" in:laptop.viewContext sortedBy:@"title"].firstObject;
+    XCTAssertEqualObjects([theirs valueForKeyPath:@"folder.name"], @"Shopping", @"%@", name);
+    // A change and a deletion come back the other way.
+    [theirs setValue:@"Oat milk" forKey:@"title"];
+    NSError *error = nil;
+    XCTAssertTrue([laptop.viewContext save:&error], @"%@", error);
+    [self sync:laptop];
+    [self sync:phone];
+    XCTAssertEqualObjects([self titlesOn:phone], @[ @"Oat milk" ], @"%@", name);
+    [phone.viewContext refreshObject:note mergeChanges:NO];
+    [phone.viewContext deleteObject:note];
+    XCTAssertTrue([phone.viewContext save:&error], @"%@", error);
+    [self sync:phone];
+    [self sync:laptop];
+    XCTAssertEqualObjects([self titlesOn:laptop], @[], @"%@", name);
+    XCTAssertEqual(phone.syncEngine.issues.count, (NSUInteger)0, @"%@: %@", name, phone.syncEngine.issues);
+    XCTAssertEqual(laptop.syncEngine.issues.count, (NSUInteger)0, @"%@: %@", name, laptop.syncEngine.issues);
+    // The public database is the tenant's users' together.
+    XCTAssertEqual([self get:[name stringByAppendingString:@"/public/Notes"] asUser:@"art" groups:group].status, (NSInteger)200, @"%@", name);
+  }
+}
+
+- (void)testATenantWhoseDatabaseServerRefusesItIsNotServedUntilItsPasswordIsRight
+{
+  NSArray<NSArray<NSString *> *> *servers = [self databaseServers];
+  if (!servers.count || ![self startServer]) return;
+  for (NSArray<NSString *> *server in servers) {
+    NSString *name = [server[0] stringByAppendingString:@"-locked"], *group = @"staff";
+    NSDictionary *tenant = @{ @"Name": name, @"Group": group, @"StoreKind": server[1],
+                              @"StoreLocation": [self URL:server[2] withPassword:@"not-the-password"], @"StoreSchema": [self schemaNamed:@"locked"] };
+    XCTAssertEqual([self administratorSends:@"POST" to:@"Tenants" body:tenant].status, (NSInteger)201, @"%@", name);
+    NSString *notes = [self notesOf:name];
+    XCTAssertEqual([self get:notes asUser:@"ann" groups:group].status, (NSInteger)503, @"%@", name);
+    FCLTestAnswer *check = [self administratorSends:@"POST" to:@"CheckTenant" body:(@{ @"Name": name })];
+    NSDictionary *found = [check.JSON objectForKey:@"value"];
+    XCTAssertEqualObjects(found[@"Ready"], @NO, @"%@: %@", name, found);
+    XCTAssertFalse([[found[@"Private"] description] containsString:@"not-the-password"], @"%@", found);
+    // The same place written with another password: the password changed,
+    // which is no move. The other tenants of the server were served
+    // meanwhile.
+    NSString *path = [NSString stringWithFormat:@"Tenants('%@')", name];
+    XCTAssertEqual([self administratorSends:@"PATCH" to:path body:(@{ @"StoreLocation": server[2] })].status, (NSInteger)204, @"%@", name);
+    XCTAssertEqual([self get:notes asUser:@"ann" groups:group].status, (NSInteger)200, @"%@", name);
+  }
+}
+
+- (void)testATenantInADatabaseServerIsBroughtToTheCurrentModelVersion
+{
+  NSArray<NSArray<NSString *> *> *servers = [self databaseServers];
+  if (!servers.count) return;
+  NSArray *arguments = @[ @"-TrustedUserHeader", @"X-Forwarded-User", @"-Administrators", FCLTestAdministrator ];
+  NSTask *first = [self startServerWithModelURL:[self modelURLOfVersion:1] arguments:arguments];
+  if (!first) return;
+  for (NSArray<NSString *> *server in servers) {
+    NSString *name = [server[0] stringByAppendingString:@"-old"];
+    NSDictionary *tenant = @{ @"Name": name, @"Group": @"staff", @"StoreKind": server[1], @"StoreLocation": server[2],
+                              @"StoreSchema": [self schemaNamed:@"old"] };
+    XCTAssertEqual([self administratorSends:@"POST" to:@"Tenants" body:tenant].status, (NSInteger)201, @"%@", name);
+    FCLPersistentCloudKitContainer *old = [self deviceOfUser:@"ann" groups:@"staff" tenant:name container:[name stringByAppendingString:@".v1"]
+                                                       model:[self modelOfVersion:1] scope:FCLDatabaseScopePrivate];
+    [self noteTitled:@"Milk" on:old];
+    [self sync:old];
+    [self forget:old];
+    [self.made removeObject:old];
+  }
+  [self stopServer:first];
+
+  // The app's second version (a note has a tag): each database is brought
+  // over in place when the tenant is first asked for.
+  if (![self startServerWithModelURL:[self modelURLOfVersion:2] arguments:arguments]) return;
+  for (NSArray<NSString *> *server in servers) {
+    NSString *name = [server[0] stringByAppendingString:@"-old"];
+    FCLPersistentCloudKitContainer *phone = [self deviceOfUser:@"ann" groups:@"staff" tenant:name];
+    XCTAssertEqualObjects([self titlesOn:phone], @[ @"Milk" ], @"%@", name);
+    NSManagedObject *note = [self objectsOf:@"Note" in:phone.viewContext sortedBy:@"title"].firstObject;
+    [note setValue:@"food" forKey:@"tag"];
+    NSError *error = nil;
+    XCTAssertTrue([phone.viewContext save:&error], @"%@", error);
+    [self sync:phone];
+    XCTAssertEqual(phone.syncEngine.issues.count, (NSUInteger)0, @"%@: %@", name, phone.syncEngine.issues);
+    FCLPersistentCloudKitContainer *laptop = [self deviceOfUser:@"ann" groups:@"staff" tenant:name];
+    XCTAssertEqualObjects([[self objectsOf:@"Note" in:laptop.viewContext sortedBy:@"title"].firstObject valueForKey:@"tag"], @"food", @"%@", name);
+  }
+}
+
+@end

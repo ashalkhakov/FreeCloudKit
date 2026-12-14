@@ -18,7 +18,19 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface FCLOwnedSetHandler : ODataSyncSetHandler
+// A synced set of a database, in the store it is in now. A device's place
+// in the set's changes (its delta link) is a place in that store's
+// history, so the link says which store it is of: one followed after the
+// database was moved to another store (FCLTenantMove.h), or its store was
+// replaced by a copy, is answered 410 Gone, and the device reads the set
+// whole again, which ODataSync does by itself.
+@interface FCLSetHandler : ODataSyncSetHandler
+// Each synced set of the service that has ODataSync's plain handler given
+// one of these. After ODataSyncService is made of the service.
++ (void)serveSetsOfService:(ODataService *)service;
+@end
+
+@interface FCLOwnedSetHandler : FCLSetHandler
 // Each set of the service whose entity keeps an owner given one of these.
 // Before ODataSyncService is made of the service (it keeps a handler that
 // is already ODataSync's kind).

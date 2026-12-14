@@ -11,7 +11,10 @@
 //   public    one set of rows, everyone's the server lets in
 //
 // It is the application's module for that database: mounted at its root's
-// path, its store a readiness check under its own name.
+// path, its store a readiness check under its own name. A tenant's
+// database (FCLServerTenant.h) is no module: it is made while the server
+// runs, joins the application (-joinApplication:error:), and is reached
+// through the tenants' route, which hands it requests (handler).
 
 #pragma once
 #import <ODataService/ODataServer.h>
@@ -25,6 +28,9 @@ NS_ASSUME_NONNULL_BEGIN
 // private, public: the database's part of the container's service root,
 // and of its store's file name.
 + (NSString *)nameOfScope:(FCLDatabaseScope)scope;
+// The scope a database's name stands for (private, public): NO for any
+// other name.
++ (BOOL)scope:(FCLDatabaseScope *)scope isNamed:(NSString *)name;
 // The database of that scope: its store opened (migrated first when it has
 // to be), and served at serviceRoot. nil, with the error, when the store
 // does not open.
@@ -35,6 +41,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) ODataService *service;
 // ODataSync's part of the service.
 @property (nonatomic, readonly) ODataSyncService *histories;
+// Given the application's sign-in and metrics, with no route of its own.
+// NO, with the error, when its service cannot declare its operations.
+- (BOOL)joinApplication:(HSApplication *)application error:(NSError **)error;
+// What answers a request that is this database's.
+@property (nonatomic, readonly) ODataServiceHandler *handler;
 @end
 
 NS_ASSUME_NONNULL_END

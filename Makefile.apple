@@ -1,13 +1,21 @@
 # FreeCloudKit on macOS: the framework and its tests, on Apple's Core Data
 # and ODataKit's frameworks.
 #
-#   make -f Makefile.apple          build/FreeCloudKit.framework, and
+#   make -f Makefile.apple          build/FreeCloudKit.framework,
 #                                   build/fcl-serve, the server a container
-#                                   syncs with (Server/)
-#   make -f Makefile.apple check    the tests (xctest)
+#                                   syncs with (Server/), and the examples
+#                                   (Examples/: build/records), and
+#                                   build/FreeCloudKitAdmin.app, the tenants'
+#                                   desktop app (Apps/Admin/)
+#   make -f Makefile.apple check    the tests (xctest), and the app driven
+#                                   from within against a server of its own
 #   make -f Makefile.apple install DESTDIR=<dir>
 #                                   FreeCloudKit.xcframework, for what builds
-#                                   on it (unpacked into its .deps/)
+#                                   on it (unpacked into its .deps/), and
+#                                   FreeCloudKitAdmin.app as it ships: the
+#                                   frameworks it links inside it
+#   make -f Makefile.apple installcheck DESTDIR=<dir>
+#                                   the installed app, driven the same
 #   make -f Makefile.apple clean
 #
 # The framework's version is its Info.plist's
@@ -20,6 +28,9 @@
 # ODATAKIT_PRODUCTS names:
 #
 #   make -f Makefile.apple check ODATAKIT_PRODUCTS=../ODataKit/build/DerivedData/Build/Products/Release
+#
+# Sparkle, the app's updates, comes from .deps/ too (the same pins), or
+# from the folder SPARKLE_DIR names (an XCFramework's macOS slice).
 
 BUILD = build
 DEPS ?= .deps
@@ -31,9 +42,11 @@ ODATAKIT = ODataKit OTelKit ODataIncrementalStore HTTPServerKit ODataService ODa
 ifdef ODATAKIT_PRODUCTS
 ODATAKIT_DIRS = $(abspath $(ODATAKIT_PRODUCTS))
 ODATAKIT_HAS = $(ODATAKIT_PRODUCTS)/ODataSync.framework
+ODATAKIT_FRAMEWORKS = $(foreach f,$(ODATAKIT),$(abspath $(ODATAKIT_PRODUCTS))/$(f).framework)
 else
 ODATAKIT_DIRS = $(foreach f,$(ODATAKIT),$(abspath $(DEPS)/$(f).xcframework/macos-arm64_x86_64))
 ODATAKIT_HAS = $(DEPS)/ODataSync.xcframework
+ODATAKIT_FRAMEWORKS = $(foreach f,$(ODATAKIT),$(abspath $(DEPS)/$(f).xcframework/macos-arm64_x86_64)/$(f).framework)
 endif
 comma = ,
 ODATAKIT_FLAGS = $(addprefix -F,$(ODATAKIT_DIRS))
@@ -52,8 +65,16 @@ DEVELOPER := $(shell xcode-select -p)
 XCTEST_FRAMEWORKS = $(DEVELOPER)/Platforms/MacOSX.platform/Developer/Library/Frameworks
 XCTEST_LIBS = $(DEVELOPER)/Platforms/MacOSX.platform/Developer/usr/lib
 
-.PHONY: all deps test check install clean
-all: $(FRAMEWORK) $(BUILD)/fcl-serve
+ADMIN = Apps/Admin
+ADMIN_APP = $(BUILD)/FreeCloudKitAdmin.app
+ADMIN_EXECUTABLE = Contents/MacOS/FreeCloudKitAdmin
+# The updater's Apple half (Apps/Admin/FCAUpdater.h); the GNUstep half is the GNUmakefile's.
+ADMIN_SOURCES = $(filter-out $(ADMIN)/FCAUpdater-GNUstep.m,$(wildcard $(ADMIN)/*.m))
+ADMIN_XIBS = $(wildcard $(ADMIN)/*.xib)
+SPARKLE_DIR ?= $(abspath $(DEPS)/Sparkle.xcframework/macos-arm64_x86_64)
+
+.PHONY: all deps test check install installcheck clean
+all: $(FRAMEWORK) $(BUILD)/fcl-serve $(BUILD)/records $(ADMIN_APP)
 
 deps:
 	@test -d $(ODATAKIT_HAS) \
@@ -80,6 +101,31 @@ $(BUILD)/fcl-serve: $(SERVER) $(wildcard Server/*.h) $(FRAMEWORK)
 	  -framework FreeCloudKit $(ODATAKIT_LIBS) -framework CoreData -framework Foundation \
 	  -Wl,-rpath,@executable_path -Wl,-rpath,$(abspath $(BUILD)) $(ODATAKIT_RPATHS) -o $@
 
+# The example programs (Examples/), linked as fcl-serve is.
+$(BUILD)/records: Examples/records.m $(FRAMEWORK)
+	$(CC) $(FLAGS) -F$(BUILD) $(ODATAKIT_FLAGS) $< \
+	  -framework FreeCloudKit $(ODATAKIT_LIBS) -framework CoreData -framework Foundation \
+	  -Wl,-rpath,@executable_path -Wl,-rpath,$(abspath $(BUILD)) $(ODATAKIT_RPATHS) -o $@
+
+# The tenants' desktop app: its code, its windows (the XIBs compiled) and
+# its icon. Built, it finds its frameworks where they were found; installed,
+# inside it (install copies them).
+$(ADMIN_APP): $(ADMIN_SOURCES) $(wildcard $(ADMIN)/*.h) $(ADMIN_XIBS) $(ADMIN)/Info.plist $(ADMIN)/FreeCloudKitAdmin.png | deps
+	@test -d $(SPARKLE_DIR)/Sparkle.framework \
+	  || { echo "no Sparkle in $(SPARKLE_DIR): gnustep-release-actions' scripts/deps.sh apple fetches what .github/pins.env names, or name an XCFramework's macOS slice as SPARKLE_DIR"; exit 1; }
+	rm -rf $@ && mkdir -p $@/Contents/MacOS $@/Contents/Resources
+	cp $(ADMIN)/Info.plist $@/Contents/
+	$(CC) $(FLAGS) -I$(ADMIN) $(ODATAKIT_FLAGS) -F$(SPARKLE_DIR) $(ADMIN_SOURCES) \
+	  $(ODATAKIT_LIBS) -framework Sparkle -framework CoreData -framework AppKit -framework Foundation \
+	  -Wl,-rpath,@executable_path/../Frameworks $(ODATAKIT_RPATHS) -Wl,-rpath,$(SPARKLE_DIR) -o $@/$(ADMIN_EXECUTABLE) || { rm -rf $@; exit 1; }
+	for x in $(ADMIN_XIBS); do xcrun ibtool --errors --compile $@/Contents/Resources/$$(basename $$x .xib).nib $$x >/dev/null \
+	  || { echo "$$x does not compile (ibtool --errors --compile)"; rm -rf $@; exit 1; }; done
+	@rm -rf $(BUILD)/FreeCloudKitAdmin.iconset && mkdir -p $(BUILD)/FreeCloudKitAdmin.iconset
+	for s in 16 32 128 256; do \
+	  sips -z $$s $$s $(ADMIN)/FreeCloudKitAdmin.png --out $(BUILD)/FreeCloudKitAdmin.iconset/icon_$${s}x$${s}.png >/dev/null && \
+	  sips -z $$((s * 2)) $$((s * 2)) $(ADMIN)/FreeCloudKitAdmin.png --out $(BUILD)/FreeCloudKitAdmin.iconset/icon_$${s}x$${s}@2x.png >/dev/null || exit 1; done
+	iconutil -c icns $(BUILD)/FreeCloudKitAdmin.iconset -o $@/Contents/Resources/FreeCloudKitAdmin.icns
+
 # The server tests' model, compiled as an app's is (both its versions),
 # each time: a version's folder has a space in its name, which make cannot
 # depend on.
@@ -97,21 +143,34 @@ $(BUILD)/FreeCloudKitTests.xctest: $(TESTS) $(wildcard Tests/*.h) $(FRAMEWORK)
 	  -F$(XCTEST_FRAMEWORKS) -framework XCTest -Wl,-rpath,$(XCTEST_FRAMEWORKS) -Wl,-rpath,$(XCTEST_LIBS) \
 	  -o $@/Contents/MacOS/FreeCloudKitTests || { rm -rf $@; exit 1; }
 
-test: $(BUILD)/FreeCloudKitTests.xctest $(BUILD)/fcl-serve $(BUILD)/Notes.momd
+test: all $(BUILD)/FreeCloudKitTests.xctest $(BUILD)/Notes.momd
 	FREECLOUDKIT_SERVE=$(abspath $(BUILD)/fcl-serve) FREECLOUDKIT_TEST_MODEL=$(abspath $(BUILD)/Notes.momd) \
 	  xcrun xctest $(XCTEST_ARGS) $(BUILD)/FreeCloudKitTests.xctest
 
+# The tests, then the app driven from within (its windows and menus, then
+# a tenant added, checked, moved and removed) against a server of its own.
 check: test
+	Tests/admin-check.sh $(BUILD)/fcl-serve $(ADMIN_APP)/$(ADMIN_EXECUTABLE) $(BUILD)/Notes.momd
 
 # The framework as an XCFramework, as what builds on FreeCloudKit finds
 # ODataKit's: <DESTDIR>/FreeCloudKit.xcframework/macos-<archs>/. (fcl-serve
 # is not installed: it finds its frameworks where they were when it was
 # built.)
-install: $(FRAMEWORK)
+install: $(FRAMEWORK) $(ADMIN_APP)
 	@test -n "$(DESTDIR)" || { echo "install: give DESTDIR"; exit 1; }
 	mkdir -p "$(DESTDIR)"
 	rm -rf "$(DESTDIR)/FreeCloudKit.xcframework"
 	xcodebuild -create-xcframework -framework $(abspath $(FRAMEWORK)) -output "$(DESTDIR)/FreeCloudKit.xcframework"
+	rm -rf "$(DESTDIR)/FreeCloudKitAdmin.app"
+	ditto $(ADMIN_APP) "$(DESTDIR)/FreeCloudKitAdmin.app"
+	mkdir -p "$(DESTDIR)/FreeCloudKitAdmin.app/Contents/Frameworks"
+	for f in $(ODATAKIT_FRAMEWORKS) $(SPARKLE_DIR)/Sparkle.framework; do \
+	  ditto $$f "$(DESTDIR)/FreeCloudKitAdmin.app/Contents/Frameworks/$$(basename $$f)" || exit 1; done
+
+# The installed app, with nothing of .deps on its path but the server's:
+# driven as check drives the built one.
+installcheck: $(BUILD)/fcl-serve $(BUILD)/Notes.momd
+	Tests/admin-check.sh $(BUILD)/fcl-serve "$(DESTDIR)/FreeCloudKitAdmin.app/$(ADMIN_EXECUTABLE)" $(BUILD)/Notes.momd
 
 clean:
 	rm -rf $(BUILD)

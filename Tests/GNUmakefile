@@ -30,7 +30,9 @@ FreeCloudKitTests_OBJC_FILES = \
 	FCLPersistentContainerTests.m \
 	FCLAppleNamesTests.m \
 	FCLDatabaseTests.m \
-	FCLServerTests.m
+	FCLServerTestCase.m \
+	FCLServerTests.m \
+	FCLTenantTests.m
 
 # The headers as an app finds them installed: <FreeCloudKit/...>.
 FreeCloudKitTests_INCLUDE_DIRS = -I../Source/FreeCloudKit/include -I.

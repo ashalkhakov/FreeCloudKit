@@ -1,5 +1,6 @@
-// A record saved and found again, as source written for CloudKit does it:
-// what README.md, Trying it, builds and runs against a local fcl-serve.
+// Saves a note through CKDatabase, then lists every note in the private
+// database. README.md ("Read and write records") builds and runs it
+// against a local fcl-serve.
 // Copyright (C) 2026 FreeCloudKit contributors
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
@@ -9,6 +10,7 @@ int main(void)
 {
   @autoreleasepool {
     CKContainer *cloud = [CKContainer containerWithIdentifier:@"iCloud.org.example.Notes"];
+    // FreeCloudKit's own: where the server is.
     cloud.serviceRoot = [NSURL URLWithString:@"http://127.0.0.1:8765/"];
     CKDatabase *database = cloud.privateCloudDatabase;
 
@@ -16,11 +18,12 @@ int main(void)
     note[@"title"] = @"Milk";
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     [database saveRecord:note completionHandler:^(CKRecord *saved, NSError *error) {
-      NSLog(@"saved %@ (%@)", saved.recordID.recordName, error ?: @"no error");
+      if (error) printf("not saved: %s\n", error.localizedDescription.UTF8String);
+      else printf("saved %s\n", saved.recordID.recordName.UTF8String);
       CKQuery *query = [[CKQuery alloc] initWithRecordType:@"Note" predicate:[NSPredicate predicateWithValue:YES]];
       [database performQuery:query inZoneWithID:nil completionHandler:^(NSArray<CKRecord *> *notes, NSError *queryError) {
-        for (CKRecord *each in notes) NSLog(@"%@: %@", each.recordID.recordName, each[@"title"]);
-        if (queryError) NSLog(@"%@", queryError);
+        if (queryError) printf("not found: %s\n", queryError.localizedDescription.UTF8String);
+        for (CKRecord *each in notes) printf("%s  %s\n", each.recordID.recordName.UTF8String, [each[@"title"] description].UTF8String);
         dispatch_semaphore_signal(done);
       }];
     }];

@@ -4,6 +4,7 @@
 #import "FCLServerStore.h"
 #import "FCLServerModel.h"
 #import <ODataSync/ODataSync.h>
+#import <dlfcn.h>
 
 // A SQLite store's files: the database, its write-ahead log and shared
 // memory, and the folder of the Binary values it keeps outside itself.
@@ -18,6 +19,11 @@ static NSError *FCLServerStoreError(NSInteger code, NSString *message)
 {
   return [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:@{ NSLocalizedDescriptionKey: message }];
 }
+
+@interface FCLServerStore ()
+// The compiled model's current version, as the database stores it.
+- (nullable NSManagedObjectModel *)model:(NSError **)error;
+@end
 
 @implementation FCLServerStore {
   NSURL *_modelURL;
@@ -38,6 +44,11 @@ static NSError *FCLServerStoreError(NSInteger code, NSString *message)
 + (NSDictionary *)options
 {
   return @{ NSPersistentHistoryTrackingKey: @YES };
+}
+
+- (NSString *)place
+{
+  return _URL.path;
 }
 
 #pragma mark The model
@@ -195,6 +206,97 @@ static NSError *FCLServerStoreError(NSInteger code, NSString *message)
     if (error) {
       *error = FCLServerStoreError(NSPersistentStoreOpenError,
                                    [NSString stringWithFormat:@"the store at %@ does not open: %@", _URL.path, failure.localizedDescription]);
+    }
+    return nil;
+  }
+  return coordinator;
+}
+
+@end
+
+// The option names FreeCoreData's SQL stores share (CDSQLStore.h), by
+// their values: the server links none of those libraries.
+static NSString * const FCLSQLStoreSchemaNameOption = @"CDSQLStoreSchemaName";
+static NSString * const FCLSQLStoreMigrateSchemaOption = @"CDSQLStoreMigrateSchema";
+
+@implementation FCLServerSQLStore
+
+- (instancetype)initWithType:(NSString *)type URL:(NSURL *)url schema:(NSString *)schema modelURL:(NSURL *)modelURL scope:(FCLDatabaseScope)scope
+{
+  self = [super initWithURL:url modelURL:modelURL scope:scope];
+  if (!self) return nil;
+  _type = [type copy];
+  _schema = [schema copy];
+  return self;
+}
+
++ (BOOL)canOpenType:(NSString *)type
+{
+#if defined(__APPLE__)
+  // Apple's Core Data gives a store of one's own no way to keep history.
+  return NO;
+#else
+  if (!type.length) return NO;
+  if ([NSPersistentStoreCoordinator registeredStoreTypes][type]) return YES;
+#if defined(_WIN32)
+  NSString *library = [NSString stringWithFormat:@"%@-0.dll", type];
+#else
+  NSString *library = [NSString stringWithFormat:@"lib%@.so", type];
+#endif
+  dlopen(library.fileSystemRepresentation, RTLD_NOW | RTLD_GLOBAL);
+  return [NSPersistentStoreCoordinator registeredStoreTypes][type] != nil;
+#endif
+}
+
+// The connection URL without its password.
+- (NSString *)place
+{
+  NSURLComponents *parts = [NSURLComponents componentsWithURL:self.URL resolvingAgainstBaseURL:NO];
+  parts.password = nil;
+  parts.query = nil;
+  NSString *shown = parts.string ?: @"a database";
+  return _schema.length ? [NSString stringWithFormat:@"%@ (%@)", shown, _schema] : shown;
+}
+
+// The store's own, done as it is opened.
+- (BOOL)needsMigration
+{
+  return NO;
+}
+
+- (BOOL)migrate:(NSError **)error
+{
+  return YES;
+}
+
+- (NSPersistentStoreCoordinator *)open:(NSError **)error
+{
+  NSManagedObjectModel *model = [self model:error];
+  if (!model) return nil;
+  if (![FCLServerSQLStore canOpenType:_type]) {
+    if (error) {
+      *error = FCLServerStoreError(NSPersistentStoreInvalidTypeError,
+                                   [NSString stringWithFormat:@"this server cannot open %@ stores: FreeCoreData's lib%@ is not installed", _type, _type]);
+    }
+    return nil;
+  }
+  NSMutableDictionary *options = [[FCLServerStore options] mutableCopy];
+  options[FCLSQLStoreMigrateSchemaOption] = @YES;
+  options[NSIgnorePersistentStoreVersioningOption] = @YES;
+  if (_schema.length) options[FCLSQLStoreSchemaNameOption] = _schema;
+  NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+  NSError *failure = nil;
+  BOOL added = NO;
+  // What the store raises, an error like any other.
+  @try {
+    added = [coordinator addPersistentStoreWithType:_type configuration:nil URL:self.URL options:options error:&failure] != nil;
+  } @catch (NSException *exception) {
+    failure = FCLServerStoreError(NSPersistentStoreOpenError, exception.reason ?: exception.name);
+  }
+  if (!added) {
+    if (error) {
+      *error = FCLServerStoreError(NSPersistentStoreOpenError,
+                                   [NSString stringWithFormat:@"the store at %@ does not open: %@", self.place, failure.localizedDescription]);
     }
     return nil;
   }

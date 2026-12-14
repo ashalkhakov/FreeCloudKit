@@ -1,0 +1,82 @@
+// What the tests of fcl-serve share: the server started as an app's
+// developer starts it, on a loopback port; requests sent to it as a user a
+// proxy signed in; and devices that sync through it.
+// Copyright (C) 2026 FreeCloudKit contributors
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//
+// The makefiles say where the tool and the compiled test model
+// (Notes.xcdatamodeld, two versions) are: FREECLOUDKIT_SERVE and
+// FREECLOUDKIT_TEST_MODEL.
+
+#import "FCLTestSupport.h"
+#import <ODataKit/ODataTransport.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+// The network, as one user: each request carries who it is from, and the
+// groups they are in, as the proxy in front of a server would say it.
+@interface FCLTestUserTransport : NSObject <ODataTransport>
+- (instancetype)initWithUser:(nullable NSString *)user;
+// groups: apart by commas.
+- (instancetype)initWithUser:(nullable NSString *)user groups:(nullable NSString *)groups;
+@end
+
+// A request's answer, waited for.
+@interface FCLTestAnswer : NSObject
+@property (nonatomic) NSInteger status;
+@property (nonatomic, copy, nullable) NSData *data;
+// The body as JSON; and an error's message.
+@property (nonatomic, readonly, nullable) id JSON;
+@property (nonatomic, readonly, nullable) NSString *message;
+- (void)exchangeDidFinish:(ODataExchange *)exchange;
+- (BOOL)waitFor:(NSTimeInterval)seconds;
+@end
+
+@interface FCLServerTestCase : FCLTestCase
+// The folder the server keeps its stores in, and the devices made, which
+// are forgotten when the test ends.
+@property (nonatomic, readonly) NSURL *stores;
+@property (nonatomic, readonly) NSMutableArray<FCLPersistentCloudKitContainer *> *made;
+// What tells this test's containers from every other's.
+@property (nonatomic, readonly, copy) NSString *run;
+
+// The compiled test model: its current version (2), or the first alone.
+- (nullable NSURL *)modelURLOfVersion:(NSUInteger)version;
+- (NSManagedObjectModel *)modelOfVersion:(NSUInteger)version;
+- (NSURL *)serviceRoot;
+
+// fcl-serve started over the stores' folder with that model, on a loopback
+// port of its own; answering when this returns. Without arguments: users
+// named by a proxy's header (-TrustedUserHeader).
+- (nullable NSTask *)startServerWithModelURL:(nullable NSURL *)modelURL;
+- (nullable NSTask *)startServerWithModelURL:(nullable NSURL *)modelURL arguments:(NSArray<NSString *> *)arguments;
+- (void)stopServer:(NSTask *)server;
+
+// A request of a path under the service root, as a user (nil: as no one)
+// in those groups; body: JSON.
+- (FCLTestAnswer *)send:(NSString *)method to:(NSString *)path body:(nullable id)body asUser:(nullable NSString *)user
+                 groups:(nullable NSString *)groups;
+- (FCLTestAnswer *)get:(NSString *)path asUser:(nullable NSString *)user groups:(nullable NSString *)groups;
+- (FCLTestAnswer *)get:(NSString *)path asUser:(nullable NSString *)user;
+
+// The network as that user, and the container told who that is.
+- (void)signIn:(NSString *)user to:(FCLContainer *)cloud;
+// A device whose container is this run's of that name (one account's, as
+// an installed app's is), the service the server's, or a tenant's of it,
+// reached as that user in those groups.
+- (FCLPersistentCloudKitContainer *)deviceOfUser:(NSString *)user groups:(nullable NSString *)groups tenant:(nullable NSString *)tenant
+                                       container:(NSString *)name model:(NSManagedObjectModel *)model scope:(FCLDatabaseScope)scope;
+- (FCLPersistentCloudKitContainer *)deviceOfUser:(NSString *)user groups:(nullable NSString *)groups tenant:(nullable NSString *)tenant;
+- (FCLPersistentCloudKitContainer *)deviceOfUser:(NSString *)user container:(NSString *)name model:(NSManagedObjectModel *)model
+                                           scope:(FCLDatabaseScope)scope;
+- (FCLPersistentCloudKitContainer *)deviceOfUser:(NSString *)user model:(NSManagedObjectModel *)model scope:(FCLDatabaseScope)scope;
+- (FCLPersistentCloudKitContainer *)deviceOfUser:(NSString *)user;
+
+- (NSManagedObject *)noteTitled:(NSString *)title on:(FCLPersistentCloudKitContainer *)device;
+- (NSArray<NSString *> *)titlesOn:(FCLPersistentCloudKitContainer *)device;
+// The set the server serves an entity's rows as, from a database's service
+// document.
+- (NSString *)setOf:(NSString *)entity inDatabase:(NSString *)database;
+@end
+
+NS_ASSUME_NONNULL_END

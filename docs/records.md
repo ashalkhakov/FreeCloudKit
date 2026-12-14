@@ -1,0 +1,160 @@
+# The record API
+
+`CKDatabase` reads and writes records on the server directly, without a
+local Core Data store. It works on the same data that
+`NSPersistentCloudKitContainer` syncs: a record saved through a database
+reaches synced devices at their next import, and an object a device saves
+can be fetched as a record.
+
+```objc
+CKDatabase *database = [CKContainer containerWithIdentifier:@"iCloud.org.example.Notes"].privateCloudDatabase;
+
+CKRecord *folder = [[CKRecord alloc] initWithRecordType:@"Folder"];
+folder[@"name"] = @"Shopping";
+CKRecord *note = [[CKRecord alloc] initWithRecordType:@"Note"];
+note[@"title"] = @"Milk";
+note[@"folder"] = [[CKReference alloc] initWithRecord:folder action:CKReferenceActionNone];
+
+CKModifyRecordsOperation *save = [[CKModifyRecordsOperation alloc] initWithRecordsToSave:@[ folder, note ] recordIDsToDelete:nil];
+save.modifyRecordsCompletionBlock = ^(NSArray<CKRecord *> *saved, NSArray<CKRecordID *> *deleted, NSError *error) { ... };
+[database addOperation:save];
+
+CKQuery *query = [[CKQuery alloc] initWithRecordType:@"Note" predicate:[NSPredicate predicateWithFormat:@"folder == %@", folder.recordID]];
+query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"title" ascending:YES] ];
+[database performQuery:query inZoneWithID:nil completionHandler:^(NSArray<CKRecord *> *notes, NSError *error) { ... }];
+```
+
+[Examples/records.m](../Examples/records.m) is a complete program.
+
+## What is implemented
+
+| CloudKit | Notes |
+|---|---|
+| `CKContainer` `privateCloudDatabase`, `publicCloudDatabase`, `databaseWithDatabaseScope:` | `sharedCloudDatabase` exists but every call fails with `CKErrorBadDatabase` |
+| `CKDatabase` `fetchRecordWithID:`, `saveRecord:`, `deleteRecordWithID:`, `performQuery:inZoneWithID:`, `addOperation:` | `performQuery:` follows every page and returns all results |
+| `CKFetchRecordsOperation` | `recordIDs`, `desiredKeys`, per-record and completion blocks |
+| `CKModifyRecordsOperation` | `savePolicy`, `atomic`, per-record save and delete blocks, completion block |
+| `CKQueryOperation` | `resultsLimit`, `desiredKeys`, `zoneID`, cursors |
+| `CKRecord`, `CKRecordID`, `CKRecordZoneID`, `CKReference` | `NSSecureCoding`, `encodeSystemFieldsWithCoder:`, `changedKeys` |
+| `CKQuery`, `CKQueryCursor` | Cursors support `NSSecureCoding`; queries do not |
+| `CKRecordZone`, `fetchAllRecordZonesWithCompletionHandler:`, `fetchRecordZoneWithID:` | Two fixed zones, see below |
+
+Completion blocks run on a background queue, as CloudKit's do.
+
+## How records map to the server's data
+
+The server stores rows of the entities in your Core Data model. A record
+is one row.
+
+| CloudKit | On the server |
+|---|---|
+| Record type (`Note`) | An entity of the model |
+| Record name | The row's key. A new record gets a UUID unless you give it a `CKRecordID` |
+| Field (`title`) | An attribute, by its Core Data name |
+| `CKReference` field (`folder`) | A to-one relationship |
+| `recordChangeTag` | The row's version (its ETag) |
+| `modificationDate` | When the row was last changed |
+
+A field holds a string, a number, a date or data. Set a to-one field to a
+`CKReference` or a `CKRecordID`; it reads back as a `CKReference`. Setting a
+field to nil clears it.
+
+Record types and fields come from the server's model. Saving a record
+whose type the server does not have fails with `CKErrorUnknownItem`; a
+field it does not have, or a value of the wrong class, fails with
+`CKErrorInvalidArguments`.
+
+### Two zones, two namings
+
+Every database has exactly two zones. They hold the same rows under
+different names:
+
+| Zone | Record type | Fields | To-one field |
+|---|---|---|---|
+| The default zone | `Note` | `title` | A `CKReference` |
+| `com.apple.coredata.cloudkit.zone` | `CD_Note` | `CD_title`, plus `CD_entityName` | The related record's name, as a string |
+
+The second naming is the one Apple's `NSPersistentCloudKitContainer` uses
+in CloudKit. It is there for source that reads the container's records
+directly, such as code that calls `recordIDForManagedObjectID:` and fetches
+the result. Any other zone fails with `CKErrorZoneNotFound`.
+
+## Saving
+
+`savePolicy` decides what happens when the server's copy has changed:
+
+| Policy | A record you fetched | A record you created |
+|---|---|---|
+| `CKRecordSaveIfServerRecordUnchanged` (default) | Saved only if the server's copy is still the version you fetched. Sends the changed fields | Saved only if no record with that name exists. Sends all fields |
+| `CKRecordSaveChangedKeys` | Sends the changed fields, whatever the server has | Same |
+| `CKRecordSaveAllKeys` | Sends all fields, whatever the server has | Same |
+
+When the default policy refuses a save, that record's error is
+`CKErrorServerRecordChanged`. Its `userInfo` has the server's current
+record under `CKRecordChangedErrorServerRecordKey` and yours under
+`CKRecordChangedErrorClientRecordKey`. If the record was deleted on the
+server in the meantime, the error is `CKErrorUnknownItem`.
+
+A modify operation is **atomic** by default: either every save and delete
+in it succeeds, or none is applied. The record that caused the failure gets
+its own error and the others get `CKErrorBatchRequestFailed`. Set
+`atomic = NO` to apply each record independently.
+
+When records in one operation refer to each other, the referenced record
+is saved first, whatever order you list them in. Deleting a record that
+does not exist is not an error.
+
+An operation's error is `CKErrorPartialFailure` with each record's error
+under `CKPartialErrorsByItemIDKey`, as in CloudKit. The one-record calls
+(`saveRecord:` and the others) return that record's own error.
+
+## Querying
+
+Predicates and sort descriptors name fields:
+
+```objc
+[NSPredicate predicateWithFormat:@"pinned == YES AND title BEGINSWITH %@", @"M"]
+[NSPredicate predicateWithFormat:@"folder == %@", folderRecord]        // or a CKRecordID, or a CKReference
+[NSPredicate predicateWithFormat:@"recordID == %@", recordID]
+[NSPredicate predicateWithFormat:@"title IN %@", titles]
+```
+
+Comparisons, `BEGINSWITH`, `ENDSWITH`, `CONTAINS`, `IN`, `AND`, `OR` and `NOT` are
+translated to the server's filter language. A predicate the server cannot
+evaluate, or one that names an unknown field, fails with
+`CKErrorInvalidArguments`.
+
+`resultsLimit` is the page size. When more results remain,
+`queryCompletionBlock` receives a `CKQueryCursor`; start another
+`CKQueryOperation` with it for the next page.
+
+## Differences from CloudKit
+
+- **No schema on demand.** CloudKit's development environment creates a
+  record type the first time you save one. Here every type must be an
+  entity of the server's model.
+- **Fields are attributes and to-one relationships only.** There are no
+  list fields, `CKAsset`s or locations. To read a to-many relationship,
+  query the other side: the records whose reference points at this one.
+- **`creationDate` is always nil**, and so are the creator and modifier
+  user record IDs. Queries cannot filter or sort by `creationDate` or
+  `modificationDate`.
+- **`CKReferenceActionDeleteSelf` is not enforced.** What happens to a
+  record when the record it refers to is deleted is decided by the delete
+  rule in the server's model.
+- **A record ID made from a name alone is searched for in every record
+  type.** That is one batched request covering all types. IDs taken from records
+  you fetched or created already know their type.
+- **Two records that refer to each other cannot be created in one save.**
+  Save one without its reference, then set the reference.
+- **Do not save a record from `recordForManagedObjectID:`.** Its change
+  tag is the sync engine's version of the object, not the server's. Fetch
+  the record from the database (`recordIDForManagedObjectID:`, then
+  `fetchRecordWithID:`) and change that one.
+- **A database's save looks like a server-side change to synced devices.**
+  If a device changed the same object, the later change wins.
+
+Not implemented: subscriptions and notifications (`CKQuerySubscription`),
+change tokens (`CKFetchRecordZoneChangesOperation`), `CKAsset`, `CKShare`
+and the shared database, creating or deleting zones, user discovery, and
+archiving a `CKQuery`.

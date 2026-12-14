@@ -13,6 +13,16 @@
   return scope == FCLDatabaseScopePublic ? @"public" : scope == FCLDatabaseScopeShared ? @"shared" : @"private";
 }
 
++ (BOOL)scope:(FCLDatabaseScope *)scope isNamed:(NSString *)name
+{
+  for (NSNumber *each in @[ @(FCLDatabaseScopePrivate), @(FCLDatabaseScopePublic) ]) {
+    if (![[self nameOfScope:each.integerValue] isEqualToString:name]) continue;
+    *scope = each.integerValue;
+    return YES;
+  }
+  return NO;
+}
+
 + (instancetype)databaseWithScope:(FCLDatabaseScope)scope store:(FCLServerStore *)store serviceRoot:(NSURL *)serviceRoot error:(NSError **)error
 {
   NSPersistentStoreCoordinator *coordinator = [store open:error];
@@ -29,13 +39,15 @@
   // The owners' handlers before ODataSync's part, which keeps them.
   [FCLOwnedSetHandler serveOwnedSetsOfService:_service];
   _histories = [[ODataSyncService alloc] initWithService:_service];
+  [FCLSetHandler serveSetsOfService:_service];
   _storeCheck = [[ODataServiceStoreCheck alloc] initWithService:_service];
+  _handler = [[ODataServiceHandler alloc] initWithService:_service];
   return self;
 }
 
 #pragma mark The application's module
 
-- (BOOL)addToApplication:(HSApplication *)application error:(NSError **)error
+- (BOOL)joinApplication:(HSApplication *)application error:(NSError **)error
 {
   ODataService *service = _service;
   if (service.operationProblems.count) {
@@ -56,9 +68,14 @@
     void (*set)(id, SEL, id) = (void (*)(id, SEL, id))[coordinator methodForSelector:setTracer];
     set(coordinator, setTracer, [OTTracer tracerNamed:@"FreeCoreData" version:nil]);
   }
-  NSString *root = service.serviceRoot.path.length ? service.serviceRoot.path : @"/";
-  [application.router addRoute:[HSRoute routeWithMethod:nil path:[root stringByAppendingPathComponent:@"*"]
-                                                handler:[[ODataServiceHandler alloc] initWithService:service]]];
+  return YES;
+}
+
+- (BOOL)addToApplication:(HSApplication *)application error:(NSError **)error
+{
+  if (![self joinApplication:application error:error]) return NO;
+  NSString *root = _service.serviceRoot.path.length ? _service.serviceRoot.path : @"/";
+  [application.router addRoute:[HSRoute routeWithMethod:nil path:[root stringByAppendingPathComponent:@"*"] handler:_handler]];
   [application.readiness addCheck:self];
   return YES;
 }

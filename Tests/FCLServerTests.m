@@ -3,286 +3,13 @@
 // older model version brought to the current one.
 // Copyright (C) 2026 FreeCloudKit contributors
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//
-// The makefiles say where the tool and the compiled test model
-// (Notes.xcdatamodeld, two versions) are: FREECLOUDKIT_SERVE and
-// FREECLOUDKIT_TEST_MODEL.
 
-#import "FCLTestSupport.h"
-#import <ODataKit/ODataTransport.h>
+#import "FCLServerTestCase.h"
 
-// The header the test server takes who is asking from, as a proxy that
-// signs users in would set it.
-static NSString * const FCLTestUserHeader = @"X-Forwarded-User";
-
-// The network, as one user: each request carries who it is from, as the
-// proxy in front of a server would say it.
-@interface FCLTestUserTransport : NSObject <ODataTransport>
-- (instancetype)initWithUser:(nullable NSString *)user;
+@interface FCLServerTests : FCLServerTestCase
 @end
 
-@implementation FCLTestUserTransport {
-  NSString *_user;
-}
-
-- (instancetype)initWithUser:(NSString *)user
-{
-  self = [super init];
-  if (!self) return nil;
-  _user = [user copy];
-  return self;
-}
-
-- (void)startExchange:(ODataExchange *)exchange
-{
-  NSMutableURLRequest *request = [exchange.request mutableCopy];
-  if (_user) [request setValue:_user forHTTPHeaderField:FCLTestUserHeader];
-  ODataExchange *sent = [[ODataExchange alloc] initWithRequest:request target:self action:@selector(sentDidFinish:)];
-  sent.context = exchange;
-  [ODataDefaultTransport() startExchange:sent];
-}
-
-- (void)sentDidFinish:(ODataExchange *)sent
-{
-  ODataExchange *exchange = sent.context;
-  exchange.URLResponse = sent.URLResponse;
-  exchange.data = sent.data;
-  exchange.error = sent.error;
-  [exchange finish];
-}
-
-@end
-
-// A request's answer, waited for.
-@interface FCLTestAnswer : NSObject
-@property (nonatomic) NSInteger status;
-@property (nonatomic, copy) NSData *data;
-- (void)exchangeDidFinish:(ODataExchange *)exchange;
-- (BOOL)waitFor:(NSTimeInterval)seconds;
-@end
-
-@implementation FCLTestAnswer {
-  dispatch_semaphore_t _done;
-}
-
-- (instancetype)init
-{
-  self = [super init];
-  if (!self) return nil;
-  _done = dispatch_semaphore_create(0);
-  return self;
-}
-
-- (void)exchangeDidFinish:(ODataExchange *)exchange
-{
-  NSURLResponse *response = exchange.URLResponse;
-  self.status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
-  self.data = exchange.data;
-  dispatch_semaphore_signal(_done);
-}
-
-- (BOOL)waitFor:(NSTimeInterval)seconds
-{
-  return dispatch_semaphore_wait(_done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC))) == 0;
-}
-
-@end
-
-@interface FCLServerTests : FCLTestCase
-@end
-
-@implementation FCLServerTests {
-  NSMutableArray<NSTask *> *_servers;
-  NSMutableArray<FCLPersistentCloudKitContainer *> *_made;
-  NSUInteger _port;
-  NSURL *_stores;
-  NSString *_run;
-}
-
-- (void)setUp
-{
-  [super setUp];
-  _servers = [NSMutableArray array];
-  _made = [NSMutableArray array];
-  _stores = [self temporaryURLNamed:@"stores"];
-  _run = [NSUUID UUID].UUIDString;
-  _port = 0;
-}
-
-- (void)tearDown
-{
-  // The devices' syncs ended while the server still answers, then it stops.
-  for (FCLPersistentCloudKitContainer *device in _made) [self forget:device];
-  [_made removeAllObjects];
-  for (NSTask *server in [_servers copy]) [self stopServer:server];
-  [super tearDown];
-}
-
-#pragma mark The server
-
-- (NSString *)toolPath
-{
-  return [NSProcessInfo processInfo].environment[@"FREECLOUDKIT_SERVE"];
-}
-
-// The compiled test model: its current version (2), or the first alone.
-- (NSURL *)modelURLOfVersion:(NSUInteger)version
-{
-  NSString *momd = [NSProcessInfo processInfo].environment[@"FREECLOUDKIT_TEST_MODEL"];
-  if (!momd.length) return nil;
-  NSURL *url = [NSURL fileURLWithPath:momd];
-  return version == 1 ? [url URLByAppendingPathComponent:@"Notes.mom"] : url;
-}
-
-- (NSManagedObjectModel *)modelOfVersion:(NSUInteger)version
-{
-  NSError *error = nil;
-  NSManagedObjectModel *model = ODataSyncModelAtURL([self modelURLOfVersion:version], &error);
-  XCTAssertNotNil(model, @"%@", error);
-  return model;
-}
-
-- (NSURL *)serviceRoot
-{
-  return [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%lu/notes/", (unsigned long)_port]];
-}
-
-// A GET of a path under the service root, as a user (nil: as no one).
-- (FCLTestAnswer *)get:(NSString *)path asUser:(NSString *)user
-{
-  NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:path relativeToURL:[self serviceRoot]].absoluteURL];
-  request.timeoutInterval = 5;
-  [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
-  FCLTestAnswer *answer = [[FCLTestAnswer alloc] init];
-  [[[FCLTestUserTransport alloc] initWithUser:user] startExchange:[[ODataExchange alloc] initWithRequest:request target:answer
-                                                                                                  action:@selector(exchangeDidFinish:)]];
-  [answer waitFor:10];
-  return answer;
-}
-
-// fcl-serve started over the stores' folder with that model, on a loopback
-// port of its own, users named by a proxy's header; answering when this
-// returns. A port another process has is tried again with another.
-- (NSTask *)startServerWithModelURL:(NSURL *)modelURL
-{
-  NSString *tool = [self toolPath];
-  XCTAssertTrue(tool.length && [[NSFileManager defaultManager] isExecutableFileAtPath:tool],
-                @"no fcl-serve at FREECLOUDKIT_SERVE (%@): the makefiles' check sets it", tool);
-  XCTAssertNotNil(modelURL, @"no compiled test model at FREECLOUDKIT_TEST_MODEL: the makefiles' check sets it");
-  if (!tool.length || !modelURL) return nil;
-  for (NSUInteger attempt = 0; attempt < 10; attempt++) {
-    // The same port again for a server started again: the devices know it.
-    NSUInteger chosen = (NSUInteger)[NSProcessInfo processInfo].processIdentifier * 7 + attempt * 131
-        + (NSUInteger)([NSDate timeIntervalSinceReferenceDate] * 1000);
-    NSUInteger port = _port ?: 20000 + chosen % 30000;
-    NSTask *server = [[NSTask alloc] init];
-    server.launchPath = tool;
-    server.arguments = @[ @"-Model", modelURL.path, @"-StoreURL", _stores.path, @"-Port", [NSString stringWithFormat:@"%lu", (unsigned long)port],
-                          @"-ServiceRoot", [NSString stringWithFormat:@"http://127.0.0.1:%lu/notes/", (unsigned long)port],
-                          @"-TrustedUserHeader", FCLTestUserHeader, @"-AccessLog", @"NO", @"-LogLevel", @"warn" ];
-    [server launch];
-    NSUInteger before = _port;
-    _port = port;
-    BOOL answering = [self waitFor:20 until:^BOOL {
-      return !server.isRunning || [self get:@"../health" asUser:nil].status == 200;
-    }];
-    if (answering && server.isRunning) {
-      [_servers addObject:server];
-      return server;
-    }
-    if (server.isRunning) [server terminate];
-    [server waitUntilExit];
-    _port = before;
-    if (before) break;
-  }
-  XCTFail(@"fcl-serve did not start");
-  return nil;
-}
-
-- (void)stopServer:(NSTask *)server
-{
-  if (server.isRunning) [server terminate];
-  [server waitUntilExit];
-  [_servers removeObject:server];
-}
-
-#pragma mark Devices
-
-// The network as that user, and the container told who that is: no
-// sign-in of its own knows, where a proxy says who is asking.
-- (void)signIn:(NSString *)user to:(FCLContainer *)cloud
-{
-  cloud.transport = [[FCLTestUserTransport alloc] initWithUser:user];
-  cloud.accountName = user;
-}
-
-// A device whose container is this run's of that name (one account's, as
-// an installed app's is), the service the server, reached as that user.
-- (FCLPersistentCloudKitContainer *)deviceOfUser:(NSString *)user container:(NSString *)name model:(NSManagedObjectModel *)model
-                                           scope:(FCLDatabaseScope)scope
-{
-  NSString *identifier = [NSString stringWithFormat:@"iCloud.test.%@.%@", _run, name];
-  FCLContainer *cloud = [FCLContainer containerWithIdentifier:identifier];
-  // Once: told again, it tells its devices the account changed.
-  if (!cloud.transport) {
-    cloud.secrets = [[FCLTestSecrets alloc] init];
-    [self signIn:user to:cloud];
-    cloud.serviceRoot = [self serviceRoot];
-  }
-  FCLPersistentCloudKitContainerOptions *options = [[FCLPersistentCloudKitContainerOptions alloc] initWithContainerIdentifier:identifier];
-  options.databaseScope = scope;
-  FCLPersistentCloudKitContainer *device = [self deviceWithModel:model storeURL:[self temporaryURLNamed:@"device.sqlite"] options:options];
-  [_made addObject:device];
-  return device;
-}
-
-// A device of a user's own: its container the user's.
-- (FCLPersistentCloudKitContainer *)deviceOfUser:(NSString *)user model:(NSManagedObjectModel *)model scope:(FCLDatabaseScope)scope
-{
-  return [self deviceOfUser:user container:user model:model scope:scope];
-}
-
-- (FCLPersistentCloudKitContainer *)deviceOfUser:(NSString *)user
-{
-  return [self deviceOfUser:user model:[self modelOfVersion:2] scope:FCLDatabaseScopePrivate];
-}
-
-- (NSManagedObject *)noteTitled:(NSString *)title on:(FCLPersistentCloudKitContainer *)device
-{
-  NSManagedObject *note = [NSEntityDescription insertNewObjectForEntityForName:@"Note" inManagedObjectContext:device.viewContext];
-  [note setValue:title forKey:@"title"];
-  NSManagedObject *folder = [NSEntityDescription insertNewObjectForEntityForName:@"Folder" inManagedObjectContext:device.viewContext];
-  [folder setValue:@"Shopping" forKey:@"name"];
-  [note setValue:folder forKey:@"folder"];
-  NSError *error = nil;
-  XCTAssertTrue([device.viewContext save:&error], @"%@", error);
-  return note;
-}
-
-- (NSArray<NSString *> *)titlesOn:(FCLPersistentCloudKitContainer *)device
-{
-  NSManagedObjectContext *context = [device newBackgroundContext];
-  __block NSArray *titles = nil;
-  [context performBlockAndWait:^{
-    titles = [[self objectsOf:@"Note" in:context sortedBy:@"title"] valueForKey:@"title"];
-  }];
-  return titles;
-}
-
-// The set the server serves an entity's rows as, from a database's service
-// document.
-- (NSString *)setOf:(NSString *)entity inDatabase:(NSString *)database
-{
-  FCLTestAnswer *document = [self get:[database stringByAppendingString:@"/"] asUser:nil];
-  XCTAssertEqual(document.status, (NSInteger)200);
-  NSDictionary *json = document.data ? [NSJSONSerialization JSONObjectWithData:document.data options:0 error:NULL] : nil;
-  for (NSDictionary *each in json[@"value"]) {
-    NSString *name = each[@"name"];
-    if ([name hasPrefix:entity]) return each[@"url"] ?: name;
-  }
-  XCTFail(@"the %@ database serves no set of %@: %@", database, entity, json);
-  return entity;
-}
+@implementation FCLServerTests
 
 #pragma mark Tests
 
@@ -468,7 +195,7 @@ static NSString * const FCLTestUserHeader = @"X-Forwarded-User";
 // A user's container with no device: its databases, reached as that user.
 - (FCLContainer *)cloudOfUser:(NSString *)user
 {
-  FCLContainer *cloud = [FCLContainer containerWithIdentifier:[NSString stringWithFormat:@"iCloud.test.%@.records.%@", _run, user]];
+  FCLContainer *cloud = [FCLContainer containerWithIdentifier:[NSString stringWithFormat:@"iCloud.test.%@.records.%@", self.run, user]];
   if (!cloud.transport) {
     cloud.secrets = [[FCLTestSecrets alloc] init];
     [self signIn:user to:cloud];
@@ -580,13 +307,13 @@ static NSString * const FCLTestUserHeader = @"X-Forwarded-User";
   [self noteTitled:@"Milk" on:old];
   [self sync:old];
   [self forget:old];
-  [_made removeObject:old];
+  [self.made removeObject:old];
   [self stopServer:first];
 
   // The app's second version (a note has a tag), and the server started
   // with its compiled model over the same stores.
   if (![self startServerWithModelURL:[self modelURLOfVersion:2]]) return;
-  NSString *before = [[_stores URLByAppendingPathComponent:@"private.sqlite.old"] path];
+  NSString *before = [[self.stores URLByAppendingPathComponent:@"private.sqlite.old"] path];
   XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:before], @"the store before is kept");
   FCLPersistentCloudKitContainer *phone = [self deviceOfUser:@"alice"], *laptop = [self deviceOfUser:@"alice"];
   XCTAssertEqualObjects([self titlesOn:phone], @[ @"Milk" ]);

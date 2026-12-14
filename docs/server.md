@@ -14,7 +14,7 @@ fcl-serve -Model Notes.momd -StoreURL /var/lib/notes \
 
 and the app is told the same service root
 (`[CKContainer containerWithIdentifier:…].serviceRoot`, or its defaults or
-Info.plist: the README). It is built with the library (`make`, or
+Info.plist: [container.md](container.md#tell-the-app-where-the-server-is)). It is built with the library (`make`, or
 `make -f Makefile.apple`: `build/fcl-serve`), and installed with it on
 GNUstep.
 
@@ -36,6 +36,9 @@ From the property list `-Config` names, the environment (`FCL_PORT`,
 | `AllowAnonymous` | `YES`: a request that names no one is answered too, once a sign-in is set |
 | `AllowAnonymousMetadata` | `NO`: `$metadata` too is refused to one not signed in. Default `YES`: a device reads there how to sign in |
 | `MaxPageSize`, `MaxPageBytes` | what one response holds, the rest a next link away |
+| `TenantClaim` | where a sign-in says which tenants a user belongs to ([Tenants](#tenants)). Default `groups` |
+| `Administrators` | who may use the admin API: their sign-in's subjects, apart by spaces or commas |
+| `DefaultDatabases` | `NO`: only tenants are served, not the server's own two databases at the service root. Default `YES` |
 
 Every other setting is HTTPServerKit's (ODataKit's `HSApplication.h`):
 `HealthPath`, `ReadyPath`, `AccessLog`, `Metrics`, `AdminPort`,
@@ -46,7 +49,7 @@ is meant to sit behind a reverse proxy that has the certificate (ODataKit's
 
 It serves until SIGINT or SIGTERM, logs to standard error, and exits 0 on a
 clean stop, 1 on settings it cannot use. `GET /health` answers whether it
-is up, `GET /ready` whether both stores answer.
+is up, `GET /ready` whether both stores and the list of tenants answer.
 
 ## The model
 
@@ -114,7 +117,7 @@ What is not kept apart, and what to know:
   two users do not meet there by chance.
 - **A device whose account changes holds the rows of whoever is signed
   in.** Its container empties the mirrored store before it syncs as the
-  next user (README, Signing in), so the first user's rows do not stay on
+  next user ([container.md](container.md#when-the-account-changes)), so the first user's rows do not stay on
   the device beside the second's, and come again when the first signs in
   again. Each one's rows at the server are untouched by it
   (`Tests/FCLServerTests.m`). What the first user made on the device and
@@ -131,12 +134,174 @@ What is not kept apart, and what to know:
   theirs; one the next user changes is written at the server as a row of
   theirs.
 
+## Tenants
+
+A tenant is a client organisation with two databases of its own on the
+same server, a private one and a public one, kept in storage of its own:
+apart from every other tenant's, and from the server's own two.
+
+A tenant named `acme` is served under its name. On a server whose service
+root is `https://cloud.example.org/notes/`, its devices are told the
+service root `https://cloud.example.org/notes/acme/`, and ask for
+`…/acme/private/` and `…/acme/public/`. Nothing else changes for the app.
+The server's own two databases stay where they were, at the service root
+(or are not served at all: `DefaultDatabases NO`).
+
+Tenants are added, changed and moved while the server runs, through its
+[admin API](#the-admin-api) or the desktop app over it,
+[FreeCloudKitAdmin](#freecloudkitadmin). No restart is needed. A tenant's
+storage is opened when one of its devices first asks. One whose storage
+does not open answers 503, with the reason in the server's log, and the
+other tenants are served meanwhile.
+
+### Who uses a tenant
+
+Tenants need a sign-in: a server with none serves no tenant (403).
+
+Each tenant has a group, and only users of that group use it. The server
+reads a user's groups from their sign-in, where `TenantClaim` says
+(default `groups`):
+
+- with a token (`JWTIssuer`, `IntrospectionEndpoint`), the claim of that
+  name: one group, or a list of them;
+- with a proxy (`TrustedUserHeader`), the `X-Forwarded-Groups` header the
+  proxy sets, groups apart by commas. It arrives as the claim `groups`, so
+  leave `TenantClaim` as it is.
+
+A signed-in user who is not of the tenant's group is refused (403),
+whatever they ask for. This check is always made; there is no setting to
+turn it off. Inside a tenant it is as in the server's own databases: each
+user has their own rows in the private database, and all the tenant's
+users share its public one ([Who sees what](#who-sees-what)).
+
+### Where a tenant is kept
+
+| `StoreKind` | `StoreLocation` | What is made |
+|---|---|---|
+| `sqlite` (the default) | empty, or a folder on the server | `private.sqlite` and `public.sqlite` in that folder; with no folder, in `<StoreURL>/tenants/<name>/` |
+| `postgresql` | a connection URL: `postgresql://user:password@host:5432/database` | two schemas in that database, `<StoreSchema>_private` and `<StoreSchema>_public` (`fcl_private`, `fcl_public` when `StoreSchema` is empty) |
+| `mysql` (MySQL 8, MariaDB 11) | a connection URL: `mysql://user:password@host:3306/database` | two databases, `<StoreSchema>_private` and `<StoreSchema>_public`; with no `StoreSchema`, named after the URL's database |
+
+Schemas and databases are made when first needed, so the database user
+has to be allowed to make them. Give each tenant a `StoreSchema` of its
+own when several share one database server.
+
+PostgreSQL and MySQL are FreeCoreData's SQL stores, which are marked
+experimental there. They are in the GNUstep build only (`libpq` and
+`libmariadb` installed): a server built on macOS, on Apple's Core Data,
+keeps tenants in SQLite files and refuses the other kinds.
+
+A connection URL's password is taken out of the URL when the tenant is
+saved. The server keeps it in its list of tenants, `tenants.sqlite` in
+`StoreURL` (a file only the server's user can read), and no answer of the
+admin API has it again. To change it, write the same URL with the new
+password.
+
+When the app's model gains a version, a tenant in SQLite files is brought
+over as the server's own stores are (below). One in a database server is
+changed in place when it is first opened: entities and properties added,
+removed or renamed, and types widened. Any other change is refused, and
+the tenant answers 503.
+
+### The admin API
+
+An OData service at `<ServiceRoot>admin/`. Who may use it:
+
+- on a server with a sign-in, the users `Administrators` names (their
+  sign-in's subject). Everyone else is refused (403);
+- on a server with no sign-in, anyone, but only while it listens on
+  loopback alone (`Localhost YES`, the default): from the server's own
+  machine.
+
+```sh
+# add a tenant in a PostgreSQL database
+curl -X POST https://cloud.example.org/notes/admin/Tenants \
+     -H 'Authorization: Bearer …' -H 'Content-Type: application/json' \
+     -d '{"Name": "acme", "DisplayName": "Acme Ltd", "Group": "acme-staff",
+          "StoreKind": "postgresql", "StoreSchema": "acme",
+          "StoreLocation": "postgresql://fcl:secret@db.example.org/tenants"}'
+
+# ask the server to open both its databases now
+curl -X POST …/admin/CheckTenant -d '{"Name": "acme"}' …
+# {"value": {"Ready": true, "Private": "ready", "Public": "ready"}}
+```
+
+| | |
+|---|---|
+| `Tenants` | the tenants: `Name` (the key), `DisplayName`, `Group`, `StoreKind`, `StoreLocation`, `StoreSchema`, `Enabled`, `Created` |
+| `CheckTenant` | an action, `{"Name": …}`: both databases opened now, and what came of each |
+| `MoveTenant` | an action, `{"Name": …, "StoreKind": …, "StoreLocation": …, "StoreSchema": …}`: the tenant [moved to other storage](#moving-a-tenant) |
+
+A name is 1 to 63 lower-case letters, digits and hyphens, starting with a
+letter or a digit, and not one of the server's own paths (`private`,
+`public`, `shared`, `admin`, `tenants`, `health`, `ready`, `metrics`). It
+is part of the devices' address, so it does not change once the tenant is
+saved. `DisplayName`, `Group` and `Enabled` can be changed at any time
+(`PATCH …/admin/Tenants('acme')`), and take effect at the next request: a
+tenant that is not enabled answers 503. A tenant's storage changes only
+by moving it.
+
+Deleting a tenant stops serving it. Its data stays where it is kept.
+
+### Moving a tenant
+
+`MoveTenant` copies a tenant's two databases from the storage it has to
+another: from SQLite files to PostgreSQL, from one database server to
+another, to another folder.
+
+1. The tenant stops being served (503). Requests under way are let finish.
+2. Every row is copied as it is, with whose it is and its sync history
+   (version vectors, remembered deletions).
+3. The tenant's entry is changed to the new storage, and it is served
+   again. The action answers with how many rows went.
+
+The new storage has to be empty: rows already there are never written
+over, and the move is refused. If a copy fails, the tenant stays where it
+was. The storage it had is left as it was; delete it once you are sure of
+the move.
+
+The devices need nothing done. Each is told, at its next sync, that its
+place in the old storage's history is gone, reads the tenant's data whole
+again, and sends what it had not sent yet.
+
+### FreeCloudKitAdmin
+
+A desktop app for the admin API, for macOS and GNUstep
+([Apps/Admin](../Apps/Admin)): the tenants in a list, and the one chosen
+beside it, to add, change, check, move and remove. Releases carry it as a
+zip for macOS and an AppImage for Linux (which has `fcl-serve` in it too:
+`FreeCloudKitAdmin-….AppImage --server -Model …`). `make` builds it with
+the rest ([building.md](building.md)).
+
+It asks for the server's address, the one its devices are given
+(`cloud.example.org/notes/`), and signs in as the server asks:
+
+- a server on this computer's loopback with no sign-in lets it in as it
+  is, to try things out;
+- a server with tokens (`JWTIssuer`) has it sign in by OpenID Connect's
+  device flow: the app shows a code and a page, and you sign in there in
+  any browser. The identity provider needs a public client for it with
+  the device flow on, named `fcl-admin` (or what the app's `FCAClientID`
+  default names), whose tokens the server accepts. Whoever signs in has
+  to be one of the server's `Administrators`.
+
+It cannot sign in through a proxy that signs users in itself
+(`TrustedUserHeader`); use the admin API directly there, with what the
+proxy asks.
+
 ## The stores, and a new version of the model
 
 Each database's store is a SQLite file with persistent history (delta
 links are read from it): do not delete its history, and back up the folder
 as a whole (`*.sqlite`, `-wal`, `-shm`, and the hidden `_SUPPORT` folders
-of large values).
+of large values). The folder has the list of tenants in it too
+(`tenants.sqlite`), and the tenants kept in the server's own files
+(`tenants/`).
+
+A device's place in a database's changes is a place in that store's
+history. When a store is replaced by another (a backup restored, a tenant
+moved), its devices are told so at their next sync and read the database
+whole again.
 
 When the app's model gains a version, start the server with the new
 compiled model (the `.momd`, which has the older versions in it too). A
@@ -179,8 +344,14 @@ decided as for a device: by who asks (Who sees what, above).
 
 - A permissions file for the public database (ODataKit's `Permissions`):
   everyone let in may change everything in it.
-- Stores other than SQLite files (ODataKit's servers can keep theirs in
-  PostgreSQL or MySQL through FreeCoreData's SQL stores).
+- The server's own two databases (the ones at the service root) in
+  anything but SQLite files. A tenant's can be in PostgreSQL, MySQL or
+  MariaDB ([Tenants](#tenants)).
+- A limit on how many tenants' stores are open at once: each stays open
+  once it has been asked for.
+- A web interface for the admin API (there is the desktop app), and a way
+  for the app to sign in through a proxy.
+- Deleting a removed or moved tenant's data: it is left where it was.
 - A way to give the rows no one owns to a user, or to move a user's rows
   to another subject.
 - The shared database (`CKShare`), and ODataSync's peer tokens.

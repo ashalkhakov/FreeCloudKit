@@ -7,8 +7,8 @@
 # (.github/pins.env names the releases): install both first, then:
 #
 #   . /usr/share/GNUstep/Makefiles/GNUstep.sh
-#   make              libFreeCloudKit, and fcl-serve (Server/), the server a
-#                     container syncs with
+#   make              libFreeCloudKit, fcl-serve (Server/), the server a
+#                     container syncs with, and the examples (Examples/)
 #   make install      libFreeCloudKit, <FreeCloudKit/...>, <CloudKit/CloudKit.h>
 #                     and fcl-serve
 #   make check        the tests (Tests/, GNUstep's XCTest)
@@ -85,24 +85,39 @@ include $(GNUSTEP_MAKEFILES)/library.make
 # app imports <FreeCloudKit/CloudKit.h>).
 FCL_CLOUDKIT_HEADERS = $(GNUSTEP_HEADERS)/CloudKit
 
-# fcl-serve links the library just built (obj/).
+# fcl-serve and the examples link the library just built (obj/); the
+# tenants' desktop app (Apps/Admin) is over ODataKit's libraries alone.
 after-all::
 	$(MAKE) -C Server
+	$(MAKE) -C Examples
+	$(MAKE) -C Apps/Admin
 
 after-install::
 	$(MKDIRS) "$(FCL_CLOUDKIT_HEADERS)"
 	$(INSTALL_DATA) Source/FreeCloudKit/include/CloudKit/CloudKit.h "$(FCL_CLOUDKIT_HEADERS)/CloudKit.h"
 	$(MAKE) -C Server install
+	$(MAKE) -C Apps/Admin install
 
 after-uninstall::
 	rm -f "$(FCL_CLOUDKIT_HEADERS)/CloudKit.h"
 	-rmdir "$(FCL_CLOUDKIT_HEADERS)" 2>/dev/null
 	$(MAKE) -C Server uninstall
+	$(MAKE) -C Apps/Admin uninstall
 
 after-clean::
 	$(MAKE) -C Server clean
+	$(MAKE) -C Examples clean
+	$(MAKE) -C Apps/Admin clean
 	$(MAKE) -C Tests clean
 
+# The tests, then the tenants' app driven from within against a server of
+# its own (Tests/admin-check.sh), where there is a display to open its
+# windows on: this one, or Xvfb's.
 .PHONY: check
 check:: all
 	$(MAKE) -C Tests run-tests
+	@check="Tests/admin-check.sh Server/obj/fcl-serve Apps/Admin/FreeCloudKitAdmin.app/FreeCloudKitAdmin Tests/obj/Notes.momd"; \
+	export LD_LIBRARY_PATH="$(CURDIR)/obj$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}"; \
+	if [ -n "$$DISPLAY" ]; then $$check; \
+	elif command -v xvfb-run >/dev/null 2>&1; then xvfb-run -a $$check; \
+	else echo "no display and no xvfb-run: FreeCloudKitAdmin's self-test not run (xvfb-run -a $$check)"; fi

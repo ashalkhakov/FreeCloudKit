@@ -13,6 +13,7 @@ obj/
 *.so
 *.so.*
 *.momd
+*.app/
 
 # What it builds on: fetched (.deps), or built from ODataKit's source (.deps-build)
 .deps/

@@ -338,6 +338,8 @@
   XCTAssertEqualObjects(([self titlesWhere:@"title IN %@", @[ @"Dates", @"Apples", @"None" ]]), (@[ @"Apples", @"Dates" ]));
   XCTAssertEqualObjects(([self titlesWhere:@"NOT (pinned == YES) AND title > %@", @"D"]), (@[ @"Dates", @"Eggs" ]));
   XCTAssertEqualObjects(([self titlesWhere:@"title == %@", @"None"]), @[]);
+  XCTAssertEqualObjects(([self titlesWhere:@"title CONTAINS %@", @"ee"]), (@[ @"Cheese" ]));
+  XCTAssertEqualObjects(([self titlesWhere:@"title ENDSWITH %@", @"s"]), (@[ @"Apples", @"Dates", @"Eggs" ]));
 
   // Sorted the other way, two at a time: each page a cursor from the last.
   FCLQuery *query = [[FCLQuery alloc] initWithRecordType:@"Note" predicate:[NSPredicate predicateWithValue:YES]];

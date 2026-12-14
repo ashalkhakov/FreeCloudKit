@@ -1,0 +1,17 @@
+{
+    /* GNUstep's: gnustep-make merges it into FreeCloudKitAdmin.app's
+       Info-gnustep.plist (macOS reads Info.plist). The About panel
+       (GSInfoPanel) shows these; the release's build stamps
+       ApplicationRelease and FullVersionID. */
+    ApplicationName = "FreeCloudKitAdmin";
+    ApplicationDescription = "The tenants of a FreeCloudKit server: who each is, and where its data is kept";
+    ApplicationRelease = "0.0.0";
+    FullVersionID = "0.0.0";
+    Authors = ( "FreeCloudKit contributors" );
+    Copyright = "Copyright (C) 2026 FreeCloudKit contributors";
+    NSIcon = "FreeCloudKitAdmin.png";
+    ApplicationIcon = "FreeCloudKitAdmin.png";
+    CopyrightDescription = "Released under the GNU LGPL, version 2.1 or later";
+    URL = "https://github.com/ashalkhakov/FreeCloudKit";
+    CFBundleIdentifier = "io.github.ashalkhakov.FreeCloudKitAdmin";
+}

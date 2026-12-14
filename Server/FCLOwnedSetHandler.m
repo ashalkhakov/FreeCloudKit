@@ -13,6 +13,31 @@
 
 @end
 
+@implementation FCLSetHandler
+
++ (void)serveSetsOfService:(ODataService *)service
+{
+  for (NSString *set in service.entitySets) {
+    ODataEntitySetHandler *plain = [service handlerForEntitySet:set];
+    if ([plain class] != [ODataSyncSetHandler class]) continue;
+    FCLSetHandler *handler = [[self alloc] initWithEntity:plain.entity];
+    handler.engine = ((ODataSyncSetHandler *)plain).engine;
+    [service setHandler:handler forEntitySet:set];
+  }
+}
+
+// What the caller may see, and the store it is seen in.
+- (NSString *)scopeVersionForRequest:(ODataRequest *)request
+{
+  NSString *theirs = [super scopeVersionForRequest:request];
+  NSPersistentStore *first = self.service.coordinator.persistentStores.firstObject;
+  NSString *store = first.identifier;
+  if (!store.length) return theirs;
+  return theirs.length ? [NSString stringWithFormat:@"%@ %@", store, theirs] : store;
+}
+
+@end
+
 @implementation FCLOwnedSetHandler
 
 + (void)serveOwnedSetsOfService:(ODataService *)service

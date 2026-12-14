@@ -24,7 +24,13 @@ fcl-serve_OBJC_FILES = \
 	FCLServerDatabase.m \
 	FCLServerStore.m \
 	FCLServerModel.m \
-	FCLOwnedSetHandler.m
+	FCLOwnedSetHandler.m \
+	FCLTenant.m \
+	FCLServerTenant.m \
+	FCLTenantRegistry.m \
+	FCLTenantMove.m \
+	FCLTenantHandler.m \
+	FCLAdminDatabase.m
 
 # The library's headers as an app finds them installed: <FreeCloudKit/...>.
 fcl-serve_INCLUDE_DIRS = -I../Source/FreeCloudKit/include -I.

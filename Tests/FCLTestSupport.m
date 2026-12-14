@@ -201,7 +201,7 @@ NSManagedObjectModel *FCLTestModel(void)
   XCTAssertNil(failure, @"%@", failure);
   // The sync a store starts with has ended before the test saves anything:
   // what is saved while the service is first read whole, ODataSync 0.7.13
-  // can take for gone there (README, Known issues).
+  // can take for gone there (docs/container.md, Known issues).
   [device syncAndWait:NULL];
   [_devices addObject:device];
   return device;
