@@ -37,6 +37,7 @@ query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"title" asce
 | `CKQueryOperation` | `resultsLimit`, `desiredKeys`, `zoneID`, cursors |
 | `CKRecord`, `CKRecordID`, `CKRecordZoneID`, `CKReference` | `NSSecureCoding`, `encodeSystemFieldsWithCoder:`, `changedKeys`, `initWithRecordType:zoneID:`, `encryptedValues` |
 | `CKAsset` | A file as a field's value, see [Assets](#assets) |
+| `CLLocation`, `CKLocationSortDescriptor` | A place as a field's value, queries and sorts by distance, see [Locations](#locations) |
 | `CKQuery`, `CKQueryCursor` | Both support `NSSecureCoding` |
 | `CKFetchRecordZoneChangesOperation`, `CKFetchDatabaseChangesOperation`, `CKServerChangeToken` | What changed since a token, see [Fetching changes](#fetching-changes) |
 | `CKRecordZone`, `CKModifyRecordZonesOperation`, `CKFetchRecordZonesOperation`, `saveRecordZone:`, `deleteRecordZoneWithID:`, `fetchAllRecordZonesWithCompletionHandler:`, `fetchRecordZoneWithID:` | Two zones every database has, and in the private database the zones the user creates, see [Zones](#zones) |
@@ -55,6 +56,9 @@ is one row.
 | Field (`title`) | An attribute, by its Core Data name |
 | `CKReference` field (`folder`) | A to-one relationship |
 | `CKAsset` field (`photo`) | A Binary attribute with Allows External Storage |
+| List field (`tags`) | A Transformable attribute marked as a collection, see [Lists](#lists) |
+| List of `CKReference`s (`notes`) | A to-many relationship, see [Lists](#lists) |
+| `CLLocation` field (`place`) | A Transformable attribute marked as a point, see [Locations](#locations) |
 | `recordChangeTag` | The row's version (its ETag) |
 | `creationDate`, `modificationDate` | When the row was made and last changed, by the server's clock |
 | `creatorUserRecordID`, `lastModifiedUserRecordID` | Who made it and who changed it last. The record name is the user's sign-in subject |
@@ -71,9 +75,10 @@ query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"modificatio
 `-[CKContainer fetchUserRecordIDWithCompletionHandler:]` gives the
 signed-in user's record ID, the one to compare with.
 
-A field holds a string, a number, a date, data or a file (`CKAsset`). Set
-a to-one field to a `CKReference` or a `CKRecordID`; it reads back as a
-`CKReference`. Setting a field to nil clears it.
+A field holds a string, a number, a date, data, a file (`CKAsset`), a
+place (`CLLocation`) or a list of these. Set a to-one field to a
+`CKReference` or a `CKRecordID`; it reads back as a `CKReference`. Setting
+a field to nil clears it.
 
 Record types and fields come from the server's model. Saving a record
 whose type the server does not have fails with `CKErrorUnknownItem`; a
@@ -129,6 +134,84 @@ note[@"photo"] = [[CKAsset alloc] initWithFileURL:jpegURL];
   container names it.
 - A synced device has the same contents as the attribute's `NSData`.
 
+### Lists
+
+A list field is a Transformable attribute whose User Info (in Xcode's
+model editor) has the key `OData.type` with the value
+`Collection(Edm.String)`. The element type can also be `Edm.Int64`,
+`Edm.Double`, `Edm.Boolean`, `Edm.DateTimeOffset`, `Edm.Binary` or
+`Edm.GeographyPoint` (a list of `CLLocation`s). Leave the attribute's
+transformer as `NSSecureUnarchiveFromData`; for a list of places use
+`ODataGeographyPointTransformer`.
+
+```objc
+note[@"tags"] = @[ @"food", @"sea" ];
+[NSPredicate predicateWithFormat:@"tags CONTAINS %@", @"sea"];   // also: %@ IN tags, ANY tags == %@
+```
+
+- All elements must be of the declared type; a save with another value
+  fails with `CKErrorInvalidArguments`.
+- An empty list reads back as nil.
+- A synced device has the same list as the attribute's `NSArray`.
+
+A **to-many relationship** is a list of `CKReference`s to the related
+records, in the default zone's naming:
+
+```objc
+folder[@"notes"] = @[ milk.recordID, eggs.recordID ];            // CKRecordIDs or CKReferences
+[NSPredicate predicateWithFormat:@"notes CONTAINS %@", milk.recordID];
+```
+
+- Saving the list replaces it: the records you list are in the
+  relationship, any other record that was in it is taken out (not
+  deleted). Setting it to nil empties it.
+- The list is the other side of the related records' to-one field
+  (`note[@"folder"]`). Setting either changes both.
+- The listed records may be new records of the same operation.
+- A listed record must be in the same zone and belong to the same user.
+- After a save that sets such a list, the library asks the server for the
+  saved records' change tags again (one more request), because setting
+  the list changes the listed records too.
+- The list is read with the record. To skip it, leave it out of
+  `desiredKeys`.
+- The Core Data zone has no such field (`CD_notes`), as with Apple's
+  container: read the to-one on the other side.
+
+### Locations
+
+A location field is a Transformable attribute whose User Info has
+`OData.type` = `Edm.GeographyPoint` and whose transformer is
+`ODataGeographyPointTransformer`. Its value is a `CLLocation`.
+
+```objc
+note[@"place"] = [[CLLocation alloc] initWithLatitude:47.6062 longitude:-122.3321];
+
+// Records within 5 km, nearest first.
+CKQuery *query = [[CKQuery alloc] initWithRecordType:@"Note"
+    predicate:[NSPredicate predicateWithFormat:@"distanceToLocation:fromLocation:(place, %@) < %f", here, 5000.0]];
+query.sortDescriptors = @[ [[CKLocationSortDescriptor alloc] initWithKey:@"place" relativeLocation:here] ];
+```
+
+- **On GNUstep, build the predicate without the format string.**
+  gnustep-base cannot parse `distanceToLocation:fromLocation:(...)`. Use
+  `+[NSPredicate fcl_predicateWithDistanceFromField:toLocation:lessThan:]`,
+  or `+[NSExpression fcl_expressionForDistanceFromField:toLocation:]` as
+  one side of an `NSComparisonPredicate`. Both also work on Apple
+  platforms.
+- GNUstep has no CoreLocation. FreeCloudKit installs a
+  `<CoreLocation/CoreLocation.h>` there with `CLLocation` as a value
+  class (coordinates, altitude, accuracies, timestamp,
+  `distanceFromLocation:`). It does not find the device's position.
+- The server keeps latitude, longitude and altitude. A location read back
+  has no timestamp, course or speed, and its accuracies are 0. The
+  altitude is kept only if the location's `verticalAccuracy` is not
+  negative.
+- Distances are in metres along a sphere of the Earth's mean radius.
+  They differ from CoreLocation's by at most 0.5%.
+- On a synced device the attribute holds ODataKit's
+  `ODataGeographyPoint`; `recordForManagedObjectID:` gives it as a
+  `CLLocation`.
+
 ## Saving
 
 `savePolicy` decides what happens when the server's copy has changed:
@@ -169,6 +252,8 @@ Predicates and sort descriptors name fields:
 [NSPredicate predicateWithFormat:@"folder == %@", folderRecord]        // or a CKRecordID, or a CKReference
 [NSPredicate predicateWithFormat:@"recordID == %@", recordID]
 [NSPredicate predicateWithFormat:@"title IN %@", titles]
+[NSPredicate predicateWithFormat:@"tags CONTAINS %@", @"sea"]         // a list field, see Lists
+[NSPredicate predicateWithFormat:@"distanceToLocation:fromLocation:(place, %@) < %f", here, 5000.0]   // see Locations
 ```
 
 Comparisons, `BEGINSWITH`, `ENDSWITH`, `CONTAINS`, `IN`, `BETWEEN`, `AND`,
@@ -182,7 +267,8 @@ evaluate, or one that names an unknown field, fails with
 
 A `CKQuery` can be archived with `NSKeyedArchiver`, its predicate
 included, as long as the predicate compares fields with strings, numbers,
-dates, data, record IDs, references, or lists of those.
+dates, data, record IDs, references, locations, or lists of those. A
+`CKLocationSortDescriptor` is archived with it.
 
 ## Zones
 
@@ -266,9 +352,19 @@ changes.recordZoneFetchCompletionBlock = ^(CKRecordZoneID *zoneID, CKServerChang
 - **No schema on demand.** CloudKit's development environment creates a
   record type the first time you save one. Here every type must be an
   entity of the server's model.
-- **Fields are attributes and to-one relationships only.** There are no
-  list fields or locations. To read a to-many relationship, query the
-  other side: the records whose reference points at this one.
+- **A list or location field needs the attribute marked in the model**
+  ([Lists](#lists), [Locations](#locations)). CloudKit decides a field's
+  type from the first value saved.
+- **A list of references is a to-many relationship**, so it always has an
+  inverse to-one on the listed records, and a record is in at most one
+  such list per relationship (or as the model's relationship allows).
+  A change to the list is reported by
+  `CKFetchRecordZoneChangesOperation` as a change of the listed records,
+  not of the record that has the list.
+- **Queries on a list's contents or on a distance are filtered by the
+  server in memory**, after the rest of the predicate was applied by its
+  database. If the rest leaves more than 10 000 records, the query fails
+  with `CKErrorInvalidArguments`: add a condition that narrows it.
 - **An asset travels inside the record's request**, not as a separate
   upload, and is read whole into memory on the way. See
   [Assets](#assets) for the size limit.

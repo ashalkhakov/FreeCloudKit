@@ -21,6 +21,7 @@ whose a row of the private database is.
 |---|---|
 | `Source/FreeCloudKit/include/FreeCloudKit/` | the public headers: the `FCL…` classes, `FCLAppleNames.h` (Apple's names for them), `CloudKit.h` (Apple's CloudKit where there is one, then both) |
 | `Source/FreeCloudKit/include/CloudKit/CloudKit.h` | `<CloudKit/CloudKit.h>` for GNUstep, installed there only |
+| `Source/FreeCloudKit/gnustep/CoreLocation/CoreLocation.h` | `<CoreLocation/CoreLocation.h>` for GNUstep, installed there only: `CLLocation` as `FCLLocation.h` has it. In no build's include path but the tests' on GNUstep, so that Apple's is found where there is one |
 | `Source/FreeCloudKit/` | the implementation; `FCLInternal.h` is what its files share |
 | `Server/` | `fcl-serve`: the application, its settings, a database, its store, the sets' handlers; `FCLServerModel` is what a model needs to be served. `FCLStorage` is where databases are kept, the server's own and a tenant's. The tenants: a tenant (`FCLTenant`), the registry, a tenant as it is served, the handler that routes to it, the admin API, a move |
 | `Apps/Admin/` | FreeCloudKitAdmin, the desktop app over the admin API (`FCA…`): macOS and GNUstep, its windows and menus in XIBs |
@@ -255,7 +256,12 @@ In the admin app:
 - **Attribute knows:** whether its value is a file (a Binary attribute
   annotated `FreeCloudKit.Asset`: a model made ready for the cloud
   annotates those it keeps outside its store, and a model made of a
-  service's `$metadata` has the annotation from there).
+  service's `$metadata` has the annotation from there); whether it is a
+  list, and of what (`OData.type` = `Collection(…)`), or a place
+  (`Edm.GeographyPoint`).
+- **Attribute does:** gives what it holds as a record's field has it (a
+  file for a file's contents, a `CLLocation` for a point, in a list too),
+  and a field's value as it holds one.
 - **Object knows:** its record name, record ID and record.
 - **Object does:** names itself.
 
@@ -276,6 +282,12 @@ In the admin app:
   which then goes when the asset does.
 - **Asset does:** gives what its file has (`CKErrorAssetFileNotFound`
   when it cannot be read); its class makes one of data, in a file.
+- **Location** (`CLLocation`: CoreLocation's on Apple's systems,
+  FreeCloudKit's own value class on GNUstep, `FCLLocation.h`) **knows:**
+  its coordinates, its altitude and what a fix says of itself; whether it
+  is a place on the Earth. **Does:** measures the distance to another;
+  gives itself as the point the service keeps (`ODataGeographyPoint`),
+  and its class makes one of a point.
 - **Zone knows:** its ID and what it can do (atomic saves, changes told
   from a token on).
 
@@ -310,17 +322,26 @@ In the admin app:
 ### Record type (`FCLRecordType`)
 - **Knows:** its entity, key and fields (the entity's attributes and
   to-ones by their names, with the zone's prefix; not the key, nor what
-  the sync keeps of a row); what the service keeps of each row (dates,
-  maker, changer, zone), which are the record's own and no fields.
+  the sync keeps of a row; in the entities' own naming its to-manys too,
+  each a list of records); what the service keeps of each row (dates,
+  maker, changer, zone), which are the record's own and no fields; what
+  is asked of the service to read each list of records with a row (the
+  related rows' names).
 - **Decides:** whether a field can hold a value (a file's attribute an
   asset, sent as what the file has in it and read into a file); what of a record a save
   sends, and under which condition, by the save policy (`If-Match` its
   ETag, `If-None-Match: *` for one not known to be there); how a query's
   predicate and sort descriptors are the entity's, a record's dates and
-  users among them where the service keeps them.
+  users among them where the service keeps them: a list of records that
+  has a record is any of its rows being it, and how far a location field
+  is from a place is the service's `geo.distance` (an
+  `ODataGeoDistanceExpression`, in a predicate and in a sort); which of
+  the fields a save sends are lists of records, which wait.
 - **Does:** gives the request that reads records by name, saves one
   (with some of its fields left for later, and the request that sends
-  those) or deletes one, and the URL a query's rows are read from, or
+  those, to a row that is there: as a deep update, which sets a list of
+  records to those named and no others) or deletes one, and the URL a
+  query's rows are read from, or
   every row for a service asked to keep the place; makes the record a row
   is; says which record an entry of its changes tells is gone; tells a
   record it was saved, with the answer.
@@ -339,7 +360,12 @@ In the admin app:
 - **Decide:** the order records are saved in (one after those it refers
   to); which fields of a record wait until the record they refer to is
   there (records that refer to each other, neither of them at the service
-  yet), sent once all are; that nothing is sent of an atomic operation one
+  yet) and that lists of records wait likewise, sent once all are: with
+  the rest when the operation is atomic, and when it is not, in a second
+  round, each only to the row its own request left (its ETag), so that a
+  record refused is changed in nothing; that after a list of records was
+  set, what each saved record is at the service is asked again (the list
+  changed the records in it); that nothing is sent of an atomic operation one
   of whose records cannot be asked; each record's outcome and error; that a record refused
   for another version has the service's record fetched for its error;
   that a record of a zone the database has not is not asked about.
@@ -414,6 +440,14 @@ In the admin app:
   archives; what an archive keeps of a predicate or an expression is that
   predicate's or expression's own (`NSPredicate (FCLArchive)`,
   `NSExpression (FCLArchive)`), the same on both platforms.
+- **An expression knows** whether it asks how far a location field is
+  from a place, however it was made: Apple's Foundation reads CloudKit's
+  `distanceToLocation:fromLocation:(…)` of a format, gnustep-base's does
+  not, and `+fcl_expressionForDistanceFromField:toLocation:` makes one
+  everywhere (`NSExpression (FCLLocationQueries)`).
+- **Location sort descriptor** (`FCLLocationSortDescriptor`, CloudKit's
+  `CKLocationSortDescriptor`) **knows:** the field and the place records
+  are sorted by their distance from. It archives.
 - **Cursor knows:** the service's link to the next page, and the type and
   zone its records are named in. It archives.
 
@@ -697,8 +731,12 @@ On the database's queue (four operations at a time):
    does not refuse the rest). Each record's type gives its save request (a
    PATCH to the row's key, which makes the row where there is none), the
    saves ordered so that a record goes after those it refers to; then the
-   deletions. Atomic: one atomicity group, and nothing sent when a record
-   could not be asked. Each answer is the record's outcome: taken (the
+   deletions; then the fields that waited (references to records not yet
+   there, lists of records). Atomic: one atomicity group, and nothing
+   sent when a record could not be asked. Not atomic: the fields that
+   waited go in a second batch, for the records whose own request was
+   taken. After a list of records was set, the saved records' rows are
+   read once more for their ETags. Each answer is the record's outcome: taken (the
    record takes the new ETag), refused, or refused with the others. For a
    record refused with 412 the service's record is fetched: there, it is
    `CKErrorServerRecordChanged` with that record; gone, `CKErrorUnknownItem`.

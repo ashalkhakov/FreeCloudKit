@@ -24,8 +24,18 @@
 // Storage) is a file: its field's value is an asset (CKAsset), in both
 // namings (CD_photo_ckAsset as Core Data names it).
 
+//
+// A Transformable attribute whose userInfo says OData.type =
+// Collection(Edm.String) (or of Int64, Double, Boolean, DateTimeOffset,
+// Binary, GeographyPoint) is a list: its field's value is an NSArray of
+// such values. One that says Edm.GeographyPoint is a place: a CLLocation
+// (FCLLocation.h). A to-many relationship is a list of references to the
+// related records, in the entities' own naming (Core Data's has no field
+// of a to-many: the other side's to-one says it).
+
 #pragma once
 #import <FreeCloudKit/FCLDefines.h>
+#import <FreeCloudKit/FCLLocation.h>
 
 NS_ASSUME_NONNULL_BEGIN
 

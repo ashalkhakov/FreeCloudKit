@@ -37,12 +37,15 @@ installed.
 . /opt/gnustep/System/Library/Makefiles/GNUstep.sh
 make            # libFreeCloudKit, fcl-serve (Server/obj/), the examples (Examples/obj/), FreeCloudKitAdmin.app (Apps/Admin/)
 make check      # the tests
-make install    # the library, its headers, <CloudKit/CloudKit.h>, fcl-serve, and FreeCloudKitAdmin
+make install    # the library, its headers, <CloudKit/CloudKit.h>, <CoreLocation/CoreLocation.h>, fcl-serve, and FreeCloudKitAdmin
 ```
 
-`make install` puts `fcl-serve` on the `PATH` and installs two sets of
-headers: `<FreeCloudKit/…>`, and `<CloudKit/CloudKit.h>` so that source
-written for Apple compiles without changes.
+`make install` puts `fcl-serve` on the `PATH` and installs the headers:
+`<FreeCloudKit/…>`, and `<CloudKit/CloudKit.h>` and
+`<CoreLocation/CoreLocation.h>` so that source written for Apple compiles
+without changes. The CoreLocation header has `CLLocation` as a value for
+location fields ([records.md](records.md#locations)) and nothing else of
+CoreLocation.
 
 An app links:
 
@@ -79,7 +82,7 @@ installed.
 
 ## Tests
 
-`make check` runs 72 XCTest cases:
+`make check` runs 76 XCTest cases:
 
 - devices syncing with each other through a service running inside the test
   process;

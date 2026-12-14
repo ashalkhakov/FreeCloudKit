@@ -142,7 +142,9 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   tokens (`CKFetchRecordZoneChangesOperation`,
   `CKFetchDatabaseChangesOperation`); zones of the user's own in the
   private database (`CKModifyRecordZonesOperation`,
-  `CKFetchRecordZonesOperation`); files as fields (`CKAsset`); each
+  `CKFetchRecordZonesOperation`); files as fields (`CKAsset`); list
+  fields, to-many relationships as lists of references, and locations
+  (`CLLocation`) with queries and sorts by distance; each
   record's creation and modification dates and the users who made and
   last changed it, also in queries; `fetchUserRecordIDWithCompletionHandler:`.
 - **Accounts**: `accountStatusWithCompletionHandler:` and
@@ -167,7 +169,7 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   be fetched as a record.
 - **Next to Apple's CloudKit on macOS**: the classes are named `FCL…`, and
   Apple's names are `#define`s you can leave out, so one app can link both.
-- **Checked**: 72 tests on every push, on Linux (x86_64 and aarch64) and
+- **Checked**: 76 tests on every push, on Linux (x86_64 and aarch64) and
   macOS, including two users syncing through a real `fcl-serve`, the
   server and its tenants kept in PostgreSQL, MySQL and MariaDB servers
   (Linux), and FreeCloudKitAdmin driven against a real server.
@@ -175,7 +177,7 @@ Apple's container: [the Core Data sync guide](docs/container.md).
 ## Limitations
 
 - **Not implemented**: subscriptions and push notifications,
-  list and location fields, `CKShare` and the shared database, user discovery,
+  `CKShare` and the shared database, user discovery,
   `NSPersistentCloudKitContainerEventRequest`.
 - **No push.** Devices poll the server: every 60 seconds by default, and
   one second after each local save.
@@ -236,6 +238,7 @@ flowchart LR
 |---|---|
 | `Source/FreeCloudKit/include/FreeCloudKit/` | Public headers: the `FCL…` classes, and `FCLAppleNames.h`, which maps Apple's names to them |
 | `Source/FreeCloudKit/include/CloudKit/` | `<CloudKit/CloudKit.h>`, installed on GNUstep only |
+| `Source/FreeCloudKit/gnustep/CoreLocation/` | `<CoreLocation/CoreLocation.h>` (`CLLocation` as a value), installed on GNUstep only |
 | `Source/FreeCloudKit/` | The library: the containers, the store mirror, the record API |
 | `Server/` | `fcl-serve` |
 | `Apps/Admin/` | FreeCloudKitAdmin, the desktop app for the server's tenants |

@@ -87,7 +87,7 @@ $(FRAMEWORK): $(SOURCES) $(HEADERS) $(wildcard $(SOURCE)/*.h) $(SOURCE)/Info.pli
 	cp $(HEADERS) $@/Versions/A/Headers/
 	cp $(SOURCE)/Info.plist $@/Versions/A/Resources/Info.plist
 	$(CC) $(FLAGS) -dynamiclib -I$(SOURCE)/include -I$(SOURCE) $(ODATAKIT_FLAGS) $(SOURCES) \
-	  $(ODATAKIT_LIBS) -framework CoreData -framework Foundation \
+	  $(ODATAKIT_LIBS) -framework CoreData -framework CoreLocation -framework Foundation \
 	  -install_name @rpath/FreeCloudKit.framework/Versions/A/FreeCloudKit -o $@/Versions/A/FreeCloudKit || { rm -rf $@; exit 1; }
 	ln -s A $@/Versions/Current
 	ln -s Versions/Current/FreeCloudKit $@/FreeCloudKit
@@ -98,13 +98,13 @@ $(FRAMEWORK): $(SOURCES) $(HEADERS) $(wildcard $(SOURCE)/*.h) $(SOURCE)/Info.pli
 # were found.
 $(BUILD)/fcl-serve: $(SERVER) $(wildcard Server/*.h) $(FRAMEWORK)
 	$(CC) $(FLAGS) -IServer -F$(BUILD) $(ODATAKIT_FLAGS) $(SERVER) \
-	  -framework FreeCloudKit $(ODATAKIT_LIBS) -framework CoreData -framework Foundation \
+	  -framework FreeCloudKit $(ODATAKIT_LIBS) -framework CoreData -framework CoreLocation -framework Foundation \
 	  -Wl,-rpath,@executable_path -Wl,-rpath,$(abspath $(BUILD)) $(ODATAKIT_RPATHS) -o $@
 
 # The example programs (Examples/), linked as fcl-serve is.
 $(BUILD)/records: Examples/records.m $(FRAMEWORK)
 	$(CC) $(FLAGS) -F$(BUILD) $(ODATAKIT_FLAGS) $< \
-	  -framework FreeCloudKit $(ODATAKIT_LIBS) -framework CoreData -framework Foundation \
+	  -framework FreeCloudKit $(ODATAKIT_LIBS) -framework CoreData -framework CoreLocation -framework Foundation \
 	  -Wl,-rpath,@executable_path -Wl,-rpath,$(abspath $(BUILD)) $(ODATAKIT_RPATHS) -o $@
 
 # The tenants' desktop app: its code, its windows (the XIBs compiled) and
@@ -138,7 +138,7 @@ $(BUILD)/FreeCloudKitTests.xctest: $(TESTS) $(wildcard Tests/*.h) $(FRAMEWORK)
 	@rm -rf $@ && mkdir -p $@/Contents/MacOS
 	printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>FreeCloudKitTests</string><key>CFBundleIdentifier</key><string>io.github.ashalkhakov.FreeCloudKitTests</string><key>CFBundlePackageType</key><string>BNDL</string></dict></plist>\n' > $@/Contents/Info.plist
 	$(CC) $(FLAGS) -bundle -ITests -F$(BUILD) $(ODATAKIT_FLAGS) $(TESTS) \
-	  -framework FreeCloudKit $(ODATAKIT_LIBS) -framework CoreData -framework Foundation \
+	  -framework FreeCloudKit $(ODATAKIT_LIBS) -framework CoreData -framework CoreLocation -framework Foundation \
 	  -Wl,-rpath,$(abspath $(BUILD)) $(ODATAKIT_RPATHS) \
 	  -F$(XCTEST_FRAMEWORKS) -framework XCTest -Wl,-rpath,$(XCTEST_FRAMEWORKS) -Wl,-rpath,$(XCTEST_LIBS) \
 	  -o $@/Contents/MacOS/FreeCloudKitTests || { rm -rf $@; exit 1; }

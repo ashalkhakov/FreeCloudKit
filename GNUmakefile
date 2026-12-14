@@ -45,6 +45,7 @@ FreeCloudKit_NEEDS_GUI = no
 FreeCloudKit_OBJC_FILES = \
 	Source/FreeCloudKit/FCLError.m \
 	Source/FreeCloudKit/FCLRecord.m \
+	Source/FreeCloudKit/FCLLocation.m \
 	Source/FreeCloudKit/FCLQuery.m \
 	Source/FreeCloudKit/FCLRecordSchema.m \
 	Source/FreeCloudKit/FCLDatabase.m \
@@ -65,6 +66,7 @@ FreeCloudKit_HEADER_FILES = \
 	FCLDefines.h \
 	FCLError.h \
 	FCLRecord.h \
+	FCLLocation.h \
 	FCLContainer.h \
 	FCLDatabase.h \
 	FCLQuery.h \
@@ -86,8 +88,10 @@ include $(GNUSTEP_MAKEFILES)/library.make
 
 # <CloudKit/CloudKit.h>, for source that imports Apple's: here there is no
 # other, so it is FreeCloudKit's (on Apple that name is Apple's own, and an
-# app imports <FreeCloudKit/CloudKit.h>).
+# app imports <FreeCloudKit/CloudKit.h>). <CoreLocation/CoreLocation.h>
+# likewise: CLLocation, the value a record's location field holds.
 FCL_CLOUDKIT_HEADERS = $(GNUSTEP_HEADERS)/CloudKit
+FCL_CORELOCATION_HEADERS = $(GNUSTEP_HEADERS)/CoreLocation
 
 # fcl-serve and the examples link the library just built (obj/); the
 # tenants' desktop app (Apps/Admin) is over ODataKit's libraries alone.
@@ -99,12 +103,16 @@ after-all::
 after-install::
 	$(MKDIRS) "$(FCL_CLOUDKIT_HEADERS)"
 	$(INSTALL_DATA) Source/FreeCloudKit/include/CloudKit/CloudKit.h "$(FCL_CLOUDKIT_HEADERS)/CloudKit.h"
+	$(MKDIRS) "$(FCL_CORELOCATION_HEADERS)"
+	$(INSTALL_DATA) Source/FreeCloudKit/gnustep/CoreLocation/CoreLocation.h "$(FCL_CORELOCATION_HEADERS)/CoreLocation.h"
 	$(MAKE) -C Server install
 	$(MAKE) -C Apps/Admin install
 
 after-uninstall::
 	rm -f "$(FCL_CLOUDKIT_HEADERS)/CloudKit.h"
 	-rmdir "$(FCL_CLOUDKIT_HEADERS)" 2>/dev/null
+	rm -f "$(FCL_CORELOCATION_HEADERS)/CoreLocation.h"
+	-rmdir "$(FCL_CORELOCATION_HEADERS)" 2>/dev/null
 	$(MAKE) -C Server uninstall
 	$(MAKE) -C Apps/Admin uninstall
 

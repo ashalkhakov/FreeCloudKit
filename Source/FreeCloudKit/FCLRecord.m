@@ -151,7 +151,7 @@ NSString * const FCLCoreDataZoneName = @"com.apple.coredata.cloudkit.zone";
 static NSSet<Class> *FCLFieldClasses(void)
 {
   return [NSSet setWithObjects:[NSDictionary class], [NSArray class], [NSString class], [NSNumber class], [NSDate class], [NSData class],
-                               [FCLReference class], [FCLRecordID class], [FCLAsset class], nil];
+                               [FCLReference class], [FCLRecordID class], [FCLAsset class], [CLLocation class], nil];
 }
 
 @implementation FCLRecord {
@@ -279,13 +279,27 @@ static NSSet<Class> *FCLFieldClasses(void)
   else [_values removeObjectForKey:key];
 }
 
+// The names of the records a field's value may refer to: one (text may be
+// a name, as Core Data keeps a to-one at CloudKit), or those a list's
+// references name (text in a list is text).
+static NSArray<NSString *> *FCLNamesReferredToBy(id value)
+{
+  if (![value isKindOfClass:[NSArray class]]) {
+    NSString *name = [FCLRecordID fcl_recordNameNamedBy:value];
+    return name ? @[ name ] : @[];
+  }
+  NSMutableArray<NSString *> *names = [NSMutableArray array];
+  for (id each in value) {
+    NSString *name = [each isKindOfClass:[NSString class]] ? nil : [FCLRecordID fcl_recordNameNamedBy:each];
+    if (name) [names addObject:name];
+  }
+  return names;
+}
+
 - (NSSet<NSString *> *)fcl_namesReferredTo
 {
   NSMutableSet<NSString *> *names = [NSMutableSet set];
-  for (NSString *key in [self allKeys]) {
-    NSString *name = [FCLRecordID fcl_recordNameNamedBy:self[key]];
-    if (name) [names addObject:name];
-  }
+  for (NSString *key in [self allKeys]) [names addObjectsFromArray:FCLNamesReferredToBy(self[key])];
   return names;
 }
 
@@ -293,8 +307,7 @@ static NSSet<Class> *FCLFieldClasses(void)
 {
   NSMutableSet<NSString *> *fields = [NSMutableSet set];
   for (NSString *key in [self allKeys]) {
-    NSString *name = [FCLRecordID fcl_recordNameNamedBy:self[key]];
-    if (name && [names containsObject:name]) [fields addObject:key];
+    for (NSString *name in FCLNamesReferredToBy(self[key])) if ([names containsObject:name]) [fields addObject:key];
   }
   return fields;
 }
@@ -309,6 +322,11 @@ static NSSet<Class> *FCLFieldClasses(void)
   if (creator) _creator = [creator copy];
   if (modifier) _modifier = [modifier copy];
   [_changed removeAllObjects];
+}
+
+- (void)fcl_isAtServiceAs:(FCLRecord *)other
+{
+  [self fcl_isAtService:other->_etag modified:other->_modificationDate created:other->_creationDate creator:other->_creator modifier:other->_modifier];
 }
 
 #pragma mark Fields

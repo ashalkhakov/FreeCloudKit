@@ -6,6 +6,7 @@
 #pragma once
 #import <FreeCloudKit/FCLDefines.h>
 #import <FreeCloudKit/FCLError.h>
+#import <FreeCloudKit/FCLLocation.h>
 #import <FreeCloudKit/FCLRecord.h>
 #import <FreeCloudKit/FCLContainer.h>
 #import <FreeCloudKit/FCLDatabase.h>

@@ -101,9 +101,16 @@ NS_ASSUME_NONNULL_BEGIN
                                   policy:(FCLRecordSavePolicy)policy
                                    later:(nullable NSSet<NSString *> *)later
                                    error:(NSError **)error;
-// Those fields sent, whatever version the service has: asked after the
-// request that left them.
+// The fields of the record a save of that policy sends that are lists of
+// records (to-manys): they too are left for later, since the service
+// sets such a list on a row that is there.
+- (NSSet<NSString *> *)listsOfRecordsSavedOf:(FCLRecord *)record policy:(FCLRecordSavePolicy)policy;
+// Those fields sent, whatever version the service has, to a row that is
+// there: asked after the request that left them.
 - (nullable NSDictionary *)requestSavingFields:(NSSet<NSString *> *)fields of:(FCLRecord *)record error:(NSError **)error;
+// Such a request, asked only of the row as an answer says it then was:
+// for when it is not sent with the request that left the fields.
+- (NSDictionary *)request:(NSDictionary *)request ofRowAs:(FCLAnswer *)answer;
 // The service took the save: the record is there as it is here, under
 // the change tag the answer gives.
 - (void)record:(FCLRecord *)record wasSavedWithAnswer:(FCLAnswer *)answer;

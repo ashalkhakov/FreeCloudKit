@@ -5,6 +5,8 @@
 #import <ODataKit/ODataSchema.h>
 #import <ODataKit/ODataValue.h>
 #import <ODataKit/ODataExpression.h>
+#import <ODataKit/ODataGeographyPoint.h>
+#import <ODataIncrementalStore/ODataFunctionExpression.h>
 #import <ODataIncrementalStore/ODataModelBuilder.h>
 #import <ODataIncrementalStore/ODataQueryBuilder.h>
 #import <ODataIncrementalStore/ODataResourceIdentifier.h>
@@ -20,8 +22,39 @@ static NSString * const FCLCoreDataEntityField = @"CD_entityName";
 
 @implementation NSAttributeDescription (FCLFields)
 
+// The class of what a list of that type holds, as OData names the type;
+// Nil for a type whose values are not looked at here.
+static Class FCLClassOfListElement(NSString *type)
+{
+  static NSDictionary<NSString *, Class> *classes;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSMutableDictionary<NSString *, Class> *known = [NSMutableDictionary dictionary];
+    known[@"Edm.String"] = [NSString class];
+    for (NSString *number in @[ @"Edm.Boolean", @"Edm.Byte", @"Edm.SByte", @"Edm.Int16", @"Edm.Int32", @"Edm.Int64", @"Edm.Single",
+                                @"Edm.Double", @"Edm.Decimal" ]) known[number] = [NSNumber class];
+    known[@"Edm.DateTimeOffset"] = [NSDate class];
+    known[@"Edm.Date"] = [NSDate class];
+    known[@"Edm.Binary"] = [NSData class];
+    known[@"Edm.GeographyPoint"] = [CLLocation class];
+    classes = known;
+  });
+  return classes[type];
+}
+
 - (BOOL)fcl_canHold:(id)value
 {
+  if ([self fcl_holdsLocation]) return [value isKindOfClass:[CLLocation class]] && [(CLLocation *)value fcl_isPlace];
+  NSString *element = [self fcl_listElementType];
+  if (element) {
+    if (![value isKindOfClass:[NSArray class]]) return NO;
+    Class class = FCLClassOfListElement(element);
+    for (id each in value) {
+      if (class && ![each isKindOfClass:class]) return NO;
+      if ([each isKindOfClass:[CLLocation class]] && ![(CLLocation *)each fcl_isPlace]) return NO;
+    }
+    return YES;
+  }
   switch (self.attributeType) {
     case NSInteger16AttributeType:
     case NSInteger32AttributeType:
@@ -200,6 +233,9 @@ static NSString * const FCLCoreDataEntityField = @"CD_entityName";
   // keeps none.
   NSDictionary<NSString *, NSAttributeDescription *> *_facts;
   NSDictionary<NSString *, NSPropertyDescription *> *_fields;   // by field name
+  // What is asked of the service to read each list of records with a row:
+  // the related rows' names. By the relationship's name at the service.
+  NSDictionary<NSString *, ODataExpandItem *> *_listExpansions;
 }
 
 // An entity's key, when that is one text attribute.
@@ -244,14 +280,39 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
     fields[file ? [NSString stringWithFormat:@"%@%@_ckAsset", prefix, each] : [prefix stringByAppendingString:each]] = attribute;
   }
   NSDictionary<NSString *, NSRelationshipDescription *> *relationships = entity.relationshipsByName;
+  NSMutableDictionary<NSString *, ODataExpandItem *> *expansions = [NSMutableDictionary dictionary];
   for (NSString *each in relationships) {
     NSRelationshipDescription *relationship = relationships[each];
-    if (relationship.isToMany || !FCLTextKeyOf(relationship.destinationEntity, _mapper)) continue;
-    fields[[prefix stringByAppendingString:each]] = relationship;
+    NSAttributeDescription *relatedKey = relationship.destinationEntity ? FCLTextKeyOf(relationship.destinationEntity, _mapper) : nil;
+    if (!relatedKey) continue;
+    if (!relationship.isToMany) {
+      fields[[prefix stringByAppendingString:each]] = relationship;
+      continue;
+    }
+    // A to-many is a list of records in the entities' own naming: Core
+    // Data's has no field of one (the other side's to-one says it).
+    if (prefix.length || ![_mapper servesProperty:relationship]) continue;
+    ODataSelectItem *name = [ODataSelectItem itemWithPath:@[ [_mapper propertyForAttribute:relatedKey] ] error:NULL];
+    ODataMutableQueryOptions *asked = [[ODataMutableQueryOptions alloc] init];
+    if (name) asked.select = @[ name ];
+    NSString *wire = [_mapper propertyForRelationship:relationship];
+    ODataExpandItem *expansion = name ? [ODataExpandItem itemWithPath:@[ wire ] options:asked error:NULL] : nil;
+    if (!expansion) continue;
+    expansions[wire] = expansion;
+    fields[each] = relationship;
   }
   _fields = fields;
   _facts = facts;
+  _listExpansions = expansions;
   return self;
+}
+
+// The relationship a field is, when it is a list of records.
+- (NSRelationshipDescription *)listOfRecordsNamed:(NSString *)field
+{
+  NSPropertyDescription *property = field ? _fields[field] : nil;
+  return [property isKindOfClass:[NSRelationshipDescription class]] && [(NSRelationshipDescription *)property isToMany]
+             ? (NSRelationshipDescription *)property : nil;
 }
 
 - (FCLRecordZoneID *)zoneID
@@ -295,6 +356,20 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
   return property.name;
 }
 
+// How far a location field is from a place, as the service measures:
+// geo.distance, in metres. nil, and why, for what is no location field
+// and a place.
+- (NSExpression *)distanceOfField:(NSString *)field toLocation:(CLLocation *)place error:(NSError **)error
+{
+  NSPropertyDescription *property = field ? _fields[field] : nil;
+  BOOL located = [property isKindOfClass:[NSAttributeDescription class]] && [(NSAttributeDescription *)property fcl_holdsLocation];
+  if (!located || ![place fcl_isPlace]) {
+    if (error) *error = [NSError fcl_errorOfInvalidArguments:@"A distance is asked from a location field of a %@ to a location (%@).", _name, field ?: @"no field"];
+    return nil;
+  }
+  return [ODataGeoDistanceExpression expressionForDistanceFromKeyPath:property.name toPoint:[place fcl_point]];
+}
+
 // A query's predicate as one of the model's objects: its fields the
 // entity's properties, a record it compares with that record's name.
 - (NSPredicate *)predicateOfQueryPredicate:(NSPredicate *)predicate error:(NSError **)error
@@ -336,6 +411,8 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
     return [self predicateOfQueryPredicate:[NSCompoundPredicate andPredicateWithSubpredicates:within] error:error];
   }
   NSMutableArray<NSExpression *> *sides = [NSMutableArray array];
+  NSString *distant = nil;
+  CLLocation *place = nil;
   for (NSExpression *side in @[ comparison.leftExpression, comparison.rightExpression ]) {
     if (side.expressionType == NSKeyPathExpressionType) {
       NSRelationshipDescription *toOne = nil;
@@ -355,6 +432,10 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
     } else if (side.expressionType == NSEvaluatedObjectExpressionType) {
       if (error) *error = [NSError fcl_errorOfInvalidArguments:@"A query cannot compare the record itself (%@).", predicate.predicateFormat];
       return nil;
+    } else if ([side fcl_asksDistanceFromField:&distant toLocation:&place]) {
+      NSExpression *distance = [self distanceOfField:distant toLocation:place error:error];
+      if (!distance) return nil;
+      [sides addObject:distance];
     } else {
       [sides addObject:side];
     }
@@ -366,6 +447,18 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
     NSExpression *original = i == 0 ? comparison.leftExpression : comparison.rightExpression;
     NSPropertyDescription *property = original.expressionType == NSKeyPathExpressionType ? _fields[original.keyPath] : nil;
     if ([property isKindOfClass:[NSRelationshipDescription class]]) sides[i] = [NSExpression expressionForKeyPath:property.name];
+  }
+  // A list of records has a record when any of them is it: said so, which
+  // is how a $filter asks inside a collection of rows.
+  NSExpression *list = comparison.predicateOperatorType == NSContainsPredicateOperatorType ? comparison.leftExpression
+                       : comparison.predicateOperatorType == NSInPredicateOperatorType ? comparison.rightExpression : nil;
+  if (list.expressionType == NSKeyPathExpressionType && [self listOfRecordsNamed:list.keyPath]) {
+    BOOL contains = list == comparison.leftExpression;
+    return [NSComparisonPredicate predicateWithLeftExpression:sides[contains ? 0 : 1]
+                                              rightExpression:sides[contains ? 1 : 0]
+                                                     modifier:NSAnyPredicateModifier
+                                                         type:NSEqualToPredicateOperatorType
+                                                      options:0];
   }
   return [NSComparisonPredicate predicateWithLeftExpression:sides[0]
                                             rightExpression:sides[1]
@@ -387,6 +480,12 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
   }
   options.filter = asked.filter;
   options.orderBy = asked.orderBy;
+  // Each list of records with its row: the related rows' names.
+  if (_listExpansions.count) {
+    NSMutableArray<ODataExpandItem *> *expand = [NSMutableArray arrayWithArray:options.expand ?: @[]];
+    for (NSString *wire in [_listExpansions.allKeys sortedArrayUsingSelector:@selector(compare:)]) [expand addObject:_listExpansions[wire]];
+    options.expand = expand;
+  }
   if (desiredKeys) {
     NSMutableSet<NSString *> *wanted = [NSMutableSet setWithObject:_keyWire];
     if (_modifiedWire) [wanted addObject:_modifiedWire];
@@ -431,6 +530,13 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
   if (![predicate isEqual:[NSPredicate predicateWithValue:YES]]) fetch.predicate = predicate;
   NSMutableArray<NSSortDescriptor *> *sorts = [NSMutableArray array];
   for (NSSortDescriptor *sort in query.sortDescriptors) {
+    // Nearest first (or last), as the service measures.
+    if ([sort isKindOfClass:[FCLLocationSortDescriptor class]]) {
+      NSExpression *distance = [self distanceOfField:sort.key toLocation:[(FCLLocationSortDescriptor *)sort relativeLocation] error:error];
+      if (!distance) return nil;
+      [sorts addObject:[ODataSortDescriptor sortDescriptorWithExpression:distance ascending:sort.ascending]];
+      continue;
+    }
     NSRelationshipDescription *toOne = nil;
     NSString *keyPath = sort.key ? [self keyPathOfField:sort.key toOne:&toOne error:error] : nil;
     if (!keyPath) {
@@ -521,15 +627,30 @@ static NSDate *FCLDateOfStamp(id stamp)
     if ([property isKindOfClass:[NSAttributeDescription class]]) {
       NSAttributeDescription *attribute = (NSAttributeDescription *)property;
       id json = row[[_mapper propertyForAttribute:attribute]];
-      id value = json && json != [NSNull null] ? [values coreDataValueForJSON:json attribute:attribute] : nil;
-      // A file's contents, in a file.
-      if ([value isKindOfClass:[NSData class]] && [attribute fcl_holdsAsset]) value = [FCLAsset fcl_assetOfData:value];
-      if (value && value != [NSNull null]) [record fcl_takeValue:value forKey:field];
+      // As a field has it: a file's contents in a file, a point a place.
+      id value = json && json != [NSNull null] ? [attribute fcl_fieldValueOfValue:[values coreDataValueForJSON:json attribute:attribute]] : nil;
+      // (A list with nothing in it is no value, as at CloudKit.)
+      if ([value isKindOfClass:[NSArray class]] && ![value count]) value = nil;
+      if (value) [record fcl_takeValue:value forKey:field];
       continue;
     }
     NSRelationshipDescription *toOne = (NSRelationshipDescription *)property;
     id related = row[[_mapper propertyForRelationship:toOne]];
     FCLRecordType *type = [_schema typeOfEntity:toOne.destinationEntity prefix:_prefix];
+    if (toOne.isToMany) {
+      // A list of records: a reference to each.
+      NSMutableArray<FCLReference *> *references = [NSMutableArray array];
+      for (id each in [related isKindOfClass:[NSArray class]] ? related : @[]) {
+        NSString *eachName = [each isKindOfClass:[NSDictionary class]] ? [type nameOfRow:each] : nil;
+        if (!eachName) continue;
+        FCLRecordID *eachID = [[[FCLRecordID alloc] initWithRecordName:eachName zoneID:zoneID] fcl_IDOfType:type.name];
+        [references addObject:[[FCLReference alloc] initWithRecordID:eachID action:FCLReferenceActionNone]];
+      }
+      // (In an order that is the same each time: by name.)
+      [references sortUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"recordID.recordName" ascending:YES] ]];
+      if (references.count) [record fcl_takeValue:references forKey:field];
+      continue;
+    }
     NSString *relatedName = [related isKindOfClass:[NSDictionary class]] ? [type nameOfRow:related] : nil;
     if (!relatedName) continue;
     if (_prefix.length) {
@@ -579,13 +700,33 @@ static NSDate *FCLDateOfStamp(id stamp)
         if (error) *error = [NSError fcl_errorOfInvalidArguments:@"The field %@ of a %@ cannot hold a %@.", field, _name, NSStringFromClass([value class])];
         return nil;
       }
-      // A file is sent as what it has in it.
-      if ([value isKindOfClass:[FCLAsset class]] && !(value = [(FCLAsset *)value fcl_data:error])) return nil;
-      body[[_mapper propertyForAttribute:attribute]] = value ? [values JSONForCoreDataValue:value attribute:attribute] : [NSNull null];
+      // As the attribute holds it: a file as what it has in it, a place
+      // as a point.
+      if (value && !(value = [attribute fcl_valueOfFieldValue:value error:error])) return nil;
+      // (No list is a list of nothing: a collection is never null.)
+      id none = [attribute fcl_listElementType] ? @[] : [NSNull null];
+      body[[_mapper propertyForAttribute:attribute]] = value ? [values JSONForCoreDataValue:value attribute:attribute] : none;
       continue;
     }
     NSRelationshipDescription *toOne = (NSRelationshipDescription *)property;
     NSString *wire = [_mapper propertyForRelationship:toOne];
+    if (toOne.isToMany) {
+      // A list of records: these and no others, each named by where it is
+      // (a deep update's entity references).
+      FCLRecordType *type = [_schema typeOfEntity:toOne.destinationEntity prefix:_prefix];
+      NSMutableArray<NSDictionary *> *related = [NSMutableArray array];
+      for (id each in [value isKindOfClass:[NSArray class]] ? value : @[]) {
+        NSString *eachName = [each isKindOfClass:[NSString class]] ? nil : [FCLRecordID fcl_recordNameNamedBy:each];
+        NSURL *where = eachName && type ? [type URLOfName:eachName error:NULL] : nil;
+        if (where) [related addObject:@{ @"@id": where.absoluteString }];
+      }
+      if (value && (![value isKindOfClass:[NSArray class]] || related.count != [value count])) {
+        if (error) *error = [NSError fcl_errorOfInvalidArguments:@"The field %@ of a %@ is a list of references to records.", field, _name];
+        return nil;
+      }
+      body[wire] = related;
+      continue;
+    }
     if (!value) {
       body[wire] = [NSNull null];
       continue;
@@ -617,15 +758,30 @@ static NSDate *FCLDateOfStamp(id stamp)
   return [self requestSaving:record policy:policy later:nil error:error];
 }
 
+// The fields of a record a save of that policy sends. A record the
+// service is not known to have goes whole; so does any record when all
+// its fields are asked for.
+- (NSMutableSet<NSString *> *)fieldsSavedOf:(FCLRecord *)record policy:(FCLRecordSavePolicy)policy
+{
+  NSMutableSet<NSString *> *sent = [NSMutableSet setWithArray:[record changedKeys]];
+  if (policy == FCLRecordSaveAllKeys || !record.fcl_ETag) [sent addObjectsFromArray:[record allKeys]];
+  return sent;
+}
+
+- (NSSet<NSString *> *)listsOfRecordsSavedOf:(FCLRecord *)record policy:(FCLRecordSavePolicy)policy
+{
+  NSMutableSet<NSString *> *lists = [NSMutableSet set];
+  if (!_listExpansions.count) return lists;
+  for (NSString *field in [self fieldsSavedOf:record policy:policy]) if ([self listOfRecordsNamed:field]) [lists addObject:field];
+  return lists;
+}
+
 - (NSDictionary *)requestSaving:(FCLRecord *)record policy:(FCLRecordSavePolicy)policy later:(NSSet<NSString *> *)later error:(NSError **)error
 {
   NSURL *url = [self URLOfName:record.recordID.recordName error:error];
   if (!url) return nil;
   NSString *etag = record.fcl_ETag;
-  // A record the service is not known to have goes whole; so does any
-  // record when all its fields are asked for.
-  NSMutableSet<NSString *> *sent = [NSMutableSet setWithArray:[record changedKeys]];
-  if (policy == FCLRecordSaveAllKeys || !etag) [sent addObjectsFromArray:[record allKeys]];
+  NSMutableSet<NSString *> *sent = [self fieldsSavedOf:record policy:policy];
   if (later) [sent minusSet:later];
   NSMutableDictionary<NSString *, id> *body = [self bodyOfFields:sent of:record error:error];
   if (!body) return nil;
@@ -643,7 +799,21 @@ static NSDate *FCLDateOfStamp(id stamp)
   NSURL *url = [self URLOfName:record.recordID.recordName error:error];
   NSMutableDictionary<NSString *, id> *body = url ? [self bodyOfFields:fields of:record error:error] : nil;
   if (!body) return nil;
-  return @{ @"method": @"PATCH", @"url": url.absoluteString, @"headers": [self headersOfSaving], @"body": body };
+  // The row is there by then: it is changed, never made.
+  NSMutableDictionary<NSString *, NSString *> *headers = [self headersOfSaving];
+  headers[@"if-match"] = @"*";
+  return @{ @"method": @"PATCH", @"url": url.absoluteString, @"headers": headers, @"body": body };
+}
+
+- (NSDictionary *)request:(NSDictionary *)request ofRowAs:(FCLAnswer *)answer
+{
+  NSString *etag = answer.ETag;
+  if (!etag) return request;
+  NSMutableDictionary *asked = [request mutableCopy];
+  NSMutableDictionary *headers = [request[@"headers"] mutableCopy] ?: [NSMutableDictionary dictionary];
+  headers[@"if-match"] = etag;
+  asked[@"headers"] = headers;
+  return asked;
 }
 
 - (void)record:(FCLRecord *)record wasSavedWithAnswer:(FCLAnswer *)answer

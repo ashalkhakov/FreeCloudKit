@@ -5,6 +5,8 @@
 #import <objc/runtime.h>
 #import <ODataKit/ODataExpression.h>
 #import <ODataKit/ODataSchema.h>
+#import <ODataKit/ODataValue.h>
+#import <ODataKit/ODataGeographyPoint.h>
 
 NSString * const FCLRecordNameAttribute = @"fclRecordName";
 NSString * const FCLVersionsAttribute = @"fclVersions";
@@ -237,13 +239,10 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
   for (NSString *name in entity.attributesByName) {
     NSAttributeDescription *attribute = entity.attributesByName[name];
     if (attribute.isTransient || [name isEqualToString:key] || [name isEqual:versions] || [name isEqual:modified]) continue;
-    id value = [self valueForKey:name];
-    // A file, as Core Data names one at CloudKit.
-    if ([attribute fcl_holdsAsset]) {
-      if ([value isKindOfClass:[NSData class]]) record[[NSString stringWithFormat:@"CD_%@_ckAsset", name]] = [FCLAsset fcl_assetOfData:value];
-      continue;
-    }
-    record[[@"CD_" stringByAppendingString:name]] = value;
+    // As a field has it: a file (which Core Data names so at CloudKit), a
+    // place, or what the attribute holds.
+    id value = [attribute fcl_fieldValueOfValue:[self valueForKey:name]];
+    record[[attribute fcl_holdsAsset] ? [NSString stringWithFormat:@"CD_%@_ckAsset", name] : [@"CD_" stringByAppendingString:name]] = value;
   }
   for (NSString *name in entity.relationshipsByName) {
     NSRelationshipDescription *relationship = entity.relationshipsByName[name];
@@ -274,6 +273,50 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
   if (self.attributeType != NSBinaryDataAttributeType) return NO;
   id said = [self fcl_annotations][FCLAssetAnnotation];
   return [said respondsToSelector:@selector(boolValue)] && [said boolValue];
+}
+
+// The type its userInfo says it is of, as OData names one.
+- (NSString *)fcl_typeSaid
+{
+  id said = self.attributeType == NSTransformableAttributeType ? self.userInfo[ODataUserInfoType] : nil;
+  return [said isKindOfClass:[NSString class]] ? said : nil;
+}
+
+- (NSString *)fcl_listElementType
+{
+  NSString *said = [self fcl_typeSaid];
+  if (![said hasPrefix:@"Collection("] || ![said hasSuffix:@")"]) return nil;
+  return [said substringWithRange:NSMakeRange(11, said.length - 12)];
+}
+
+- (BOOL)fcl_holdsLocation
+{
+  return [[self fcl_typeSaid] isEqualToString:@"Edm.GeographyPoint"];
+}
+
+- (id)fcl_fieldValueOfValue:(id)value
+{
+  if (!value || value == [NSNull null]) return nil;
+  if ([self fcl_holdsAsset]) return [value isKindOfClass:[NSData class]] ? [FCLAsset fcl_assetOfData:value] : nil;
+  if ([value isKindOfClass:[ODataGeographyPoint class]]) return [CLLocation fcl_locationOfPoint:value];
+  if ([value isKindOfClass:[NSArray class]] && [[self fcl_listElementType] isEqualToString:@"Edm.GeographyPoint"]) {
+    NSMutableArray *places = [NSMutableArray array];
+    for (id each in value) if ([each isKindOfClass:[ODataGeographyPoint class]]) [places addObject:[CLLocation fcl_locationOfPoint:each]];
+    return places;
+  }
+  return value;
+}
+
+- (id)fcl_valueOfFieldValue:(id)value error:(NSError **)error
+{
+  if ([value isKindOfClass:[FCLAsset class]]) return [(FCLAsset *)value fcl_data:error];
+  if ([value isKindOfClass:[CLLocation class]]) return [(CLLocation *)value fcl_point];
+  if ([value isKindOfClass:[NSArray class]] && [[self fcl_listElementType] isEqualToString:@"Edm.GeographyPoint"]) {
+    NSMutableArray *points = [NSMutableArray array];
+    for (id each in value) [points addObject:[each isKindOfClass:[CLLocation class]] ? [(CLLocation *)each fcl_point] : each];
+    return points;
+  }
+  return value;
 }
 
 - (void)fcl_noteHoldsAsset

@@ -61,6 +61,7 @@
 // CKModifyRecordsOperation.h, CKQueryOperation.h
 #define CKQuery FCLQuery
 #define CKQueryCursor FCLQueryCursor
+#define CKLocationSortDescriptor FCLLocationSortDescriptor
 #define CKOperation FCLOperation
 #define CKDatabaseOperation FCLDatabaseOperation
 #define CKFetchRecordsOperation FCLFetchRecordsOperation

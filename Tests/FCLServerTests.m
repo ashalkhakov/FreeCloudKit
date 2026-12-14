@@ -530,6 +530,132 @@
   [[NSFileManager defaultManager] removeItemAtURL:file error:NULL];
 }
 
+// The records of a query, by an operation.
+- (NSArray<FCLRecord *> *)recordsOf:(FCLQuery *)query in:(FCLDatabase *)database error:(NSError **)error
+{
+  FCLQueryOperation *operation = [[FCLQueryOperation alloc] initWithQuery:query];
+  NSMutableArray<FCLRecord *> *records = [NSMutableArray array];
+  __block NSError *failure = nil;
+  operation.recordMatchedBlock = ^(FCLRecordID *recordID, FCLRecord *record, NSError *recordError) {
+    if (record) [records addObject:record];
+  };
+  operation.queryCompletionBlock = ^(FCLQueryCursor *cursor, NSError *operationError) {
+    failure = operationError;
+  };
+  [database addOperation:operation];
+  [operation waitUntilFinished];
+  if (error) *error = failure;
+  return failure ? nil : records;
+}
+
+// Lists, lists of records and places, over the network: each user's own,
+// a zone's own, and a device's.
+- (void)testListsAndPlacesAreEachUsersOwn
+{
+  if (![self startServerWithModelURL:[self modelURLOfVersion:2]]) return;
+  FCLTestAnswer *metadata = [self get:@"private/$metadata" asUser:@"alice"];
+  NSString *said = [[NSString alloc] initWithData:metadata.data ?: [NSData data] encoding:NSUTF8StringEncoding];
+  // (As JSON, which is how the test asks: a collection is said so.)
+  XCTAssertTrue([said containsString:@"\"$Collection\":true"] || [said containsString:@"Collection(Edm.String)"], @"the tags are said to be a list");
+  XCTAssertTrue([said containsString:@"Edm.GeographyPoint"], @"and the place a point");
+
+  FCLDatabase *hers = [self cloudOfUser:@"alice"].privateCloudDatabase, *his = [self cloudOfUser:@"bob"].privateCloudDatabase;
+  CLLocation *seattle = [[CLLocation alloc] initWithLatitude:47.6062 longitude:-122.3321];
+  CLLocation *paris = [[CLLocation alloc] initWithLatitude:48.8566 longitude:2.3522];
+  FCLRecord *market = [[FCLRecord alloc] initWithRecordType:@"Note"], *tower = [[FCLRecord alloc] initWithRecordType:@"Note"];
+  market[@"title"] = @"Market";
+  market[@"tags"] = @[ @"food", @"sea" ];
+  market[@"place"] = seattle;
+  tower[@"title"] = @"Tower";
+  tower[@"tags"] = @[ @"iron" ];
+  tower[@"place"] = paris;
+  FCLRecord *trips = [[FCLRecord alloc] initWithRecordType:@"Folder"];
+  trips[@"name"] = @"Trips";
+  trips[@"notes"] = @[ market.recordID, tower.recordID ];
+  FCLModifyRecordsOperation *together = [[FCLModifyRecordsOperation alloc] initWithRecordsToSave:@[ trips, market, tower ] recordIDsToDelete:nil];
+  __block NSError *failure = nil;
+  together.modifyRecordsCompletionBlock = ^(NSArray<FCLRecord *> *saved, NSArray<FCLRecordID *> *deleted, NSError *operationError) {
+    failure = operationError;
+  };
+  [hers addOperation:together];
+  [together waitUntilFinished];
+  XCTAssertNil(failure, @"%@", failure);
+  FCLRecord *hisNote = [[FCLRecord alloc] initWithRecordType:@"Note"];
+  hisNote[@"title"] = @"Harbour";
+  hisNote[@"tags"] = @[ @"sea" ];
+  hisNote[@"place"] = [[CLLocation alloc] initWithLatitude:47.60 longitude:-122.34];
+  XCTAssertNil([self save:hisNote in:his]);
+
+  // Read as they were saved; the record saved is the row there.
+  FCLRecord *read = [self recordWithID:market.recordID in:hers];
+  XCTAssertEqualObjects(read[@"tags"], (@[ @"food", @"sea" ]));
+  FCLAssertNear([(CLLocation *)read[@"place"] coordinate].latitude, 47.6062, 1e-9);
+  XCTAssertEqualObjects(read.recordChangeTag, market.recordChangeTag);
+  XCTAssertEqualObjects([(FCLReference *)read[@"folder"] recordID].recordName, trips.recordID.recordName);
+  FCLRecord *folder = [self recordWithID:trips.recordID in:hers];
+  XCTAssertEqual([folder[@"notes"] count], (NSUInteger)2);
+  XCTAssertEqualObjects(folder.recordChangeTag, trips.recordChangeTag);
+
+  // Found by what a list has and by how far, among one's own alone.
+  NSError *error = nil;
+  FCLQuery *sea = [[FCLQuery alloc] initWithRecordType:@"Note" predicate:[NSPredicate predicateWithFormat:@"tags CONTAINS %@", @"sea"]];
+  XCTAssertEqualObjects([[self recordsOf:sea in:hers error:&error] valueForKey:@"recordID"], (@[ market.recordID ]), @"%@", error);
+  XCTAssertEqualObjects([[self recordsOf:sea in:his error:&error] valueForKey:@"recordID"], (@[ hisNote.recordID ]), @"%@", error);
+  FCLQuery *near = [[FCLQuery alloc] initWithRecordType:@"Note" predicate:[NSPredicate fcl_predicateWithDistanceFromField:@"place" toLocation:seattle lessThan:10000.0]];
+  XCTAssertEqualObjects([[self recordsOf:near in:hers error:&error] valueForKey:@"recordID"], (@[ market.recordID ]), @"%@", error);
+  XCTAssertEqualObjects([[self recordsOf:near in:his error:&error] valueForKey:@"recordID"], (@[ hisNote.recordID ]), @"%@", error);
+  FCLQuery *all = [[FCLQuery alloc] initWithRecordType:@"Note" predicate:[NSPredicate predicateWithValue:YES]];
+  all.sortDescriptors = @[ [[FCLLocationSortDescriptor alloc] initWithKey:@"place" relativeLocation:paris] ];
+  XCTAssertEqualObjects([[self recordsOf:all in:hers error:&error] valueForKey:@"recordID"], (@[ tower.recordID, market.recordID ]), @"%@", error);
+  FCLQuery *listing = [[FCLQuery alloc] initWithRecordType:@"Folder" predicate:[NSPredicate predicateWithFormat:@"notes CONTAINS %@", tower.recordID]];
+  XCTAssertEqualObjects([[self recordsOf:listing in:hers error:&error] valueForKey:@"recordID"], (@[ trips.recordID ]), @"%@", error);
+  XCTAssertEqualObjects([self recordsOf:listing in:his error:&error], (@[]), @"%@", error);
+
+  // Another's record is in no list of one's own.
+  FCLRecord *hisFolder = [[FCLRecord alloc] initWithRecordType:@"Folder"];
+  hisFolder[@"name"] = @"Taken";
+  hisFolder[@"notes"] = @[ market.recordID ];
+  XCTAssertNotNil([self save:hisFolder in:his]);
+  XCTAssertNil([self recordWithID:hisFolder.recordID in:his], @"refused whole");
+  XCTAssertEqualObjects([(FCLReference *)[self recordWithID:market.recordID in:hers][@"folder"] recordID].recordName, trips.recordID.recordName);
+  hisFolder = [[FCLRecord alloc] initWithRecordType:@"Folder"];
+  hisFolder[@"name"] = @"His";
+  hisFolder[@"notes"] = @[ hisNote.recordID ];
+  XCTAssertNil([self save:hisFolder in:his]);
+  XCTAssertEqual([[self recordWithID:hisFolder.recordID in:his][@"notes"] count], (NSUInteger)1);
+
+  // A zone's records list the zone's own.
+  XCTAssertNil([self saveZoneNamed:@"Work" in:hers]);
+  FCLRecord *memo = [self noteTitled:@"Memo" inZone:@"Work" savedIn:hers];
+  FCLRecord *work = [[FCLRecord alloc] initWithRecordType:@"Folder" zoneID:[self zoneIDNamed:@"Work"]];
+  work[@"name"] = @"Work";
+  work[@"notes"] = @[ memo.recordID ];
+  XCTAssertNil([self save:work in:hers]);
+  XCTAssertEqualObjects([[self recordWithID:work.recordID in:hers][@"notes"] valueForKeyPath:@"recordID"], (@[ memo.recordID ]));
+  work[@"notes"] = @[ memo.recordID, [[FCLRecordID alloc] initWithRecordName:market.recordID.recordName zoneID:[self zoneIDNamed:@"Work"]] ];
+  XCTAssertNotNil([self save:work in:hers], @"a record of another zone is none of this one's");
+  XCTAssertEqual([[self recordWithID:work.recordID in:hers][@"notes"] count], (NSUInteger)1);
+
+  // Her device has them, and hears of a list set in the database.
+  FCLPersistentCloudKitContainer *phone = [self deviceOfUser:@"alice"];
+  XCTAssertEqualObjects([self titlesOn:phone], (@[ @"Market", @"Tower" ]));
+  NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Note"];
+  request.predicate = [NSPredicate predicateWithFormat:@"title == %@", @"Market"];
+  NSManagedObject *object = [phone.viewContext executeFetchRequest:request error:&error].firstObject;
+  XCTAssertEqualObjects([object valueForKey:@"tags"], (@[ @"food", @"sea" ]), @"%@", error);
+  XCTAssertNotNil([object valueForKey:@"place"]);
+  XCTAssertEqualObjects([[object valueForKey:@"folder"] valueForKey:@"name"], @"Trips");
+  folder[@"notes"] = @[ tower.recordID ];
+  XCTAssertNil([self save:folder in:hers]);
+  [self sync:phone];
+  [phone.viewContext refreshObject:object mergeChanges:YES];
+  XCTAssertNil([object valueForKey:@"folder"], @"taken from the list there, it is in no folder here");
+  [object setValue:@[ @"fish" ] forKey:@"tags"];
+  XCTAssertTrue([phone.viewContext save:&error], @"%@", error);
+  [self sync:phone];
+  XCTAssertEqualObjects([self recordWithID:market.recordID in:hers][@"tags"], (@[ @"fish" ]));
+}
+
 // CloudKit's rule for a public database: everyone reads and adds, and a
 // record is changed and deleted by the one who made it.
 - (void)testAPublicRecordIsItsMakersToChangeAndDelete

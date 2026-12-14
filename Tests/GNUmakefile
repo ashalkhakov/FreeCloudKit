@@ -36,7 +36,8 @@ FreeCloudKitTests_OBJC_FILES = \
 	FCLTenantTests.m
 
 # The headers as an app finds them installed: <FreeCloudKit/...>.
-FreeCloudKitTests_INCLUDE_DIRS = -I../Source/FreeCloudKit/include -I.
+# (and <CoreLocation/CoreLocation.h>, which is FreeCloudKit's here).
+FreeCloudKitTests_INCLUDE_DIRS = -I../Source/FreeCloudKit/include -I../Source/FreeCloudKit/gnustep -I.
 FreeCloudKitTests_LIB_DIRS = -L../obj
 FreeCloudKitTests_OBJC_LIBS += -lFreeCloudKit -lODataSync -lODataService -lHTTPServerKit -lODataIncrementalStore -lOTelKit -lODataKit \
 	-lXCTest -lCoreData

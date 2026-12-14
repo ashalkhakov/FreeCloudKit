@@ -8,6 +8,11 @@
 #import <ODataSync/ODataSync.h>
 #import <ODataService/ODataService.h>
 
+// Two numbers no further apart than so much. (GNUstep's XCTest has no
+// XCTAssertEqualWithAccuracy.)
+#define FCLAssertNear(one, other, accuracy) \
+  XCTAssertTrue(fabs((double)(one) - (double)(other)) <= (double)(accuracy), @"%f is not within %f of %f", (double)(one), (double)(accuracy), (double)(other))
+
 NS_ASSUME_NONNULL_BEGIN
 
 // An app's model as it would be for CloudKit, with nothing of syncing in

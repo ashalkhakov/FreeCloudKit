@@ -6,6 +6,7 @@
 
 #import "FCLTestSupport.h"
 #import <CoreData/CoreData.h>
+#import <CoreLocation/CoreLocation.h>
 #import <FreeCloudKit/CloudKit.h>
 
 // An app's stack, as Apple's documentation sets it up.
@@ -271,6 +272,37 @@
   id<CKRecordKeyValueSetting> encrypted = note.encryptedValues;
   encrypted[@"body"] = @"Secret";
   XCTAssertEqualObjects(note[@"body"], @"Secret");
+  // A place, a list, and records by how far they are from a place.
+  CLLocation *seattle = [[CLLocation alloc] initWithLatitude:47.6062 longitude:-122.3321];
+  CLLocationCoordinate2D coordinate = CLLocationCoordinate2DMake(47.2529, -122.4443);
+  XCTAssertTrue(CLLocationCoordinate2DIsValid(coordinate));
+  CLLocation *tacoma = [[CLLocation alloc] initWithCoordinate:coordinate altitude:10.0 horizontalAccuracy:5.0 verticalAccuracy:5.0 timestamp:[NSDate date]];
+  CLLocationDistance apart = [tacoma distanceFromLocation:seattle];
+  FCLAssertNear(apart, 40200.0, 800.0);
+  CKRecord *located = [[CKRecord alloc] initWithRecordType:@"Note"];
+  located[@"title"] = @"Market";
+  located[@"place"] = seattle;
+  located[@"tags"] = @[ @"food", @"sea" ];
+  dispatch_semaphore_t kept = dispatch_semaphore_create(0);
+  [database saveRecord:located completionHandler:^(CKRecord *record, NSError *saveError) {
+    XCTAssertNil(saveError, @"%@", saveError);
+    dispatch_semaphore_signal(kept);
+  }];
+  XCTAssertEqual(dispatch_semaphore_wait(kept, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC)), (intptr_t)0);
+  CKQuery *nearest = [[CKQuery alloc] initWithRecordType:@"Note" predicate:[NSPredicate predicateWithFormat:@"tags CONTAINS %@", @"sea"]];
+  CKLocationSortDescriptor *byDistance = [[CKLocationSortDescriptor alloc] initWithKey:@"place" relativeLocation:tacoma];
+  FCLAssertNear(byDistance.relativeLocation.coordinate.longitude, -122.4443, 1e-9);
+  nearest.sortDescriptors = @[ byDistance ];
+  __block NSArray<CKRecord *> *sorted = nil;
+  dispatch_semaphore_t asked = dispatch_semaphore_create(0);
+  [database performQuery:nearest inZoneWithID:nil completionHandler:^(NSArray<CKRecord *> *results, NSError *queryError) {
+    sorted = results;
+    dispatch_semaphore_signal(asked);
+  }];
+  XCTAssertEqual(dispatch_semaphore_wait(asked, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC)), (intptr_t)0);
+  XCTAssertEqualObjects([sorted valueForKey:@"recordID"], (@[ located.recordID ]));
+  CLLocation *read = sorted.firstObject[@"place"];
+  FCLAssertNear(read.coordinate.latitude, 47.6062, 1e-9);
   CKRecord *inAZone = [[CKRecord alloc] initWithRecordType:@"Note" zoneID:trips.zoneID];
   XCTAssertEqualObjects(inAZone.recordID.zoneID, trips.zoneID);
 }

@@ -1102,6 +1102,268 @@
   XCTAssertEqualObjects([NSData dataWithContentsOfURL:photo.fileURL], other);
 }
 
+// A Transformable attribute said to be a collection is a list field.
+- (void)testAListIsAFieldOfARecord
+{
+  FCLRecord *milk = [self noteTitled:@"Milk"], *eggs = [self noteTitled:@"Eggs"], *bread = [self noteTitled:@"Bread"];
+  milk[@"tags"] = @[ @"dairy", @"cold" ];
+  milk[@"scores"] = @[ @3, @5 ];
+  eggs[@"tags"] = @[ @"cold" ];
+  XCTAssertNil(([self save:@[ milk, eggs, bread ]]));
+  FCLRecord *read = [self recordNamed:milk.recordID.recordName];
+  XCTAssertEqualObjects(read[@"tags"], (@[ @"dairy", @"cold" ]));
+  XCTAssertEqualObjects(read[@"scores"], (@[ @3, @5 ]));
+  XCTAssertNil([self recordNamed:bread.recordID.recordName][@"tags"], @"no list is no value");
+
+  // What a list has in it, as a query asks.
+  XCTAssertEqualObjects(([self titlesWhere:@"tags CONTAINS %@", @"cold"]), (@[ @"Eggs", @"Milk" ]));
+  XCTAssertEqualObjects(([self titlesWhere:@"%@ IN tags", @"dairy"]), (@[ @"Milk" ]));
+  XCTAssertEqualObjects(([self titlesWhere:@"ANY tags == %@", @"warm"]), (@[]));
+  XCTAssertEqualObjects(([self titlesWhere:@"scores CONTAINS %@ AND title BEGINSWITH %@", @5, @"M"]), (@[ @"Milk" ]));
+  XCTAssertEqualObjects(([self titlesWhere:@"NOT (tags CONTAINS %@)", @"cold"]), (@[ @"Bread" ]));
+
+  // As Core Data names it.
+  FCLRecordZoneID *mirror = [[FCLRecordZoneID alloc] initWithZoneName:FCLCoreDataZoneName ownerName:FCLCurrentUserDefaultName];
+  FCLRecordID *mirrored = [[FCLRecordID alloc] initWithRecordName:milk.recordID.recordName zoneID:mirror];
+  NSError *error = nil;
+  XCTAssertEqualObjects([self fetch:@[ mirrored ] error:&error][mirrored][@"CD_tags"], (@[ @"dairy", @"cold" ]), @"%@", error);
+
+  // Changed, and taken away.
+  read[@"tags"] = @[ @"dairy" ];
+  read[@"scores"] = nil;
+  XCTAssertNil(([self save:@[ read ]]));
+  read = [self recordNamed:milk.recordID.recordName];
+  XCTAssertEqualObjects(read[@"tags"], (@[ @"dairy" ]));
+  XCTAssertNil(read[@"scores"]);
+  XCTAssertEqualObjects(([self titlesWhere:@"tags CONTAINS %@", @"cold"]), (@[ @"Eggs" ]));
+
+  // What a list cannot hold.
+  FCLRecord *wrong = [self noteTitled:@"Wrong"];
+  wrong[@"tags"] = @"dairy";
+  XCTAssertEqual([self errorOf:wrong.recordID in:([self save:@[ wrong ]])].code, (NSInteger)FCLErrorInvalidArguments);
+  wrong = [self noteTitled:@"Wrong"];
+  wrong[@"tags"] = @[ @"dairy", @7 ];
+  XCTAssertEqual([self errorOf:wrong.recordID in:([self save:@[ wrong ]])].code, (NSInteger)FCLErrorInvalidArguments);
+  wrong = [self noteTitled:@"Wrong"];
+  wrong[@"scores"] = @[ @"three" ];
+  XCTAssertEqual([self errorOf:wrong.recordID in:([self save:@[ wrong ]])].code, (NSInteger)FCLErrorInvalidArguments);
+
+  // A device's object has the list, and what it changes of it is the record's.
+  FCLPersistentCloudKitContainer *device = [self device];
+  [self sync:device];
+  NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Note"];
+  request.predicate = [NSPredicate predicateWithFormat:@"title == %@", @"Milk"];
+  NSManagedObject *object = [device.viewContext executeFetchRequest:request error:&error].firstObject;
+  XCTAssertEqualObjects([object valueForKey:@"tags"], (@[ @"dairy" ]), @"%@", error);
+  XCTAssertEqualObjects([device recordForManagedObjectID:object.objectID][@"CD_tags"], (@[ @"dairy" ]));
+  [object setValue:@[ @"dairy", @"fresh" ] forKey:@"tags"];
+  XCTAssertTrue([device.viewContext save:&error], @"%@", error);
+  [self sync:device];
+  XCTAssertEqualObjects([self recordNamed:milk.recordID.recordName][@"tags"], (@[ @"dairy", @"fresh" ]));
+}
+
+// A to-many relationship is a list of references to the related records.
+- (void)testAToManyIsAListOfRecords
+{
+  FCLRecord *shopping = [[FCLRecord alloc] initWithRecordType:@"Folder"];
+  shopping[@"name"] = @"Shopping";
+  FCLRecord *milk = [self noteTitled:@"Milk"], *eggs = [self noteTitled:@"Eggs"], *bread = [self noteTitled:@"Bread"];
+  // Made together with the records it lists.
+  shopping[@"notes"] = @[ [[FCLReference alloc] initWithRecord:milk action:FCLReferenceActionNone], eggs.recordID ];
+  XCTAssertNil(([self save:@[ shopping, milk, eggs, bread ]]));
+  NSArray<NSString *> *both = [@[ milk.recordID.recordName, eggs.recordID.recordName ] sortedArrayUsingSelector:@selector(compare:)];
+
+  FCLRecord *read = [self recordNamed:shopping.recordID.recordName];
+  NSArray<FCLReference *> *listed = read[@"notes"];
+  XCTAssertEqualObjects([listed valueForKeyPath:@"recordID.recordName"], both);
+  XCTAssertTrue([listed.firstObject isKindOfClass:[FCLReference class]]);
+  XCTAssertEqualObjects([(FCLReference *)[self recordNamed:milk.recordID.recordName][@"folder"] recordID].recordName, shopping.recordID.recordName,
+                        @"the other side says the same");
+  XCTAssertNil([self recordNamed:bread.recordID.recordName][@"folder"]);
+  XCTAssertNotNil(shopping.recordChangeTag);
+  XCTAssertEqualObjects(shopping.recordChangeTag, read.recordChangeTag, @"the record saved is the one there");
+  XCTAssertEqualObjects(milk.recordChangeTag, [self recordNamed:milk.recordID.recordName].recordChangeTag, @"and so are those it lists");
+  milk[@"body"] = @"Two litres";
+  XCTAssertNil(([self save:@[ milk ]]), @"which are saved as the ones they are");
+
+  // Which list has a record.
+  FCLRecord *empty = [[FCLRecord alloc] initWithRecordType:@"Folder"];
+  empty[@"name"] = @"Empty";
+  XCTAssertNil(([self save:@[ empty ]]));
+  for (NSPredicate *predicate in @[ [NSPredicate predicateWithFormat:@"notes CONTAINS %@", milk.recordID],
+                                    [NSPredicate predicateWithFormat:@"%@ IN notes", [[FCLReference alloc] initWithRecord:eggs action:FCLReferenceActionNone]],
+                                    [NSPredicate predicateWithFormat:@"ANY notes == %@", milk.recordID] ]) {
+    FCLQuery *query = [[FCLQuery alloc] initWithRecordType:@"Folder" predicate:predicate];
+    XCTAssertEqualObjects([self field:@"name" of:[self recordsOf:query limit:0 desiredKeys:nil pages:NULL]], (@[ @"Shopping" ]), @"%@", predicate);
+  }
+  FCLQuery *none = [[FCLQuery alloc] initWithRecordType:@"Folder" predicate:[NSPredicate predicateWithFormat:@"notes CONTAINS %@", bread.recordID]];
+  XCTAssertEqualObjects([self recordsOf:none limit:0 desiredKeys:nil pages:NULL], (@[]));
+  FCLQuery *all = [[FCLQuery alloc] initWithRecordType:@"Folder" predicate:[NSPredicate predicateWithFormat:@"name == %@", @"Shopping"]];
+  XCTAssertNil([self recordsOf:all limit:0 desiredKeys:@[ @"name" ] pages:NULL].firstObject[@"notes"], @"not asked for, not read");
+  XCTAssertEqual([[self recordsOf:all limit:0 desiredKeys:@[ @"notes" ] pages:NULL].firstObject[@"notes"] count], (NSUInteger)2);
+
+  // The list set: these and no others.
+  read[@"notes"] = @[ eggs.recordID, bread.recordID ];
+  XCTAssertNil(([self save:@[ read ]]));
+  NSArray<NSString *> *now = [@[ eggs.recordID.recordName, bread.recordID.recordName ] sortedArrayUsingSelector:@selector(compare:)];
+  XCTAssertEqualObjects([[self recordNamed:shopping.recordID.recordName][@"notes"] valueForKeyPath:@"recordID.recordName"], now);
+  XCTAssertNil([self recordNamed:milk.recordID.recordName][@"folder"]);
+  XCTAssertNotNil([self recordNamed:bread.recordID.recordName][@"folder"]);
+
+  // A device has it as its objects' relationship, both ways.
+  FCLPersistentCloudKitContainer *device = [self device];
+  [self sync:device];
+  NSError *error = nil;
+  NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Folder"];
+  request.predicate = [NSPredicate predicateWithFormat:@"name == %@", @"Shopping"];
+  NSManagedObject *folder = [device.viewContext executeFetchRequest:request error:&error].firstObject;
+  NSSet *titles = [[folder valueForKey:@"notes"] valueForKey:@"title"];
+  XCTAssertEqualObjects(titles, ([NSSet setWithObjects:@"Eggs", @"Bread", nil]), @"%@", error);
+
+  // Each for itself, a record another has changed keeps its list.
+  FCLRecord *stale = [self recordNamed:shopping.recordID.recordName], *fresh = [self recordNamed:shopping.recordID.recordName];
+  fresh[@"name"] = @"Groceries";
+  XCTAssertNil(([self save:@[ fresh ]]));
+  stale[@"notes"] = @[ milk.recordID ];
+  NSError *failure = [self save:@[ stale ] delete:nil policy:FCLRecordSaveIfServerRecordUnchanged atomic:NO];
+  XCTAssertEqual([self errorOf:stale.recordID in:failure].code, (NSInteger)FCLErrorServerRecordChanged);
+  XCTAssertEqualObjects([[self recordNamed:shopping.recordID.recordName][@"notes"] valueForKeyPath:@"recordID.recordName"], now);
+  // And one that is not, each for itself, has it set.
+  fresh[@"notes"] = @[ milk.recordID ];
+  XCTAssertNil(([self save:@[ fresh ] delete:nil policy:FCLRecordSaveIfServerRecordUnchanged atomic:NO]));
+  XCTAssertEqualObjects([[self recordNamed:shopping.recordID.recordName][@"notes"] valueForKeyPath:@"recordID.recordName"], (@[ milk.recordID.recordName ]));
+  XCTAssertEqualObjects(fresh.recordChangeTag, [self recordNamed:shopping.recordID.recordName].recordChangeTag);
+
+  // The device hears of it from the other side's records.
+  [self sync:device];
+  [device.viewContext refreshObject:folder mergeChanges:YES];
+  titles = [[folder valueForKey:@"notes"] valueForKey:@"title"];
+  XCTAssertEqualObjects(titles, ([NSSet setWithObject:@"Milk"]));
+
+  // No list: no records in it.
+  fresh[@"notes"] = nil;
+  XCTAssertNil(([self save:@[ fresh ]]));
+  XCTAssertNil([self recordNamed:shopping.recordID.recordName][@"notes"]);
+  XCTAssertNil([self recordNamed:milk.recordID.recordName][@"folder"]);
+  XCTAssertEqualObjects([self atService:@"Note" values:@"title"], (@[ @"Bread", @"Eggs", @"Milk" ]), @"no record was made or deleted by it");
+
+  // What such a list cannot hold; and Core Data's naming has no such field.
+  fresh[@"notes"] = @[ @"Milk" ];
+  XCTAssertEqual([self errorOf:fresh.recordID in:([self save:@[ fresh ]])].code, (NSInteger)FCLErrorInvalidArguments);
+  FCLRecordZoneID *mirror = [[FCLRecordZoneID alloc] initWithZoneName:FCLCoreDataZoneName ownerName:FCLCurrentUserDefaultName];
+  FCLRecordID *mirrored = [[FCLRecordID alloc] initWithRecordName:shopping.recordID.recordName zoneID:mirror];
+  FCLRecord *asCoreData = [self fetch:@[ mirrored ] error:&error][mirrored];
+  XCTAssertNotNil(asCoreData, @"%@", error);
+  XCTAssertNil(asCoreData[@"CD_notes"]);
+}
+
+// A Transformable attribute said to be a point is a place: a CLLocation.
+- (void)testAPlaceIsAFieldOfARecord
+{
+  CLLocation *seattle = [[CLLocation alloc] initWithLatitude:47.6062 longitude:-122.3321];
+  CLLocation *tacoma = [[CLLocation alloc] initWithLatitude:47.2529 longitude:-122.4443];
+  CLLocation *paris = [[CLLocation alloc] initWithCoordinate:CLLocationCoordinate2DMake(48.8566, 2.3522) altitude:35.0 horizontalAccuracy:5.0
+                                            verticalAccuracy:3.0 timestamp:[NSDate date]];
+  FCLRecord *market = [self noteTitled:@"Market"], *museum = [self noteTitled:@"Museum"], *tower = [self noteTitled:@"Tower"], *nowhere = [self noteTitled:@"Nowhere"];
+  market[@"place"] = seattle;
+  museum[@"place"] = tacoma;
+  tower[@"place"] = paris;
+  tower[@"stops"] = @[ seattle, paris ];
+  XCTAssertNil(([self save:@[ market, museum, tower, nowhere ]]));
+
+  FCLRecord *read = [self recordNamed:tower.recordID.recordName];
+  CLLocation *place = read[@"place"];
+  XCTAssertTrue([place isKindOfClass:[CLLocation class]], @"%@", place);
+  FCLAssertNear(place.coordinate.latitude, 48.8566, 1e-9);
+  FCLAssertNear(place.coordinate.longitude, 2.3522, 1e-9);
+  FCLAssertNear(place.altitude, 35.0, 1e-9);
+  XCTAssertGreaterThanOrEqual(place.verticalAccuracy, 0.0, @"a height that is known");
+  CLLocation *noHeight = [self recordNamed:market.recordID.recordName][@"place"];
+  XCTAssertLessThan(noHeight.verticalAccuracy, 0.0, @"and one that is not");
+  NSArray<CLLocation *> *stops = read[@"stops"];
+  XCTAssertEqual(stops.count, (NSUInteger)2);
+  FCLAssertNear(stops.firstObject.coordinate.longitude, -122.3321, 1e-9);
+  XCTAssertNil([self recordNamed:nowhere.recordID.recordName][@"place"]);
+  // About 40 km apart, however it is measured.
+  FCLAssertNear([seattle distanceFromLocation:tacoma], 40200.0, 800.0);
+
+  // How far from a place, in metres: found and sorted by.
+  CLLocation *here = [[CLLocation alloc] initWithLatitude:47.61 longitude:-122.33];
+  FCLQuery *near = [[FCLQuery alloc] initWithRecordType:@"Note" predicate:[NSPredicate fcl_predicateWithDistanceFromField:@"place" toLocation:here lessThan:5000.0]];
+  XCTAssertEqualObjects([self field:@"title" of:[self recordsOf:near limit:0 desiredKeys:nil pages:NULL]], (@[ @"Market" ]));
+  NSExpression *distance = [NSExpression fcl_expressionForDistanceFromField:@"place" toLocation:here];
+  NSPredicate *within = [NSComparisonPredicate predicateWithLeftExpression:distance
+                                                           rightExpression:[NSExpression expressionForConstantValue:@100000.0]
+                                                                  modifier:NSDirectPredicateModifier
+                                                                      type:NSLessThanOrEqualToPredicateOperatorType
+                                                                   options:0];
+  FCLQuery *region = [[FCLQuery alloc] initWithRecordType:@"Note" predicate:within];
+  region.sortDescriptors = @[ [[FCLLocationSortDescriptor alloc] initWithKey:@"place" relativeLocation:tacoma] ];
+  XCTAssertEqualObjects([self field:@"title" of:[self recordsOf:region limit:0 desiredKeys:nil pages:NULL]], (@[ @"Museum", @"Market" ]), @"nearest first");
+  FCLQuery *located = [[FCLQuery alloc] initWithRecordType:@"Note" predicate:[NSPredicate predicateWithFormat:@"title != %@", @"Nowhere"]];
+  located.sortDescriptors = @[ [[FCLLocationSortDescriptor alloc] initWithKey:@"place" relativeLocation:paris] ];
+  XCTAssertEqualObjects([self field:@"title" of:[self recordsOf:located limit:2 desiredKeys:@[ @"title" ] pages:NULL]], (@[ @"Tower", @"Market", @"Museum" ]));
+#if defined(__APPLE__)
+  // As CloudKit's source writes it, where Foundation reads the format.
+  FCLQuery *written = [[FCLQuery alloc] initWithRecordType:@"Note"
+                                                 predicate:[NSPredicate predicateWithFormat:@"distanceToLocation:fromLocation:(place, %@) < %f AND title != %@", here, 100000.0, @"Museum"]];
+  XCTAssertEqualObjects([self field:@"title" of:[self recordsOf:written limit:0 desiredKeys:nil pages:NULL]], (@[ @"Market" ]));
+  FCLRecordZoneID *mirror = [[FCLRecordZoneID alloc] initWithZoneName:FCLCoreDataZoneName ownerName:FCLCurrentUserDefaultName];
+  FCLQuery *asCoreData = [[FCLQuery alloc] initWithRecordType:@"CD_Note"
+                                                    predicate:[NSPredicate predicateWithFormat:@"distanceToLocation:fromLocation:(CD_place, %@) < %f", here, 5000.0]];
+  FCLRecord *found = [self recordsOf:asCoreData limit:0 desiredKeys:nil pages:NULL].firstObject;
+  XCTAssertEqualObjects(found.recordID.zoneID, mirror);
+  XCTAssertTrue([found[@"CD_place"] isKindOfClass:[CLLocation class]]);
+#endif
+
+  // A query is kept with the place it asks about.
+  NSError *error = nil;
+  NSData *archived = [NSKeyedArchiver archivedDataWithRootObject:region requiringSecureCoding:YES error:&error];
+  XCTAssertNotNil(archived, @"%@", error);
+  FCLQuery *kept = [NSKeyedUnarchiver unarchivedObjectOfClass:[FCLQuery class] fromData:archived error:&error];
+  XCTAssertNotNil(kept, @"%@", error);
+  XCTAssertTrue([kept.sortDescriptors.firstObject isKindOfClass:[FCLLocationSortDescriptor class]]);
+  XCTAssertEqualObjects([self field:@"title" of:[self recordsOf:kept limit:0 desiredKeys:nil pages:NULL]], (@[ @"Museum", @"Market" ]));
+
+  // What a place cannot be, and what no distance is asked of.
+  FCLRecord *wrong = [self noteTitled:@"Wrong"];
+  wrong[@"place"] = @"Seattle";
+  XCTAssertEqual([self errorOf:wrong.recordID in:([self save:@[ wrong ]])].code, (NSInteger)FCLErrorInvalidArguments);
+  wrong = [self noteTitled:@"Wrong"];
+  wrong[@"place"] = [[CLLocation alloc] initWithLatitude:91.0 longitude:0.0];
+  XCTAssertEqual([self errorOf:wrong.recordID in:([self save:@[ wrong ]])].code, (NSInteger)FCLErrorInvalidArguments);
+  FCLQueryOperation *asked = [[FCLQueryOperation alloc] initWithQuery:
+      [[FCLQuery alloc] initWithRecordType:@"Note" predicate:[NSPredicate fcl_predicateWithDistanceFromField:@"title" toLocation:here lessThan:5.0]]];
+  __block NSError *refused = nil;
+  asked.queryCompletionBlock = ^(FCLQueryCursor *cursor, NSError *operationError) {
+    refused = operationError;
+  };
+  [self run:asked];
+  XCTAssertEqual(refused.code, (NSInteger)FCLErrorInvalidArguments);
+
+  // A place changed, and taken away.
+  read[@"place"] = tacoma;
+  read[@"stops"] = nil;
+  XCTAssertNil(([self save:@[ read ]]));
+  read = [self recordNamed:tower.recordID.recordName];
+  FCLAssertNear([(CLLocation *)read[@"place"] coordinate].latitude, 47.2529, 1e-9);
+  XCTAssertNil(read[@"stops"]);
+  read[@"place"] = nil;
+  XCTAssertNil(([self save:@[ read ]]));
+  XCTAssertNil([self recordNamed:tower.recordID.recordName][@"place"]);
+
+  // A device's object has it, and gives it as a record's place.
+  FCLPersistentCloudKitContainer *device = [self device];
+  [self sync:device];
+  NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Note"];
+  request.predicate = [NSPredicate predicateWithFormat:@"title == %@", @"Market"];
+  NSManagedObject *object = [device.viewContext executeFetchRequest:request error:&error].firstObject;
+  XCTAssertNotNil([object valueForKey:@"place"], @"%@", error);
+  CLLocation *ofDevice = [device recordForManagedObjectID:object.objectID][@"CD_place"];
+  XCTAssertTrue([ofDevice isKindOfClass:[CLLocation class]]);
+  FCLAssertNear(ofDevice.coordinate.latitude, 47.6062, 1e-9);
+}
+
 // CloudKit's encrypted fields are fields like any other here.
 - (void)testEncryptedValuesAreTheRecordsFields
 {

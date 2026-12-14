@@ -338,6 +338,8 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   NSMutableDictionary<FCLRecordID *, FCLRecordType *> *typeOfSaved = [NSMutableDictionary dictionary];
   NSArray<FCLRecord *> *ordered = [self savesInOrder];
   NSDictionary<FCLRecordID *, NSSet<NSString *> *> *later = [self fieldsLeftForLaterOf:ordered];
+  // Whether a list of records is set by any of them.
+  BOOL listsSet = NO;
   // What is asked last, of the records whose fields waited: by record ID.
   NSMutableDictionary<FCLRecordID *, NSDictionary *> *asksLater = [NSMutableDictionary dictionary];
   for (FCLRecord *record in ordered) {
@@ -349,7 +351,12 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
                                                   record.recordID.zoneID.zoneName, type.name];
       type = nil;
     }
-    NSSet<NSString *> *waiting = later[record.recordID];
+    // What waits: fields that refer to records not yet there, and lists
+    // of records, which the service sets on a row that is there.
+    NSMutableSet<NSString *> *waiting = [NSMutableSet setWithSet:later[record.recordID] ?: [NSSet set]];
+    if (type) [waiting unionSet:[type listsOfRecordsSavedOf:record policy:_savePolicy]];
+    if (!waiting.count) waiting = nil;
+    listsSet = listsSet || waiting.count > later[record.recordID].count;
     NSDictionary *request = type ? [type requestSaving:record policy:_savePolicy later:waiting error:&each] : nil;
     NSDictionary *rest = request && waiting ? [type requestSavingFields:waiting of:record error:&each] : nil;
     if (!request || (waiting && !rest)) {
@@ -376,11 +383,14 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   // Then the fields that waited for their records: after the subjects'
   // own requests, each answered where -restOf says.
   NSMutableDictionary<FCLRecordID *, NSNumber *> *restOf = [NSMutableDictionary dictionary];
+  NSMutableArray<FCLRecord *> *waited = [NSMutableArray array];
   for (FCLRecord *record in ordered) {
     NSDictionary *rest = asksLater[record.recordID];
     if (!rest) continue;
-    restOf[record.recordID] = @(requests.count);
-    [requests addObject:rest];
+    restOf[record.recordID] = @(requests.count + waited.count);
+    // Taken together, they go with the rest; each for itself, after it.
+    if (_atomic) [requests addObject:rest];
+    else [waited addObject:record];
   }
 
   // Taken together, nothing is sent once one of them cannot be.
@@ -394,6 +404,33 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
       return;
     }
     for (FCLAnswer *answer in _atomic ? answers : @[]) refused = refused || !answer.wasTaken;
+  }
+  // Each for itself, a record's fields that waited are sent once its own
+  // request was taken, to the row as that left it: a record that was
+  // refused is changed in nothing.
+  if (waited.count && answers.count == requests.count) {
+    NSMutableArray<NSDictionary *> *rests = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *sent = [NSMutableArray array];
+    for (NSUInteger i = 0; i < waited.count; i++) {
+      FCLRecord *record = waited[i];
+      NSUInteger at = [subjects indexOfObjectIdenticalTo:record];
+      FCLAnswer *first = at != NSNotFound ? answers[at] : nil;
+      if (!first.wasTaken) continue;
+      [rests addObject:[typeOfSaved[record.recordID] request:asksLater[record.recordID] ofRowAs:first]];
+      [sent addObject:@(i)];
+    }
+    NSArray<FCLAnswer *> *last = rests.count && !self.isCancelled ? [database answersTo:rests together:NO error:&failure] : @[];
+    if (!last) {
+      if (completion) completion(nil, nil, failure);
+      return;
+    }
+    NSMutableArray<FCLAnswer *> *all = [answers mutableCopy];
+    for (NSUInteger i = 0; i < waited.count; i++) {
+      NSUInteger at = [sent indexOfObject:@(i)];
+      // Not asked: no answer.
+      [all addObject:at != NSNotFound && at < last.count ? last[at] : [[FCLAnswer alloc] initWithPart:nil]];
+    }
+    answers = all;
   }
 
   NSMutableArray<FCLRecord *> *changedThere = [NSMutableArray array];
@@ -425,6 +462,23 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   }
   if (!refused) [done unionSet:gone];
   else for (FCLRecordID *recordID in gone) errors[recordID] = [NSError fcl_errorOfItemRefusedWithOthers];
+
+  // A list of records set changes the records in it, and those that
+  // were (their side of it says where they are): a record saved before
+  // that is not the row the service then has. What each is there now is
+  // asked again.
+  if (listsSet && done.count && !refused) {
+    FCLRecordSearch *now = [[FCLRecordSearch alloc] initWithSchema:schema];
+    for (FCLRecord *record in saves) {
+      if ([done containsObject:record.recordID]) [now add:[record.recordID fcl_IDOfType:record.recordType] error:NULL];
+    }
+    if (now.count && [now runIn:database desiredKeys:@[] error:NULL]) {
+      for (FCLRecord *record in saves) {
+        FCLRecord *there = [done containsObject:record.recordID] ? now.records[record.recordID] : nil;
+        if (there) [record fcl_isAtServiceAs:there];
+      }
+    }
+  }
 
   // A record the service has another version of: that version, for
   // whoever settles it.

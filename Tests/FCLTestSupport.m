@@ -12,6 +12,17 @@ static NSAttributeDescription *FCLTestAttribute(NSString *name, NSAttributeType 
   return attribute;
 }
 
+// An attribute that holds what OData calls that type: a list
+// (Collection(Edm.String)), or a place (Edm.GeographyPoint).
+static NSAttributeDescription *FCLTestAttributeOfType(NSString *name, NSString *type)
+{
+  NSAttributeDescription *attribute = FCLTestAttribute(name, NSTransformableAttributeType);
+  attribute.valueTransformerName = [type hasSuffix:@"Edm.GeographyPoint)"] || [type isEqualToString:@"Edm.GeographyPoint"]
+                                       ? @"ODataGeographyPointTransformer" : @"NSSecureUnarchiveFromData";
+  attribute.userInfo = @{ @"OData.type": type };
+  return attribute;
+}
+
 NSManagedObjectModel *FCLTestModel(void)
 {
   NSEntityDescription *folder = [[NSEntityDescription alloc] init];
@@ -67,6 +78,9 @@ NSManagedObjectModel *FCLTestModel(void)
   photo.allowsExternalBinaryDataStorage = YES;
   note.properties = @[ FCLTestAttribute(@"title", NSStringAttributeType), FCLTestAttribute(@"body", NSStringAttributeType),
                        FCLTestAttribute(@"pinned", NSBooleanAttributeType), photo, FCLTestAttribute(@"thumbnail", NSBinaryDataAttributeType),
+                       // Lists, a place, and a list of places.
+                       FCLTestAttributeOfType(@"tags", @"Collection(Edm.String)"), FCLTestAttributeOfType(@"scores", @"Collection(Edm.Int64)"),
+                       FCLTestAttributeOfType(@"place", @"Edm.GeographyPoint"), FCLTestAttributeOfType(@"stops", @"Collection(Edm.GeographyPoint)"),
                        inFolder, coverOf ];
   setting.properties = @[ FCLTestAttribute(@"name", NSStringAttributeType), FCLTestAttribute(@"value", NSStringAttributeType) ];
 

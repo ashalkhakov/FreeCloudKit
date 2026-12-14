@@ -26,6 +26,38 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable NSString *)fcl_recordNameNamedBy:(nullable id)value;
 @end
 
+@class ODataGeographyPoint;
+
+// A place as the service keeps one (ODataKit's Edm.GeographyPoint), and
+// back.
+@interface CLLocation (FCLPoints)
+- (ODataGeographyPoint *)fcl_point;
++ (CLLocation *)fcl_locationOfPoint:(ODataGeographyPoint *)point;
+// Whether its coordinates are on the Earth.
+- (BOOL)fcl_isPlace;
+@end
+
+@interface NSExpression (FCLDistances)
+// Whether it asks how far a location field is from a place, as CloudKit's
+// function does (however it was made): then the field and the place, nil
+// for one it does not name.
+- (BOOL)fcl_asksDistanceFromField:(NSString *_Nullable *_Nullable)field toLocation:(CLLocation *_Nullable *_Nullable)location;
+@end
+
+@interface FCLLocationSortDescriptor ()
+- (instancetype)initWithKey:(NSString *)key relativeLocation:(CLLocation *)relativeLocation ascending:(BOOL)ascending;
+@end
+
+@interface NSAttributeDescription (FCLFieldValues)
+// What it holds as a record's field has it: a file for a file's contents,
+// a CLLocation for a point (in a list too); anything else as it is. nil
+// for no value.
+- (nullable id)fcl_fieldValueOfValue:(nullable id)value;
+// A field's value as it holds one: the other way. nil, and why, for a
+// file that cannot be read.
+- (nullable id)fcl_valueOfFieldValue:(id)value error:(NSError **)error;
+@end
+
 @interface FCLAsset ()
 // An asset of what the service sent of one: in a file of the library's
 // own, which goes when the asset does. nil when the file cannot be made.
@@ -49,6 +81,9 @@ NS_ASSUME_NONNULL_BEGIN
 // whom it was made.
 - (void)fcl_isAtService:(nullable NSString *)etag modified:(nullable NSDate *)modified created:(nullable NSDate *)created
                 creator:(nullable NSString *)creator modifier:(nullable NSString *)modifier;
+// It is at the service as another record of the same row is known to be:
+// that one's version, dates and users.
+- (void)fcl_isAtServiceAs:(FCLRecord *)other;
 // The names its fields name records by: those of the records it refers
 // to are among them.
 - (NSSet<NSString *> *)fcl_namesReferredTo;

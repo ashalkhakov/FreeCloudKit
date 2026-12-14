@@ -104,6 +104,16 @@ FCL_EXPORT NSString * const FCLAssetAnnotation;             // @"FreeCloudKit.As
 // annotates those it keeps outside its store; a model made of a service's
 // $metadata has the annotation from there.
 - (BOOL)fcl_holdsAsset;
+// What its list holds, as OData names the type (Edm.String), when its
+// value is a list: a Transformable attribute whose userInfo says
+// OData.type = Collection(Edm.String), or of another type an attribute
+// holds. nil for an attribute that holds no list.
+- (nullable NSString *)fcl_listElementType;
+// Whether its value is a place on the Earth (a CLLocation to CloudKit): a
+// Transformable attribute whose userInfo says OData.type =
+// Edm.GeographyPoint, kept through ODataKit's
+// ODataGeographyPointTransformer.
+- (BOOL)fcl_holdsLocation;
 @end
 
 @interface NSString (FCLRecordZoneName)
