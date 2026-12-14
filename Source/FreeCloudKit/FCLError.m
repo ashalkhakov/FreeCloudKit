@@ -96,10 +96,10 @@ static FCLErrorCode FCLCodeOfStatus(NSInteger status)
                          userInfo:@{ NSLocalizedDescriptionKey: @"Some of the operation's zones failed.", FCLPartialErrorsByItemIDKey: [errors copy] }];
 }
 
-- (NSError *)fcl_errorOfItem:(FCLRecordID *)recordID
+- (NSError *)fcl_errorOfItem:(id<NSCopying>)itemID
 {
   NSDictionary *each = self.userInfo[FCLPartialErrorsByItemIDKey];
-  return ([each isKindOfClass:[NSDictionary class]] ? each[recordID] : nil) ?: self;
+  return ([each isKindOfClass:[NSDictionary class]] ? each[itemID] : nil) ?: self;
 }
 
 + (NSError *)fcl_errorOfItemRefusedWithOthers

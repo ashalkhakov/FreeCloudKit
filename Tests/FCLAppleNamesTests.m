@@ -232,6 +232,41 @@
   }];
   XCTAssertTrue([self waitFor:10 until:^BOOL { return told; }]);
   XCTAssertEqual(failure.code, CKErrorUnknownItem);
+
+  // The database's zones, and one of the app's own asked for: this
+  // service keeps none (fcl-serve does: FCLZoneTests), and says so as
+  // CloudKit says an error of one zone among several.
+  CKFetchRecordZonesOperation *all = [CKFetchRecordZonesOperation fetchAllRecordZonesOperation];
+  __block NSDictionary<CKRecordZoneID *, CKRecordZone *> *zonesByID = nil;
+  all.fetchRecordZonesCompletionBlock = ^(NSDictionary<CKRecordZoneID *, CKRecordZone *> *recordZonesByZoneID, NSError *operationError) {
+    zonesByID = recordZonesByZoneID;
+    failure = operationError;
+  };
+  [database addOperation:all];
+  [all waitUntilFinished];
+  XCTAssertNil(failure, @"%@", failure);
+  CKRecordZone *defaultZone = zonesByID[[CKRecordZone defaultRecordZone].zoneID];
+  XCTAssertNotNil(defaultZone);
+  XCTAssertTrue((defaultZone.capabilities & CKRecordZoneCapabilityFetchChanges) != 0);
+  CKRecordZone *trips = [[CKRecordZone alloc] initWithZoneName:@"Trips"];
+  CKRecordZoneID *gone = [[CKRecordZoneID alloc] initWithZoneName:@"Gone" ownerName:CKCurrentUserDefaultName];
+  CKModifyRecordZonesOperation *zonesModified = [[CKModifyRecordZonesOperation alloc] initWithRecordZonesToSave:@[ trips ]
+                                                                                           recordZoneIDsToDelete:@[ gone ]];
+  NSMutableDictionary<CKRecordZoneID *, NSError *> *zoneErrors = [NSMutableDictionary dictionary];
+  zonesModified.perRecordZoneSaveBlock = ^(CKRecordZoneID *zoneID, CKRecordZone *zone, NSError *error) { zoneErrors[zoneID] = error; };
+  zonesModified.perRecordZoneDeleteBlock = ^(CKRecordZoneID *zoneID, NSError *error) { zoneErrors[zoneID] = error; };
+  zonesModified.modifyRecordZonesCompletionBlock = ^(NSArray<CKRecordZone *> *savedZones, NSArray<CKRecordZoneID *> *deletedZoneIDs, NSError *operationError) {
+    XCTAssertEqual(savedZones.count + deletedZoneIDs.count, (NSUInteger)0);
+    failure = operationError;
+  };
+  [database addOperation:zonesModified];
+  [zonesModified waitUntilFinished];
+  XCTAssertEqual(failure.code, CKErrorPartialFailure, @"%@", failure);
+  XCTAssertEqualObjects(failure.userInfo[CKPartialErrorsByItemIDKey], zoneErrors);
+  XCTAssertEqual(zoneErrors[trips.zoneID].code, CKErrorServerRejectedRequest);
+  XCTAssertEqual(zoneErrors[gone].code, CKErrorZoneNotFound);
+  CKRecord *inAZone = [[CKRecord alloc] initWithRecordType:@"Note" zoneID:trips.zoneID];
+  XCTAssertEqualObjects(inAZone.recordID.zoneID, trips.zoneID);
 }
 
 @end

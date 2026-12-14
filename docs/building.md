@@ -79,13 +79,14 @@ installed.
 
 ## Tests
 
-`make check` runs 66 XCTest cases:
+`make check` runs 69 XCTest cases:
 
 - devices syncing with each other through a service running inside the test
   process;
 - the record API against the same in-process service;
 - devices and records against a real `fcl-serve` started on a loopback
-  port, including two users who must not see each other's data;
+  port, including two users who must not see each other's data, and
+  record zones;
 - tenants: added through the admin API, used only by their group, kept
   apart, moved to other storage.
 

@@ -94,6 +94,40 @@ NS_ASSUME_NONNULL_BEGIN
                                        since:(nullable FCLServerChangeToken *)token
                                          are:(NSArray<NSString *> *_Nullable *_Nullable)told
                                        error:(NSError **)error;
+// The same, of any zone.
+- (nullable FCLServerChangeToken *)changesOfZone:(FCLRecordZoneID *)zoneID
+                                              in:(FCLDatabase *)database
+                                           since:(nullable FCLServerChangeToken *)token
+                                             are:(NSArray<NSString *> *_Nullable *_Nullable)told
+                                           error:(NSError **)error;
+
+// A user's container with no device: its databases, reached as that
+// user. named: as another run of the app would have it (a container
+// reads what its service keeps once). tenant: a tenant's databases,
+// reached as one of those groups.
+- (FCLContainer *)cloudOfUser:(NSString *)user;
+- (FCLContainer *)cloudOfUser:(NSString *)user named:(NSString *)name;
+- (FCLContainer *)cloudOfUser:(NSString *)user groups:(nullable NSString *)groups tenant:(nullable NSString *)tenant named:(NSString *)name;
+// A record saved, read and deleted, waited for: the error, if any.
+- (nullable NSError *)save:(FCLRecord *)record in:(FCLDatabase *)database;
+- (nullable FCLRecord *)recordWithID:(FCLRecordID *)recordID in:(FCLDatabase *)database;
+- (nullable NSError *)deleteRecordWithID:(FCLRecordID *)recordID in:(FCLDatabase *)database;
+// A note of that title saved in the default zone (no error expected).
+- (FCLRecord *)noteTitled:(NSString *)title savedIn:(FCLDatabase *)database;
+
+// A zone of the user's, by its name; saved and deleted, waited for: the
+// error, if any. The names of a database's zones, as it lists them.
+- (FCLRecordZoneID *)zoneIDNamed:(NSString *)name;
+- (nullable NSError *)saveZoneNamed:(NSString *)name in:(FCLDatabase *)database;
+- (nullable NSError *)deleteZoneNamed:(NSString *)name in:(FCLDatabase *)database;
+- (NSArray<NSString *> *)zoneNamesIn:(FCLDatabase *)database;
+// The titles of a zone's notes, sorted; nil, and why (the second: no
+// error expected).
+- (nullable NSArray<NSString *> *)titlesInZone:(NSString *)name of:(FCLDatabase *)database error:(NSError **)error;
+- (NSArray<NSString *> *)titlesInZone:(NSString *)name of:(FCLDatabase *)database;
+// A note of a zone; and saved there (no error expected).
+- (FCLRecord *)noteTitled:(NSString *)title inZone:(NSString *)name;
+- (FCLRecord *)noteTitled:(NSString *)title inZone:(NSString *)name savedIn:(FCLDatabase *)database;
 @end
 
 NS_ASSUME_NONNULL_END

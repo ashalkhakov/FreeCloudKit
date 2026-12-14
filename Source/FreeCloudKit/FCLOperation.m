@@ -48,8 +48,12 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
 
 @implementation FCLRecordSearch {
   FCLRecordSchema *_schema;
-  NSMutableArray<FCLRecordType *> *_types;
-  // For each type (by its name), the IDs looked for there, by record name.
+  // Where records are looked for: a type's rows, of a zone. Each as
+  // @[ type, a zone ID of that zone ], by the place's name below.
+  NSMutableArray<NSString *> *_places;
+  NSMutableDictionary<NSString *, NSArray *> *_placed;
+  // For each place (the zone as a request names it, then the type's
+  // name), the IDs looked for there, by record name.
   NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, NSMutableArray<FCLRecordID *> *> *> *_asked;
   NSMutableDictionary<FCLRecordID *, FCLRecord *> *_found;
   NSMutableDictionary<FCLRecordID *, NSError *> *_failed;
@@ -60,7 +64,8 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   self = [super init];
   if (!self) return nil;
   _schema = schema;
-  _types = [NSMutableArray array];
+  _places = [NSMutableArray array];
+  _placed = [NSMutableDictionary dictionary];
   _asked = [NSMutableDictionary dictionary];
   _found = [NSMutableDictionary dictionary];
   _failed = [NSMutableDictionary dictionary];
@@ -86,11 +91,13 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
     }
   }
   for (FCLRecordType *type in types) {
-    NSMutableDictionary<NSString *, NSMutableArray<FCLRecordID *> *> *byName = _asked[type.name];
+    NSString *place = [NSString stringWithFormat:@"%@\n%@", [_schema nameSaidOfZone:recordID.zoneID] ?: @"", type.name];
+    NSMutableDictionary<NSString *, NSMutableArray<FCLRecordID *> *> *byName = _asked[place];
     if (!byName) {
       byName = [NSMutableDictionary dictionary];
-      _asked[type.name] = byName;
-      [_types addObject:type];
+      _asked[place] = byName;
+      _placed[place] = @[ type, recordID.zoneID ];
+      [_places addObject:place];
     }
     NSMutableArray<FCLRecordID *> *ids = byName[recordID.recordName];
     if (!ids) byName[recordID.recordName] = ids = [NSMutableArray array];
@@ -103,20 +110,19 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
 - (BOOL)runIn:(FCLDatabase *)database desiredKeys:(NSArray<NSString *> *)desiredKeys error:(NSError **)error
 {
   NSMutableArray<NSDictionary *> *requests = [NSMutableArray array];
-  NSMutableArray<FCLRecordType *> *asked = [NSMutableArray array];
-  for (FCLRecordType *type in _types) {
-    NSDictionary *request = [type requestReadingNames:[_asked[type.name].allKeys sortedArrayUsingSelector:@selector(compare:)] desiredKeys:desiredKeys error:error];
+  for (NSString *place in _places) {
+    FCLRecordType *type = _placed[place][0];
+    NSDictionary *request = [type requestReadingNames:[_asked[place].allKeys sortedArrayUsingSelector:@selector(compare:)] desiredKeys:desiredKeys error:error];
     if (!request) return NO;
-    [requests addObject:request];
-    [asked addObject:type];
+    [requests addObject:[_schema request:request aboutZone:_placed[place][1]]];
   }
   if (!requests.count) return YES;
   NSArray<FCLAnswer *> *answers = [database answersTo:requests together:NO error:error];
   if (!answers) return NO;
   for (NSUInteger i = 0; i < answers.count; i++) {
-    FCLRecordType *type = asked[i];
+    FCLRecordType *type = _placed[_places[i]][0];
     FCLAnswer *answer = answers[i];
-    NSDictionary<NSString *, NSMutableArray<FCLRecordID *> *> *byName = _asked[type.name];
+    NSDictionary<NSString *, NSMutableArray<FCLRecordID *> *> *byName = _asked[_places[i]];
     if (!answer.wasTaken) {
       NSError *failure = answer.error;
       for (NSString *name in byName) for (FCLRecordID *recordID in byName[name]) if (!_failed[recordID]) _failed[recordID] = failure;
@@ -169,9 +175,14 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   NSError *failure = nil;
   FCLRecordSchema *schema = [self schema:&failure];
   FCLRecordSearch *search = schema ? [[FCLRecordSearch alloc] initWithSchema:schema] : nil;
+  // A record of a zone the database has not is not looked for.
+  NSMutableArray<FCLRecordZoneID *> *zoneIDs = [NSMutableArray array];
+  for (FCLRecordID *recordID in recordIDs) [zoneIDs addObject:recordID.zoneID];
+  NSDictionary<FCLRecordZoneID *, NSError *> *noZone = search ? [self.database errorsOfZonesWithIDs:zoneIDs error:&failure] : nil;
+  if (!noZone) search = nil;
   for (FCLRecordID *recordID in search ? recordIDs : @[]) {
-    NSError *each = nil;
-    if (![search add:recordID error:&each]) errors[recordID] = each;
+    NSError *each = noZone[recordID.zoneID];
+    if (each || ![search add:recordID error:&each]) errors[recordID] = each;
   }
   if (search && ![search runIn:self.database desiredKeys:_desiredKeys error:&failure]) search = nil;
   void (^completion)(NSDictionary<FCLRecordID *, FCLRecord *> *, NSError *) = _fetchRecordsCompletionBlock;
@@ -275,6 +286,18 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   }
   NSMutableDictionary<FCLRecordID *, NSError *> *errors = [NSMutableDictionary dictionary];
 
+  // A record of a zone the database has not is neither saved nor deleted.
+  NSMutableArray<FCLRecordZoneID *> *zoneIDs = [NSMutableArray array];
+  for (FCLRecord *record in saves) [zoneIDs addObject:record.recordID.zoneID];
+  for (FCLRecordID *recordID in deletes) [zoneIDs addObject:recordID.zoneID];
+  NSDictionary<FCLRecordZoneID *, NSError *> *noZone = [database errorsOfZonesWithIDs:zoneIDs error:&failure];
+  if (!noZone) {
+    if (completion) completion(nil, nil, failure);
+    return;
+  }
+  for (FCLRecord *record in saves) if (noZone[record.recordID.zoneID]) errors[record.recordID] = noZone[record.recordID.zoneID];
+  for (FCLRecordID *recordID in deletes) if (noZone[recordID.zoneID]) errors[recordID] = noZone[recordID.zoneID];
+
   // Where each record to delete is: its type says, or the service is
   // asked. Records taken together are asked about in any case: one that
   // is not there would be refused, and the rest with it.
@@ -282,6 +305,7 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   NSMutableSet<FCLRecordID *> *gone = [NSMutableSet set];
   FCLRecordSearch *search = [[FCLRecordSearch alloc] initWithSchema:schema];
   for (FCLRecordID *recordID in deletes) {
+    if (errors[recordID]) continue;
     NSString *known = recordID.fcl_recordType;
     FCLRecordType *type = known ? [schema typeNamed:known] : nil;
     if (known && !type) {
@@ -317,8 +341,14 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   // What is asked last, of the records whose fields waited: by record ID.
   NSMutableDictionary<FCLRecordID *, NSDictionary *> *asksLater = [NSMutableDictionary dictionary];
   for (FCLRecord *record in ordered) {
+    if (errors[record.recordID]) continue;
     FCLRecordType *type = [schema typeNamed:record.recordType];
     NSError *each = type ? nil : [NSError fcl_errorOfNoRecordType:record.recordType];
+    if (type && ![schema zoneWithID:record.recordID.zoneID namesType:type]) {
+      each = [NSError fcl_errorOfInvalidArguments:@"The zone %@ has no records of type %@: it names them as the default zone does.",
+                                                  record.recordID.zoneID.zoneName, type.name];
+      type = nil;
+    }
     NSSet<NSString *> *waiting = later[record.recordID];
     NSDictionary *request = type ? [type requestSaving:record policy:_savePolicy later:waiting error:&each] : nil;
     NSDictionary *rest = request && waiting ? [type requestSavingFields:waiting of:record error:&each] : nil;
@@ -327,9 +357,9 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
       continue;
     }
     typeOfSaved[record.recordID] = type;
-    [requests addObject:request];
+    [requests addObject:[schema request:request aboutZone:record.recordID.zoneID]];
     [subjects addObject:record];
-    if (rest) asksLater[record.recordID] = rest;
+    if (rest) asksLater[record.recordID] = [schema request:rest aboutZone:record.recordID.zoneID];
   }
   for (FCLRecordID *recordID in deletes) {
     FCLRecordType *type = typeOfDeleted[recordID];
@@ -340,7 +370,7 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
       errors[recordID] = each;
       continue;
     }
-    [requests addObject:request];
+    [requests addObject:[schema request:request aboutZone:recordID.zoneID]];
     [subjects addObject:recordID];
   }
   // Then the fields that waited for their records: after the subjects'
@@ -468,12 +498,14 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   FCLRecordType *type = schema && recordType ? [schema typeNamed:recordType] : nil;
   if (schema && !type) failure = recordType ? [NSError fcl_errorOfNoRecordType:recordType] : [NSError fcl_errorWithCode:FCLErrorInvalidArguments message:@"The operation has no query."];
   FCLRecordZoneID *zoneID = _cursor ? _cursor.zoneID : (_zoneID ?: type.zoneID);
-  if (type && ![schema zoneWithID:zoneID]) {
-    failure = [NSError fcl_errorOfNoZone:zoneID];
+  // (A cursor's zone was there when its query began.)
+  if (type && !_cursor && ![self.database hasZoneWithID:zoneID error:&failure]) type = nil;
+  if (type && ![schema zoneWithID:zoneID namesType:type]) {
+    failure = [NSError fcl_errorOfInvalidArguments:@"The zone %@ has no records of type %@: it names them as the default zone does.", zoneID.zoneName, type.name];
     type = nil;
   }
   NSURL *url = !type ? nil : _cursor ? _cursor.URL : [type URLOfQuery:_query desiredKeys:_desiredKeys error:&failure];
-  NSDictionary *page = url ? [self.database pageAtURL:url pageSize:_resultsLimit error:&failure] : nil;
+  NSDictionary *page = url ? [self.database pageAtURL:url pageSize:_resultsLimit zone:[schema nameSaidOfZone:zoneID] error:&failure] : nil;
   if (!page) {
     if (completion) completion(nil, failure);
     return;

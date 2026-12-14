@@ -31,13 +31,31 @@ NS_ASSUME_NONNULL_BEGIN
 // The type of that name; nil when the service serves no such entity, or
 // one whose rows are not records (their key is not one text).
 - (nullable FCLRecordType *)typeNamed:(NSString *)recordType;
-// The zones its records are in: the two ways they are named.
+// The zones every database has: the default zone, and the same records
+// as Core Data's mirror names them.
 @property (nonatomic, readonly) NSArray<FCLRecordZone *> *zones;
-// The one of them an ID names; nil: no such zone.
+// The one of them an ID names; nil: not one of those.
 - (nullable FCLRecordZone *)zoneWithID:(FCLRecordZoneID *)zoneID;
+// The type the service keeps its users' own record zones as: a row a
+// zone, its field "name" the zone's. nil: it keeps none. (No record type:
+// -typeNamed: has it not.)
+@property (nonatomic, readonly, nullable) FCLRecordType *zoneType;
+// Whether an ID is of a zone a user may have made at this service: none
+// of the zones every database has, and the service keeps zones. Whether
+// the user did, the database says.
+- (BOOL)zoneMayBeUsersOwn:(FCLRecordZoneID *)zoneID;
+// Whether a zone names records as the type does: a zone a user made
+// names them as the default zone does, and has no CD_Note.
+- (BOOL)zoneWithID:(FCLRecordZoneID *)zoneID namesType:(FCLRecordType *)type;
+// A request, said to be about a zone: as the service is told of a zone a
+// user made (FCL-Zone); as it is, for the zones every database has.
+- (NSDictionary *)request:(NSDictionary *)request aboutZone:(FCLRecordZoneID *)zoneID;
+// What a request about the zone names it by; nil for the zones every
+// database has.
+- (nullable NSString *)nameSaidOfZone:(FCLRecordZoneID *)zoneID;
 // The types a record of no known type may be of, by the zone its ID is
 // in: each set's own type, named as that zone names them. nil: no such
-// zone.
+// zone, here or among those a user may have made.
 - (nullable NSArray<FCLRecordType *> *)typesInZone:(FCLRecordZoneID *)zoneID;
 @end
 

@@ -341,7 +341,12 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
 
 - (FCLServerChangeToken *)changesIn:(FCLDatabase *)database since:(FCLServerChangeToken *)token are:(NSArray<NSString *> **)told error:(NSError **)error
 {
-  FCLRecordZoneID *zoneID = [FCLRecordZone defaultRecordZone].zoneID;
+  return [self changesOfZone:[FCLRecordZone defaultRecordZone].zoneID in:database since:token are:told error:error];
+}
+
+- (FCLServerChangeToken *)changesOfZone:(FCLRecordZoneID *)zoneID in:(FCLDatabase *)database since:(FCLServerChangeToken *)token
+                                    are:(NSArray<NSString *> **)told error:(NSError **)error
+{
   FCLFetchRecordZoneChangesConfiguration *configuration = [[FCLFetchRecordZoneChangesConfiguration alloc] init];
   configuration.previousServerChangeToken = token;
   FCLFetchRecordZoneChangesOperation *operation = [[FCLFetchRecordZoneChangesOperation alloc] initWithRecordZoneIDs:@[ zoneID ]
@@ -365,6 +370,176 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
   if (told) *told = [titles arrayByAddingObjectsFromArray:gone];
   if (error) *error = failure;
   return next;
+}
+
+#pragma mark Records
+
+// A user's container with no device: its databases, reached as that user.
+- (FCLContainer *)cloudOfUser:(NSString *)user
+{
+  return [self cloudOfUser:user named:@"records"];
+}
+
+// The same, as another run of the app would have it: a container reads
+// what its service keeps once.
+- (FCLContainer *)cloudOfUser:(NSString *)user named:(NSString *)name
+{
+  return [self cloudOfUser:user groups:nil tenant:nil named:name];
+}
+
+- (FCLContainer *)cloudOfUser:(NSString *)user groups:(NSString *)groups tenant:(NSString *)tenant named:(NSString *)name
+{
+  FCLContainer *cloud = [FCLContainer containerWithIdentifier:[NSString stringWithFormat:@"iCloud.test.%@.%@.%@", self.run, name, user]];
+  if (!cloud.transport) {
+    cloud.secrets = [[FCLTestSecrets alloc] init];
+    cloud.transport = [[FCLTestUserTransport alloc] initWithUser:user groups:groups];
+    cloud.accountName = user;
+    cloud.serviceRoot = tenant ? [NSURL URLWithString:[tenant stringByAppendingString:@"/"] relativeToURL:[self serviceRoot]].absoluteURL
+                               : [self serviceRoot];
+  }
+  return cloud;
+}
+
+- (NSError *)save:(FCLRecord *)record in:(FCLDatabase *)database
+{
+  __block NSError *failure = nil;
+  __block BOOL told = NO;
+  [database saveRecord:record completionHandler:^(FCLRecord *saved, NSError *error) {
+    failure = error;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return told; }]);
+  return failure;
+}
+
+- (FCLRecord *)recordWithID:(FCLRecordID *)recordID in:(FCLDatabase *)database
+{
+  __block FCLRecord *read = nil;
+  __block BOOL told = NO;
+  [database fetchRecordWithID:recordID completionHandler:^(FCLRecord *record, NSError *error) {
+    read = record;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return told; }]);
+  return read;
+}
+
+- (NSError *)deleteRecordWithID:(FCLRecordID *)recordID in:(FCLDatabase *)database
+{
+  __block NSError *failure = nil;
+  __block BOOL told = NO;
+  [database deleteRecordWithID:recordID completionHandler:^(FCLRecordID *deleted, NSError *error) {
+    failure = error;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return told; }]);
+  return failure;
+}
+
+- (FCLRecord *)noteTitled:(NSString *)title savedIn:(FCLDatabase *)database
+{
+  FCLRecord *note = [[FCLRecord alloc] initWithRecordType:@"Note"];
+  note[@"title"] = title;
+  NSError *error = [self save:note in:database];
+  XCTAssertNil(error, @"%@: %@", title, error);
+  return note;
+}
+
+#pragma mark Zones
+
+- (FCLRecordZoneID *)zoneIDNamed:(NSString *)name
+{
+  return [[FCLRecordZoneID alloc] initWithZoneName:name ownerName:FCLCurrentUserDefaultName];
+}
+
+- (NSError *)saveZoneNamed:(NSString *)name in:(FCLDatabase *)database
+{
+  __block NSError *failure = nil;
+  __block BOOL told = NO;
+  [database saveRecordZone:[[FCLRecordZone alloc] initWithZoneName:name] completionHandler:^(FCLRecordZone *saved, NSError *error) {
+    XCTAssertTrue(error || [saved.zoneID.zoneName isEqualToString:name]);
+    failure = error;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return told; }]);
+  return failure;
+}
+
+- (NSError *)deleteZoneNamed:(NSString *)name in:(FCLDatabase *)database
+{
+  __block NSError *failure = nil;
+  __block BOOL told = NO;
+  [database deleteRecordZoneWithID:[self zoneIDNamed:name] completionHandler:^(FCLRecordZoneID *deleted, NSError *error) {
+    failure = error;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return told; }]);
+  return failure;
+}
+
+// The names of a database's zones, as it lists them.
+- (NSArray<NSString *> *)zoneNamesIn:(FCLDatabase *)database
+{
+  __block NSArray<FCLRecordZone *> *zones = nil;
+  __block NSError *failure = nil;
+  __block BOOL told = NO;
+  [database fetchAllRecordZonesWithCompletionHandler:^(NSArray<FCLRecordZone *> *all, NSError *error) {
+    zones = all;
+    failure = error;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return told; }]);
+  XCTAssertNil(failure, @"%@", failure);
+  NSMutableArray<NSString *> *names = [NSMutableArray array];
+  for (FCLRecordZone *zone in zones) [names addObject:zone.zoneID.zoneName];
+  return names;
+}
+
+// The titles of a zone's notes, sorted; nil, and why.
+- (NSArray<NSString *> *)titlesInZone:(NSString *)name of:(FCLDatabase *)database error:(NSError **)error
+{
+  FCLQuery *query = [[FCLQuery alloc] initWithRecordType:@"Note" predicate:[NSPredicate predicateWithValue:YES]];
+  query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"title" ascending:YES] ];
+  __block NSArray<FCLRecord *> *found = nil;
+  __block NSError *failure = nil;
+  __block BOOL told = NO;
+  [database performQuery:query inZoneWithID:[self zoneIDNamed:name] completionHandler:^(NSArray<FCLRecord *> *results, NSError *queryError) {
+    found = results;
+    failure = queryError;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return told; }]);
+  if (error) *error = failure;
+  if (!found) return nil;
+  NSMutableArray<NSString *> *titles = [NSMutableArray array];
+  for (FCLRecord *record in found) {
+    XCTAssertEqualObjects(record.recordID.zoneID.zoneName, name);
+    [titles addObject:record[@"title"] ?: @""];
+  }
+  return titles;
+}
+
+- (NSArray<NSString *> *)titlesInZone:(NSString *)name of:(FCLDatabase *)database
+{
+  NSError *error = nil;
+  NSArray<NSString *> *titles = [self titlesInZone:name of:database error:&error];
+  XCTAssertNotNil(titles, @"%@: %@", name, error);
+  return titles;
+}
+
+- (FCLRecord *)noteTitled:(NSString *)title inZone:(NSString *)name
+{
+  FCLRecord *note = [[FCLRecord alloc] initWithRecordType:@"Note" zoneID:[self zoneIDNamed:name]];
+  note[@"title"] = title;
+  return note;
+}
+
+- (FCLRecord *)noteTitled:(NSString *)title inZone:(NSString *)name savedIn:(FCLDatabase *)database
+{
+  FCLRecord *note = [self noteTitled:title inZone:name];
+  NSError *error = [self save:note in:database];
+  XCTAssertNil(error, @"%@ in %@: %@", title, name, error);
+  return note;
 }
 
 @end

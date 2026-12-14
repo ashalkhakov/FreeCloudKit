@@ -1,0 +1,176 @@
+// Copyright (C) 2026 FreeCloudKit contributors
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+#import "FCLRecordSchema.h"
+
+@implementation FCLModifyRecordZonesOperation
+
+- (instancetype)init
+{
+  return [super init];
+}
+
+- (instancetype)initWithRecordZonesToSave:(NSArray<FCLRecordZone *> *)recordZonesToSave recordZoneIDsToDelete:(NSArray<FCLRecordZoneID *> *)recordZoneIDsToDelete
+{
+  self = [super init];
+  if (!self) return nil;
+  _recordZonesToSave = [recordZonesToSave copy];
+  _recordZoneIDsToDelete = [recordZoneIDsToDelete copy];
+  return self;
+}
+
+// Why the database keeps no zones of its user's.
+- (NSError *)errorOfNoZonesKept
+{
+  NSString *why = self.database.databaseScope == FCLDatabaseScopePrivate
+                      ? @"This database's server keeps no record zones: its stores were made before it did."
+                      : @"Only a private database has record zones of its user's.";
+  return [NSError fcl_errorWithCode:FCLErrorServerRejectedRequest message:why];
+}
+
+- (void)main
+{
+  void (^completion)(NSArray<FCLRecordZone *> *, NSArray<FCLRecordZoneID *> *, NSError *) = _modifyRecordZonesCompletionBlock;
+  NSArray<FCLRecordZone *> *saves = _recordZonesToSave ?: @[];
+  NSArray<FCLRecordZoneID *> *deletes = _recordZoneIDsToDelete ?: @[];
+  FCLDatabase *database = self.database;
+  NSError *failure = nil;
+  FCLRecordSchema *schema = [self schema:&failure];
+  FCLRecordType *type = schema.zoneType;
+  // What the user has, asked only when a zone here may be one of them.
+  BOOL asks = NO;
+  for (FCLRecordZone *zone in saves) asks = asks || [schema zoneMayBeUsersOwn:zone.zoneID];
+  for (FCLRecordZoneID *zoneID in deletes) asks = asks || [schema zoneMayBeUsersOwn:zoneID];
+  NSDictionary<NSString *, FCLRecord *> *made = !schema ? nil : asks ? [database zonesMade:&failure] : @{};
+  if (!made) {
+    if (completion) completion(nil, nil, failure);
+    return;
+  }
+
+  NSMutableDictionary<FCLRecordZoneID *, NSError *> *errors = [NSMutableDictionary dictionary];
+  NSMutableArray<NSDictionary *> *requests = [NSMutableArray array];
+  NSMutableArray<FCLRecordZoneID *> *subjects = [NSMutableArray array];
+  for (FCLRecordZone *zone in saves) {
+    FCLRecordZoneID *zoneID = zone.zoneID;
+    if ([schema zoneWithID:zoneID] || made[zoneID.zoneName] || errors[zoneID] || [subjects containsObject:zoneID]) continue;
+    if (!type) {
+      errors[zoneID] = [self errorOfNoZonesKept];
+      continue;
+    }
+    if (!zoneID.zoneName.fcl_isRecordZoneName) {
+      errors[zoneID] = [NSError fcl_errorOfInvalidArguments:@"A zone's name is ASCII with no spaces, 255 characters at most, and does not begin with _."];
+      continue;
+    }
+    FCLRecord *kept = [[FCLRecord alloc] initWithRecordType:type.name];
+    kept[FCLZoneNameAttribute] = zoneID.zoneName;
+    NSError *each = nil;
+    NSDictionary *request = [type requestSaving:kept policy:FCLRecordSaveIfServerRecordUnchanged error:&each];
+    if (!request) {
+      errors[zoneID] = each;
+      continue;
+    }
+    [requests addObject:request];
+    [subjects addObject:zoneID];
+  }
+  NSUInteger saving = requests.count;
+  for (FCLRecordZoneID *zoneID in deletes) {
+    if (errors[zoneID] || [subjects containsObject:zoneID]) continue;
+    NSError *each = nil;
+    FCLRecord *kept = made[zoneID.zoneName];
+    NSDictionary *request = nil;
+    if ([schema zoneWithID:zoneID]) each = [NSError fcl_errorOfInvalidArguments:@"The zone %@ is the database's own, and is not deleted.", zoneID.zoneName];
+    else if (!kept) each = [NSError fcl_errorOfNoZone:zoneID];
+    else request = [type requestDeletingName:kept.recordID.recordName error:&each];
+    if (!request) {
+      errors[zoneID] = each;
+      continue;
+    }
+    [requests addObject:request];
+    [subjects addObject:zoneID];
+  }
+  NSArray<FCLAnswer *> *answers = requests.count ? [database answersTo:requests together:NO error:&failure] : @[];
+  if (!answers) {
+    if (completion) completion(nil, nil, failure);
+    return;
+  }
+  for (NSUInteger i = 0; i < answers.count; i++) {
+    FCLAnswer *answer = answers[i];
+    // Made by another of the user's devices meanwhile (409), or deleted
+    // by one (404): as asked, all the same.
+    BOOL done = answer.wasTaken || (i < saving ? answer.status == 409 : answer.status == 404);
+    if (!done) errors[subjects[i]] = answer.error ?: [NSError fcl_errorWithCode:FCLErrorInternalError message:@"The service did not answer for the zone."];
+  }
+
+  NSMutableArray<FCLRecordZone *> *saved = [NSMutableArray array];
+  NSMutableArray<FCLRecordZoneID *> *deleted = [NSMutableArray array];
+  for (FCLRecordZone *zone in saves) {
+    NSError *each = errors[zone.zoneID];
+    FCLRecordZone *asSaved = each ? nil : [[FCLRecordZone alloc] initWithZoneID:zone.zoneID];
+    if (asSaved) [saved addObject:asSaved];
+    if (_perRecordZoneSaveBlock) _perRecordZoneSaveBlock(zone.zoneID, asSaved, each);
+  }
+  for (FCLRecordZoneID *zoneID in deletes) {
+    NSError *each = errors[zoneID];
+    if (!each) [deleted addObject:zoneID];
+    if (_perRecordZoneDeleteBlock) _perRecordZoneDeleteBlock(zoneID, each);
+  }
+  if (completion) completion(saved, deleted, [NSError fcl_errorOfZones:errors]);
+}
+
+@end
+
+#pragma mark -
+
+@implementation FCLFetchRecordZonesOperation
+
++ (instancetype)fetchAllRecordZonesOperation
+{
+  return [[self alloc] init];
+}
+
+- (instancetype)init
+{
+  return [super init];
+}
+
+- (instancetype)initWithRecordZoneIDs:(NSArray<FCLRecordZoneID *> *)zoneIDs
+{
+  self = [super init];
+  if (!self) return nil;
+  _recordZoneIDs = [zoneIDs copy];
+  return self;
+}
+
+- (void)main
+{
+  void (^completion)(NSDictionary<FCLRecordZoneID *, FCLRecordZone *> *, NSError *) = _fetchRecordZonesCompletionBlock;
+  NSError *failure = nil;
+  FCLRecordSchema *schema = [self schema:&failure];
+  BOOL asks = !_recordZoneIDs;
+  for (FCLRecordZoneID *zoneID in _recordZoneIDs) asks = asks || [schema zoneMayBeUsersOwn:zoneID];
+  NSDictionary<NSString *, FCLRecord *> *made = !schema ? nil : asks ? [self.database zonesMade:&failure] : @{};
+  if (!made) {
+    if (completion) completion(nil, failure);
+    return;
+  }
+  NSMutableArray<FCLRecordZoneID *> *zoneIDs = [NSMutableArray array];
+  if (_recordZoneIDs) {
+    for (FCLRecordZoneID *zoneID in _recordZoneIDs) if (![zoneIDs containsObject:zoneID]) [zoneIDs addObject:zoneID];
+  } else {
+    for (FCLRecordZone *zone in schema.zones) [zoneIDs addObject:zone.zoneID];
+    for (NSString *name in [made.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+      [zoneIDs addObject:[[FCLRecordZoneID alloc] initWithZoneName:name ownerName:FCLCurrentUserDefaultName]];
+    }
+  }
+  NSMutableDictionary<FCLRecordZoneID *, FCLRecordZone *> *zones = [NSMutableDictionary dictionary];
+  NSMutableDictionary<FCLRecordZoneID *, NSError *> *errors = [NSMutableDictionary dictionary];
+  for (FCLRecordZoneID *zoneID in zoneIDs) {
+    FCLRecordZone *zone = [schema zoneWithID:zoneID] ?: (made[zoneID.zoneName] ? [[FCLRecordZone alloc] initWithZoneID:zoneID] : nil);
+    if (zone) zones[zoneID] = zone;
+    else errors[zoneID] = [NSError fcl_errorOfNoZone:zoneID];
+    if (_perRecordZoneCompletionBlock) _perRecordZoneCompletionBlock(zoneID, zone, errors[zoneID]);
+  }
+  if (completion) completion(zones, [NSError fcl_errorOfZones:errors]);
+}
+
+@end

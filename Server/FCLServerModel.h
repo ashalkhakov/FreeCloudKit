@@ -35,6 +35,9 @@
 //
 //   1   the owner
 //   2   and the dates, the creator and modifier, the zone
+//   3   and, in the private database, the record zones each user made:
+//       an entity of the server's own (FCLRecordZone; FCLModel.h has the
+//       names), a row a zone, owned as any other row is
 
 #pragma once
 
@@ -56,10 +59,21 @@ FOUNDATION_EXPORT const NSUInteger FCLServerModelGeneration;
 - (void)fcl_prepareForServerDatabaseScope:(FCLDatabaseScope)scope generation:(NSUInteger)generation;
 @end
 
+@interface NSManagedObjectModel (FCLRecordZones)
+// The entity whose rows are the record zones users made; nil: the
+// database keeps none (a public one, or a store of an older generation).
+@property (nonatomic, readonly, nullable) NSEntityDescription *fcl_zoneEntity;
+@end
+
 @interface NSEntityDescription (FCLServerModel)
 // Where its rows keep whose they are: its root's owner attribute. nil: its
 // rows are everyone's.
 - (nullable NSAttributeDescription *)fcl_ownerAttribute;
+// Whether its rows are record zones, not records.
+@property (nonatomic, readonly) BOOL fcl_isOfRecordZones;
+// Whether its rows are records each in a zone: they keep which, and are
+// not zones themselves.
+@property (nonatomic, readonly) BOOL fcl_keepsRowsInZones;
 @end
 
 // A row of a database about who made and changed it. Of an entity that

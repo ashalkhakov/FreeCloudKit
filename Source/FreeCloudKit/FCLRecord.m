@@ -168,6 +168,11 @@ static NSSet<Class> *FCLFieldClasses(void)
   return [self initWithRecordType:recordType recordID:[[FCLRecordID alloc] initWithRecordName:[NSUUID UUID].UUIDString]];
 }
 
+- (instancetype)initWithRecordType:(NSString *)recordType zoneID:(FCLRecordZoneID *)zoneID
+{
+  return [self initWithRecordType:recordType recordID:[[FCLRecordID alloc] initWithRecordName:[NSUUID UUID].UUIDString zoneID:zoneID]];
+}
+
 - (instancetype)initWithRecordType:(NSString *)recordType recordID:(FCLRecordID *)recordID
 {
   self = [super init];

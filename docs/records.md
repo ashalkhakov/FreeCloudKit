@@ -35,10 +35,10 @@ query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"title" asce
 | `CKFetchRecordsOperation` | `recordIDs`, `desiredKeys`, per-record and completion blocks |
 | `CKModifyRecordsOperation` | `savePolicy`, `atomic`, per-record save and delete blocks, completion block |
 | `CKQueryOperation` | `resultsLimit`, `desiredKeys`, `zoneID`, cursors |
-| `CKRecord`, `CKRecordID`, `CKRecordZoneID`, `CKReference` | `NSSecureCoding`, `encodeSystemFieldsWithCoder:`, `changedKeys` |
+| `CKRecord`, `CKRecordID`, `CKRecordZoneID`, `CKReference` | `NSSecureCoding`, `encodeSystemFieldsWithCoder:`, `changedKeys`, `initWithRecordType:zoneID:` |
 | `CKQuery`, `CKQueryCursor` | Both support `NSSecureCoding` |
 | `CKFetchRecordZoneChangesOperation`, `CKFetchDatabaseChangesOperation`, `CKServerChangeToken` | What changed since a token, see [Fetching changes](#fetching-changes) |
-| `CKRecordZone`, `fetchAllRecordZonesWithCompletionHandler:`, `fetchRecordZoneWithID:` | Two fixed zones, see below |
+| `CKRecordZone`, `CKModifyRecordZonesOperation`, `CKFetchRecordZonesOperation`, `saveRecordZone:`, `deleteRecordZoneWithID:`, `fetchAllRecordZonesWithCompletionHandler:`, `fetchRecordZoneWithID:` | Two zones every database has, and in the private database the zones the user creates, see [Zones](#zones) |
 
 Completion blocks run on a background queue, as CloudKit's do.
 
@@ -80,7 +80,7 @@ field it does not have, or a value of the wrong class, fails with
 
 ### Two zones, two namings
 
-Every database has exactly two zones. They hold the same rows under
+Every database has two zones of its own. They hold the same rows under
 different names:
 
 | Zone | Record type | Fields | To-one field |
@@ -91,7 +91,11 @@ different names:
 The second naming is the one Apple's `NSPersistentCloudKitContainer` uses
 in CloudKit. It is there for source that reads the container's records
 directly, such as code that calls `recordIDForManagedObjectID:` and fetches
-the result. Any other zone fails with `CKErrorZoneNotFound`.
+the result.
+
+A private database also has the zones its user created
+([Zones](#zones)). A zone the database does not have fails with
+`CKErrorZoneNotFound`.
 
 ## Saving
 
@@ -148,6 +152,43 @@ A `CKQuery` can be archived with `NSKeyedArchiver`, its predicate
 included, as long as the predicate compares fields with strings, numbers,
 dates, data, record IDs, references, or lists of those.
 
+## Zones
+
+In the private database a user can create zones. Each zone has its own
+records, queried and fetched for changes separately from every other
+zone.
+
+```objc
+CKRecordZone *trips = [[CKRecordZone alloc] initWithZoneName:@"Trips"];
+[database saveRecordZone:trips completionHandler:^(CKRecordZone *zone, NSError *error) {
+  CKRecord *paris = [[CKRecord alloc] initWithRecordType:@"Note" zoneID:zone.zoneID];
+  paris[@"title"] = @"Paris";
+  [database saveRecord:paris completionHandler:^(CKRecord *saved, NSError *error) { ... }];
+}];
+```
+
+- Record types and fields in a zone you created are named as in the
+  default zone (`Note`, `title`). All zones share the server's model.
+- A record stays in the zone it was created in. Its name is unique within
+  that zone: two zones can each have a record named `paris`.
+- A reference points to a record in the same zone. Saving a reference to
+  a record of another zone fails.
+- Deleting a zone deletes its records.
+- Saving a zone that already exists succeeds and changes nothing.
+- `fetchAllRecordZonesWithCompletionHandler:` returns the default zone,
+  the Core Data zone, then the user's zones sorted by name.
+- Every zone has the capabilities `CKRecordZoneCapabilityAtomic` and
+  `CKRecordZoneCapabilityFetchChanges`.
+- Each user has their own zones. Two users can each have a zone named
+  `Trips`; neither sees the other's.
+
+Errors: `CKErrorZoneNotFound` for a zone the database does not have
+(when saving, fetching, querying or fetching changes),
+`CKErrorInvalidArguments` when deleting one of the two zones every
+database has or creating a zone with a name that is not allowed (see
+the differences below), and `CKErrorServerRejectedRequest` when creating
+a zone in the public database.
+
 ## Fetching changes
 
 To keep a local copy up to date without reading everything again, ask
@@ -173,8 +214,10 @@ changes.recordZoneFetchCompletionBlock = ^(CKRecordZoneID *zoneID, CKServerChang
   default) the operation reads every page and calls
   `recordZoneChangeTokensUpdatedBlock` with a token after each one. With
   `NO` it reads one page of each record type and sets `moreComing`.
-- `CKFetchDatabaseChangesOperation` says whether anything in the database
-  changed since its own token, by reporting the default zone as changed.
+- `CKFetchDatabaseChangesOperation` reports each zone that had a change
+  since its own token (`recordZoneWithIDChangedBlock`), and each zone
+  deleted since (`recordZoneWithIDWasDeletedBlock`). With no token it
+  reports every zone. A new, empty zone is reported as changed.
 - A token can expire: when the server is set to delete old history
   (`HistoryRetention`,
   [server.md](server.md#history-and-a-new-version-of-the-model)) and the
@@ -217,8 +260,21 @@ changes.recordZoneFetchCompletionBlock = ^(CKRecordZoneID *zoneID, CKServerChang
 - **A record ID made from a name alone is searched for in every record
   type.** That is one batched request covering all types. IDs taken from records
   you fetched or created already know their type.
-- **Change tokens work in the default zone** and in the public database.
-  CloudKit offers them in custom zones of the private database only.
+- **Change tokens work in every zone**, including the default zone and
+  the public database. CloudKit offers them in custom zones of the
+  private database only.
+- **Zones exist in the private database of `fcl-serve` only.** The public
+  database has just its two zones, and so does another OData service.
+- **Synced devices see the default zone only.** A store mirrored by
+  `NSPersistentCloudKitContainer` sends and receives the default zone's
+  records. Records in a zone you created are reached through `CKDatabase`.
+- **A zone's name** is ASCII without spaces, at most 255 characters, and
+  does not start with `_`.
+- **An atomic save covers all its records**, also when they are in
+  different zones. CloudKit's is atomic per zone.
+- **`recordZoneWithIDWasPurgedBlock` and
+  `recordZoneWithIDWasDeletedDueToUserEncryptedDataResetBlock` are never
+  called.**
 - **A deleted record is reported with the type of its entity set**: for a
   model where `Car` inherits from `Vehicle`, a deleted car is reported as
   a `Vehicle`. The server no longer knows more about it.
@@ -228,8 +284,8 @@ changes.recordZoneFetchCompletionBlock = ^(CKRecordZoneID *zoneID, CKServerChang
   on `CKAccountChangedNotification`, as with CloudKit.
 - **A token keeps the `desiredKeys` it was started with.** To get other
   fields, fetch with no token.
-- **`CKFetchDatabaseChangesOperation` reports the default zone only.** The
-  Core Data zone is another naming of the same records
+- **`CKFetchDatabaseChangesOperation` never reports the Core Data zone.**
+  It is another naming of the default zone's records
   ([Two zones, two namings](#two-zones-two-namings)); its changes can be
   fetched with a token of its own.
 - **Do not save a record from `recordForManagedObjectID:`.** Its change
@@ -240,5 +296,4 @@ changes.recordZoneFetchCompletionBlock = ^(CKRecordZoneID *zoneID, CKServerChang
   If a device changed the same object, the later change wins.
 
 Not implemented: subscriptions and notifications (`CKQuerySubscription`),
-`CKAsset`, `CKShare` and the shared database, creating or deleting zones,
-and user discovery.
+`CKAsset`, `CKShare` and the shared database, and user discovery.

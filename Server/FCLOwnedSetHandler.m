@@ -12,6 +12,12 @@
   return self.principal.subject;
 }
 
+- (NSString *)fcl_zone
+{
+  NSString *named = [[self valueForHeader:FCLZoneHeader] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+  return named.length ? named : nil;
+}
+
 @end
 
 @implementation FCLSetHandler
@@ -87,15 +93,29 @@
   for (NSString *set in service.entitySets) {
     NSEntityDescription *entity = [service handlerForEntitySet:set].entity;
     if (!entity || ![entity fcl_ownerAttribute]) continue;
-    [service setHandler:[[self alloc] initWithEntity:entity] forEntitySet:set];
+    Class kind = entity.fcl_isOfRecordZones ? [FCLZoneSetHandler class] : self;
+    [service setHandler:[[kind alloc] initWithEntity:entity] forEntitySet:set];
   }
+}
+
+// The rows that have that value under that name (or none, for nil).
+static NSPredicate *FCLRowsWhose(NSString *attribute, NSString *value)
+{
+  return [NSComparisonPredicate predicateWithLeftExpression:[NSExpression expressionForKeyPath:attribute]
+                                            rightExpression:[NSExpression expressionForConstantValue:value]
+                                                   modifier:NSDirectPredicateModifier
+                                                       type:NSEqualToPredicateOperatorType
+                                                    options:0];
 }
 
 - (NSPredicate *)predicateForVisibleObjectsInRequest:(ODataRequest *)request
 {
+  NSMutableArray<NSPredicate *> *all = [NSMutableArray array];
   NSPredicate *theirs = [super predicateForVisibleObjectsInRequest:request];
-  NSPredicate *own = [NSPredicate predicateWithFormat:@"%K == %@", FCLOwnerAttribute, [request fcl_owner]];
-  return theirs ? [NSCompoundPredicate andPredicateWithSubpredicates:@[ theirs, own ]] : own;
+  if (theirs) [all addObject:theirs];
+  [all addObject:FCLRowsWhose(FCLOwnerAttribute, [request fcl_owner])];
+  if (self.entity.fcl_keepsRowsInZones) [all addObject:FCLRowsWhose(FCLZoneAttribute, [request fcl_zone])];
+  return all.count == 1 ? all.firstObject : [NSCompoundPredicate andPredicateWithSubpredicates:all];
 }
 
 // (What the caller may see has no version of its own by who they are: a
@@ -104,11 +124,101 @@
 // without its being told goes on from where it was, and reads no set
 // whole again as someone who has none of its rows.)
 
+// Whether the request's owner has a zone of that name.
+- (BOOL)request:(ODataRequest *)request hasZoneNamed:(NSString *)name
+{
+  NSEntityDescription *zones = [self.entity.managedObjectModel fcl_zoneEntity];
+  if (!zones) return NO;
+  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:zones.name];
+  fetch.predicate = [NSCompoundPredicate andPredicateWithSubpredicates:@[ FCLRowsWhose(FCLOwnerAttribute, [request fcl_owner]),
+                                                                          FCLRowsWhose(FCLZoneNameAttribute, name) ]];
+  fetch.fetchLimit = 1;
+  return [request.context countForFetchRequest:fetch error:NULL] == 1;
+}
+
 - (NSManagedObject *)insertObjectWithValues:(NSDictionary<NSString *, id> *)values request:(ODataRequest *)request reply:(ODataReply *)reply
 {
+  // In the zone the request is about, whatever it sent of one: a zone
+  // its owner has.
+  NSString *zone = self.entity.fcl_keepsRowsInZones ? [request fcl_zone] : nil;
+  if (zone && ![self request:request hasZoneNamed:zone]) {
+    [reply failWithError:ODataServiceError(400, [NSString stringWithFormat:@"There is no record zone %@ to make a record in.", zone])];
+    return nil;
+  }
   NSManagedObject *made = [super insertObjectWithValues:values request:request reply:reply];
   [made setValue:[request fcl_owner] forKey:FCLOwnerAttribute];
+  if (made && self.entity.fcl_keepsRowsInZones) [made setValue:zone forKey:FCLZoneAttribute];
   return made;
+}
+
+// What a deleted row's history kept under a name; nil for none.
+static NSString *FCLKept(NSDictionary *values, NSString *name)
+{
+  id kept = [values isKindOfClass:[NSDictionary class]] ? values[name] : nil;
+  return [kept isKindOfClass:[NSString class]] && [kept length] ? kept : nil;
+}
+
+// A deletion is told to those who could see the row: its owner, asking of
+// the zone it was in. (By what its history kept of it; a row of no owner,
+// or of no zone, has nothing kept there.)
+- (ODataChanges *)changesSince:(NSString *)token request:(ODataRequest *)request reply:(ODataReply *)reply
+{
+  ODataChanges *all = [super changesSince:token request:request reply:reply];
+  if (!all) return nil;
+  NSString *owner = [request fcl_owner], *zone = self.entity.fcl_keepsRowsInZones ? [request fcl_zone] : nil;
+  ODataChanges *theirs = [ODataChanges changesWithToken:all.token];
+  for (NSManagedObjectID *objectID in all.changed) [theirs addChanged:objectID];
+  for (NSDictionary *deleted in all.deleted) {
+    NSString *whose = FCLKept(deleted[@"values"], FCLOwnerAttribute), *where = FCLKept(deleted[@"values"], FCLZoneAttribute);
+    if ((whose != owner && ![whose isEqualToString:owner]) || (where != zone && ![where isEqualToString:zone])) continue;
+    [theirs addDeletedEntity:deleted[@"entity"] keyValues:deleted[@"values"]];
+  }
+  return theirs;
+}
+
+@end
+
+@implementation FCLZoneSetHandler
+
+- (NSManagedObject *)insertObjectWithValues:(NSDictionary<NSString *, id> *)values request:(ODataRequest *)request reply:(ODataReply *)reply
+{
+  id name = values[FCLZoneNameAttribute];
+  if (![name isKindOfClass:[NSString class]] || ![name fcl_isRecordZoneName]) {
+    [reply failWithError:ODataServiceError(400, @"A record zone has a name: ASCII with no spaces, 255 characters at most, not beginning with _.")];
+    return nil;
+  }
+  if ([self request:request hasZoneNamed:name]) {
+    [reply failWithError:ODataServiceError(409, [NSString stringWithFormat:@"There is a record zone %@ already.", name])];
+    return nil;
+  }
+  return [super insertObjectWithValues:values request:request reply:reply];
+}
+
+// The zone's records go with it: each deleted as its own set deletes one.
+- (void)deleteObject:(NSManagedObject *)object request:(ODataRequest *)request reply:(ODataReply *)reply
+{
+  NSString *name = [object valueForKey:FCLZoneNameAttribute];
+  ODataService *service = self.service;
+  for (NSString *set in name.length ? service.entitySets : @[]) {
+    ODataEntitySetHandler *handler = [service handlerForEntitySet:set];
+    NSEntityDescription *entity = handler.entity;
+    if (!entity || entity.superentity || !entity.fcl_keepsRowsInZones || ![entity fcl_ownerAttribute]) continue;
+    NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:entity.name];
+    fetch.predicate = [NSCompoundPredicate andPredicateWithSubpredicates:@[ FCLRowsWhose(FCLOwnerAttribute, [request fcl_owner]),
+                                                                            FCLRowsWhose(FCLZoneAttribute, name) ]];
+    NSError *error = nil;
+    NSArray<NSManagedObject *> *records = [request.context executeFetchRequest:fetch error:&error];
+    if (!records) {
+      [reply failWithError:error];
+      return;
+    }
+    for (NSManagedObject *record in records) {
+      // (One a deletion before it took with it, by the model's rule.)
+      if (record.isDeleted) continue;
+      [handler deleteObject:record request:request reply:reply];
+    }
+  }
+  [super deleteObject:object request:request reply:reply];
 }
 
 @end

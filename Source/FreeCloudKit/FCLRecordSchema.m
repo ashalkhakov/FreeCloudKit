@@ -92,25 +92,67 @@ static NSString * const FCLCoreDataEntityField = @"CD_entityName";
   }
 }
 
+// Whether an entity's rows are the users' record zones, not records.
+- (BOOL)entityIsOfZones:(NSEntityDescription *)entity
+{
+  NSEntityDescription *root = entity;
+  while (root.superentity) root = root.superentity;
+  return [root.name isEqualToString:FCLZoneEntityName];
+}
+
 - (FCLRecordType *)typeNamed:(NSString *)recordType
 {
   NSDictionary<NSString *, NSEntityDescription *> *entities = _model.entitiesByName;
   NSEntityDescription *entity = entities[recordType];
-  if (entity) return [self typeOfEntity:entity prefix:@""];
-  if ([recordType hasPrefix:FCLCoreDataPrefix]) {
+  NSString *prefix = @"";
+  if (!entity && [recordType hasPrefix:FCLCoreDataPrefix]) {
     entity = entities[[recordType substringFromIndex:FCLCoreDataPrefix.length]];
-    if (entity) return [self typeOfEntity:entity prefix:FCLCoreDataPrefix];
+    prefix = FCLCoreDataPrefix;
   }
-  return nil;
+  return entity && ![self entityIsOfZones:entity] ? [self typeOfEntity:entity prefix:prefix] : nil;
+}
+
+- (FCLRecordType *)zoneType
+{
+  NSEntityDescription *zones = _model.entitiesByName[FCLZoneEntityName];
+  return zones.attributesByName[FCLZoneNameAttribute] ? [self typeOfEntity:zones prefix:@""] : nil;
 }
 
 // How a zone names records: the prefix of its types and fields. nil for
-// what is no zone of the database's.
+// what is no zone of the database's, nor one a user may have made.
 - (NSString *)prefixOfZoneWithID:(FCLRecordZoneID *)zoneID
 {
   if ([zoneID.zoneName isEqualToString:FCLRecordZoneDefaultName]) return @"";
   if ([zoneID.zoneName isEqualToString:FCLCoreDataZoneName]) return FCLCoreDataPrefix;
-  return nil;
+  return [self zoneMayBeUsersOwn:zoneID] ? @"" : nil;
+}
+
+- (BOOL)zoneMayBeUsersOwn:(FCLRecordZoneID *)zoneID
+{
+  NSString *name = zoneID.zoneName;
+  if (!name.length || [name isEqualToString:FCLRecordZoneDefaultName] || [name isEqualToString:FCLCoreDataZoneName]) return NO;
+  return self.zoneType != nil;
+}
+
+- (BOOL)zoneWithID:(FCLRecordZoneID *)zoneID namesType:(FCLRecordType *)type
+{
+  return ![self zoneMayBeUsersOwn:zoneID] || [type.zoneID.zoneName isEqualToString:FCLRecordZoneDefaultName];
+}
+
+- (NSString *)nameSaidOfZone:(FCLRecordZoneID *)zoneID
+{
+  return [self zoneMayBeUsersOwn:zoneID] ? zoneID.zoneName : nil;
+}
+
+- (NSDictionary *)request:(NSDictionary *)request aboutZone:(FCLRecordZoneID *)zoneID
+{
+  NSString *said = [self nameSaidOfZone:zoneID];
+  if (!said) return request;
+  NSMutableDictionary *about = [request mutableCopy];
+  NSMutableDictionary *headers = [request[@"headers"] mutableCopy] ?: [NSMutableDictionary dictionary];
+  headers[FCLZoneHeader.lowercaseString] = said;
+  about[@"headers"] = headers;
+  return about;
 }
 
 - (NSArray<FCLRecordZone *> *)zones
@@ -120,7 +162,8 @@ static NSString * const FCLCoreDataEntityField = @"CD_entityName";
 
 - (FCLRecordZone *)zoneWithID:(FCLRecordZoneID *)zoneID
 {
-  return [self prefixOfZoneWithID:zoneID] ? [[FCLRecordZone alloc] initWithZoneName:zoneID.zoneName] : nil;
+  for (FCLRecordZone *zone in self.zones) if ([zone.zoneID.zoneName isEqualToString:zoneID.zoneName]) return zone;
+  return nil;
 }
 
 - (NSArray<FCLRecordType *> *)typesInZone:(FCLRecordZoneID *)zoneID
@@ -130,7 +173,7 @@ static NSString * const FCLCoreDataEntityField = @"CD_entityName";
   NSMutableArray<FCLRecordType *> *types = [NSMutableArray array];
   NSArray<NSEntityDescription *> *entities = [_model.entities sortedArrayUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES] ]];
   for (NSEntityDescription *entity in entities) {
-    if (entity.superentity) continue;
+    if (entity.superentity || [self entityIsOfZones:entity]) continue;
     FCLRecordType *type = [self typeOfEntity:entity prefix:prefix];
     if (type) [types addObject:type];
   }

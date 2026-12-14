@@ -50,6 +50,7 @@ FreeCloudKit_OBJC_FILES = \
 	Source/FreeCloudKit/FCLDatabase.m \
 	Source/FreeCloudKit/FCLOperation.m \
 	Source/FreeCloudKit/FCLChanges.m \
+	Source/FreeCloudKit/FCLZones.m \
 	Source/FreeCloudKit/FCLContainer.m \
 	Source/FreeCloudKit/FCLModel.m \
 	Source/FreeCloudKit/FCLStoreMigration.m \
@@ -69,6 +70,7 @@ FreeCloudKit_HEADER_FILES = \
 	FCLQuery.h \
 	FCLOperation.h \
 	FCLChanges.h \
+	FCLZones.h \
 	FCLModel.h \
 	FCLPersistentCloudKitContainer.h
 

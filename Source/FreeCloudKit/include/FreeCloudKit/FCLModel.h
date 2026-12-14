@@ -38,6 +38,11 @@
 //   fclCreator           String, who made it: the subject of who asked
 //   fclModifier          String, who last changed it
 //   fclZone              String, the record zone it is in; none: the default zone
+//
+// and, in a private database, of each user the record zones they made:
+// an entity of its own (FCLRecordZone), a row for each zone, its name the
+// zone's. A request says which zone it is about in a header (FCL-Zone;
+// none: the default zone), and has that zone's rows and no others.
 
 #pragma once
 #import <FreeCloudKit/FCLDefines.h>
@@ -56,6 +61,11 @@ FCL_EXPORT NSString * const FCLModificationDateAttribute;   // @"fclModification
 FCL_EXPORT NSString * const FCLCreatorAttribute;            // @"fclCreator"
 FCL_EXPORT NSString * const FCLModifierAttribute;           // @"fclModifier"
 FCL_EXPORT NSString * const FCLZoneAttribute;               // @"fclZone"
+// The record zones a service keeps: the entity's name, where a row has
+// its zone's name, and the header a request names its zone in.
+FCL_EXPORT NSString * const FCLZoneEntityName;              // @"FCLRecordZone"
+FCL_EXPORT NSString * const FCLZoneNameAttribute;           // @"name"
+FCL_EXPORT NSString * const FCLZoneHeader;                  // @"FCL-Zone"
 
 @interface NSManagedObjectModel (FCLModel)
 // A model of the receiver's entities that is its caller's own, and can be
@@ -82,6 +92,13 @@ FCL_EXPORT NSString * const FCLZoneAttribute;               // @"fclZone"
 - (nullable NSAttributeDescription *)fcl_recordNameAttribute;
 // Its records' type at CloudKit, as Core Data names it: CD_<name>.
 - (NSString *)fcl_recordType;
+@end
+
+@interface NSString (FCLRecordZoneName)
+// Whether a user may name a record zone so: ASCII a header can carry, at
+// most 255 characters, not one of the names the database has already
+// (those that begin with "_", Core Data's mirror's).
+@property (nonatomic, readonly) BOOL fcl_isRecordZoneName;
 @end
 
 @interface NSManagedObject (FCLModel)

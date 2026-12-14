@@ -6,7 +6,7 @@
 #import <ODataKit/ODataPropertyMapper.h>
 
 NSString * const FCLOwnerAttribute = @"fclOwner";
-const NSUInteger FCLServerModelGeneration = 2;
+const NSUInteger FCLServerModelGeneration = 3;
 
 // An attribute the server alone writes, or one said once.
 static NSAttributeDescription *FCLRowFact(NSString *name, NSAttributeType type, NSString *said)
@@ -70,6 +70,22 @@ static NSAttributeDescription *FCLRowFact(NSString *name, NSAttributeType type, 
   }
 }
 
+// The entity of the record zones users make: a zone's name, said once
+// and kept in a deletion's history. Added before the model is made ready
+// as a container's, so it is keyed, owned and served as the app's own
+// entities are.
+- (void)fcl_addZoneEntity
+{
+  if (self.entitiesByName[FCLZoneEntityName]) return;
+  NSEntityDescription *zones = [[NSEntityDescription alloc] init];
+  zones.name = FCLZoneEntityName;
+  zones.managedObjectClassName = @"NSManagedObject";
+  NSAttributeDescription *name = FCLRowFact(FCLZoneNameAttribute, NSStringAttributeType, ODataUserInfoImmutable);
+  name.preservesValueInHistoryOnDeletion = YES;
+  zones.properties = @[ name ];
+  self.entities = [self.entities arrayByAddingObject:zones];
+}
+
 // Whether its entities have owners already.
 - (BOOL)fcl_hasOwners
 {
@@ -86,6 +102,7 @@ static NSAttributeDescription *FCLRowFact(NSString *name, NSAttributeType type, 
 
 - (void)fcl_prepareForServerDatabaseScope:(FCLDatabaseScope)scope generation:(NSUInteger)generation
 {
+  if (generation >= 3 && scope == FCLDatabaseScopePrivate) [self fcl_addZoneEntity];
   [self fcl_prepareForCloudKitInConfiguration:nil];
   // Before the bookkeeping's entities are there: the app's rows have
   // owners and their own dates, the bookkeeping's do not.
@@ -96,11 +113,31 @@ static NSAttributeDescription *FCLRowFact(NSString *name, NSAttributeType type, 
 
 @end
 
+@implementation NSManagedObjectModel (FCLRecordZones)
+
+- (NSEntityDescription *)fcl_zoneEntity
+{
+  NSEntityDescription *zones = self.entitiesByName[FCLZoneEntityName];
+  return zones.attributesByName[FCLZoneNameAttribute] && [zones fcl_ownerAttribute] ? zones : nil;
+}
+
+@end
+
 @implementation NSEntityDescription (FCLServerModel)
 
 - (NSAttributeDescription *)fcl_ownerAttribute
 {
   return [self fcl_rootEntity].attributesByName[FCLOwnerAttribute];
+}
+
+- (BOOL)fcl_isOfRecordZones
+{
+  return [[self fcl_rootEntity].name isEqualToString:FCLZoneEntityName];
+}
+
+- (BOOL)fcl_keepsRowsInZones
+{
+  return !self.fcl_isOfRecordZones && [self fcl_rootEntity].attributesByName[FCLZoneAttribute] != nil;
 }
 
 @end

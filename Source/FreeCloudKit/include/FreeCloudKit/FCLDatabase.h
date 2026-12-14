@@ -20,9 +20,11 @@
 //
 // Handlers and blocks are called on a thread of the database's own.
 //
-// There are two zones, which are two ways to name the same records
-// (FCLRecord.h): the default zone, where a record is of type Note, and
-// Core Data's, where it is of type CD_Note. Neither is made or deleted.
+// Every database has two zones, which are two ways to name the same
+// records (FCLRecord.h): the default zone, where a record is of type
+// Note, and Core Data's, where it is of type CD_Note. Neither is made or
+// deleted. A private database has besides the zones its user made
+// (FCLZones.h), each with records of its own.
 // A shared database there is none: its operations fail with
 // CKErrorBadDatabase.
 
@@ -49,7 +51,8 @@ typedef NS_OPTIONS(NSUInteger, FCLRecordZoneCapabilities) {
 @property (nonatomic, readonly, copy) FCLRecordZoneID *zoneID;
 // Atomic: records saved together are saved or refused together
 // (CKModifyRecordsOperation's atomic). Unlike CloudKit's default zone,
-// which is not, the default zone here is.
+// which is not, the default zone here is. FetchChanges: its changes are
+// told from a change token on (FCLChanges.h), the default zone's too.
 @property (nonatomic, readonly) FCLRecordZoneCapabilities capabilities;
 @end
 
@@ -73,9 +76,13 @@ typedef NS_OPTIONS(NSUInteger, FCLRecordZoneCapabilities) {
         inZoneWithID:(nullable FCLRecordZoneID *)zoneID
    completionHandler:(void (^)(NSArray<FCLRecord *> *_Nullable results, NSError *_Nullable error))completionHandler;
 
-// The two zones (above); CKErrorZoneNotFound for any other.
+// One zone each: an operation of one zone (FCLZones.h), its error the
+// zone's own. All of them: the two every database has, then those the
+// user made. CKErrorZoneNotFound for a zone the database has not.
 - (void)fetchAllRecordZonesWithCompletionHandler:(void (^)(NSArray<FCLRecordZone *> *_Nullable zones, NSError *_Nullable error))completionHandler;
 - (void)fetchRecordZoneWithID:(FCLRecordZoneID *)zoneID completionHandler:(void (^)(FCLRecordZone *_Nullable zone, NSError *_Nullable error))completionHandler;
+- (void)saveRecordZone:(FCLRecordZone *)zone completionHandler:(void (^)(FCLRecordZone *_Nullable zone, NSError *_Nullable error))completionHandler;
+- (void)deleteRecordZoneWithID:(FCLRecordZoneID *)zoneID completionHandler:(void (^)(FCLRecordZoneID *_Nullable zoneID, NSError *_Nullable error))completionHandler;
 @end
 
 NS_ASSUME_NONNULL_END

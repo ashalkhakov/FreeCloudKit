@@ -24,7 +24,7 @@ whose a row of the private database is.
 | `Source/FreeCloudKit/` | the implementation; `FCLInternal.h` is what its files share |
 | `Server/` | `fcl-serve`: the application, its settings, a database, its store, the sets' handlers; `FCLServerModel` is what a model needs to be served. `FCLStorage` is where databases are kept, the server's own and a tenant's. The tenants: a tenant (`FCLTenant`), the registry, a tenant as it is served, the handler that routes to it, the admin API, a move |
 | `Apps/Admin/` | FreeCloudKitAdmin, the desktop app over the admin API (`FCA…`): macOS and GNUstep, its windows and menus in XIBs |
-| `Tests/` | devices syncing, and a database's records read and saved (`FCLDatabaseTests`), through a service in the process, and through `fcl-serve` on a loopback port (`FCLServerTests` and `FCLTenantTests`, on `FCLServerTestCase`, with `Notes.xcdatamodeld`, a model of two versions); `admin-check.sh` drives FreeCloudKitAdmin against a server |
+| `Tests/` | devices syncing, and a database's records read and saved (`FCLDatabaseTests`), through a service in the process, and through `fcl-serve` on a loopback port (`FCLServerTests`, `FCLZoneTests` and `FCLTenantTests`, on `FCLServerTestCase`, with `Notes.xcdatamodeld`, a model of two versions); `admin-check.sh` drives FreeCloudKitAdmin against a server |
 
 The classes are named `FCL…` on every platform, and Apple's names are
 `#define`s, so that the library can be linked beside Apple's CloudKit.
@@ -267,7 +267,8 @@ In the admin app:
   type of the record it names, when the library knows it.
 - **Record ID decides:** which record a value names.
 - **Reference knows:** the record ID it refers to, and its action.
-- **Zone knows:** its ID and what it can do (atomic saves).
+- **Zone knows:** its ID and what it can do (atomic saves, changes told
+  from a token on).
 
 ### Database (`FCLDatabase`, CloudKit's `CKDatabase`)
 - **Knows:** its container and scope; its record schema (read once, and
@@ -276,13 +277,23 @@ In the admin app:
   each hundred, in one atomicity group when asked, and gives each one's
   answer; reads a page of rows; asks the service who the user is to it
   (`CurrentUser()`), which the container answers `fetchUserRecordID…` with; makes the operation for each one-record
-  call, and follows a query's pages for `performQuery:`.
+  or one-zone call, and follows a query's pages for `performQuery:`.
+- **Finds:** the zones its user made (asked of the service each time:
+  another device may have made one), and which of some zones it has not
+  (`CKErrorZoneNotFound`, asking only when one may be a user's own).
 - **Collaborates with:** `FCLContainer` (the client, the `$metadata`),
   `FCLRecordSchema`, the operations.
 
 ### Record schema (`FCLRecordSchema`)
-- **Knows:** the model built from the service's `$metadata`; its zones
-  (the two ways records are named) and which prefix each names with.
+- **Knows:** the model built from the service's `$metadata`; the zones
+  every database has (the two ways records are named) and which prefix
+  each names with; the type the service keeps its users' own zones as
+  (`FCLRecordZone`: no record type, and nil where none are kept).
+- **Decides:** whether a zone may be one a user made (none of the two,
+  and the service keeps zones: whether the user did, the database says);
+  that such a zone names records as the default zone does; how a request
+  says which zone it is about (the `FCL-Zone` header, nothing for the
+  two).
 - **Finds:** the type of a name (`Note`, `CD_Note`); the types a record of
   no known type may be of, by its zone.
 - **Makes:** each type once.
@@ -307,8 +318,8 @@ In the admin app:
   `ODataQueryBuilder` and `ODataValueCoder`.
 
 ### Record search (`FCLRecordSearch`, private to the operations)
-- **Knows:** the IDs looked for, and in which types each is looked for
-  (its own, or every root type of its zone).
+- **Knows:** the IDs looked for, and where each is looked for: in which
+  types (its own, or every root type of its zone), of which zone.
 - **Does:** asks the database in one batch, and says which record each ID
   was, or why it could not be asked.
 
@@ -320,7 +331,8 @@ In the admin app:
   there (records that refer to each other, neither of them at the service
   yet), sent once all are; that nothing is sent of an atomic operation one
   of whose records cannot be asked; each record's outcome and error; that a record refused
-  for another version has the service's record fetched for its error.
+  for another version has the service's record fetched for its error;
+  that a record of a zone the database has not is not asked about.
 - **Collaborate with:** `FCLRecordSchema` and `FCLRecordType` (what to
   ask), `FCLDatabase` (asking), `FCLAnswer`, `FCLRecordSearch`.
 
@@ -332,8 +344,11 @@ In the admin app:
 ### Change token (`FCLServerChangeToken`, CloudKit's `CKServerChangeToken`)
 - **Knows:** the zone and database it is a place in (no zone: the
   database's own), and for each record type the service's link its
-  changes go on from. A value: a token further on is another token. It
-  archives.
+  changes go on from. A database's knows besides its place in each zone
+  (a zone's token, by the zone's name), its place in the zones the user
+  made, and those zones' names by the names of the records the service
+  keeps of them: a zone gone is told by its record's name alone. A value:
+  a token further on is another token. It archives.
 - **Decides:** whether it is a place in a given zone of a given database.
 
 ### Change reader (`FCLChangeReader`, private to the change operations)
@@ -345,19 +360,44 @@ In the admin app:
   is the token expired (history deleted after `HistoryRetention`, or the
   store another one: see "How the server keeps users apart", 4).
 
+### Zone changes (`FCLZoneChanges`, private to the change operations)
+- **Knows:** one zone's record types, how requests name the zone, and the
+  token so far; whether what was read stopped before the zone's end.
+- **Decides:** that a token of another zone or database is refused; when
+  to stop (every page, or one of each type and more to come).
+- **Does:** reads each record type through a reader, hands each entry to
+  its caller with its type, and keeps the token that has each type's new
+  place.
+
 ### Change operations (`FCLFetchRecordZoneChangesOperation`, `FCLFetchDatabaseChangesOperation`)
 - **Know:** the zones and their configurations (token, page size, fields),
   or the database's token; the blocks.
-- **Decide:** that a token of another zone or database is refused; when to
-  stop (every page, or one of each type and more to come); each zone's
-  outcome, and the operation's.
-- **Do:** read each record type of the zone through a reader, tell each
-  entry as a record changed or a record gone, and hand on the token that
-  has each type's new place. The database's operation asks for no field:
-  any entry is the default zone changed.
-- **Collaborate with:** `FCLRecordSchema` (the zone's types),
-  `FCLRecordType` (the URL, the record of a row, the name an entry
-  removes), `FCLDatabase` (a page read), `FCLServerChangeToken`.
+- **Decide:** each zone's outcome, and the operation's; for a database,
+  which zones changed (the default zone and each the user made, asked
+  for no field: any entry is the zone changed; a zone made since the
+  token is changed too) and which are gone (a zone's record removed, and
+  no zone of that name made since).
+- **Do:** tell each entry of a zone's changes as a record changed or a
+  record gone, and hand on the token.
+- **Collaborate with:** `FCLZoneChanges`, `FCLRecordSchema` (the zone's
+  types, the zones' own type), `FCLRecordType` (the record of a row, the
+  name an entry removes), `FCLDatabase` (whether a zone is there),
+  `FCLServerChangeToken`.
+
+### Zone operations (`FCLModifyRecordZonesOperation`, `FCLFetchRecordZonesOperation`)
+- **Know:** the zones to save, delete or look for; the blocks.
+- **Decide:** that a zone there already is saved; that a zone of the
+  database's own is never deleted, and one not there is
+  `CKErrorZoneNotFound`; that a name no zone can have is refused before
+  the service is asked; that a service that keeps no zones makes none;
+  that a zone another device made or deleted meanwhile (409, 404) is as
+  asked; each zone's outcome, and the operation's.
+- **Do:** save a zone as a record of the zones' own type (its name its
+  one field), delete it as that record, each for itself; list the two
+  zones every database has, then the user's by name.
+- **Collaborate with:** `FCLDatabase` (the zones made, asking),
+  `FCLRecordSchema` and `FCLRecordType` (the requests), `FCLAnswer`,
+  `NSString (FCLRecordZoneName)` (what can name a zone).
 
 ### Query and cursor (`FCLQuery`, `FCLQueryCursor`)
 - **Query knows:** the record type, predicate and sort descriptors. It
@@ -427,26 +467,46 @@ In the admin app:
 
 ### Owned set (`FCLOwnedSetHandler`, an `ODataSyncSetHandler`)
 - **Decides:** which rows a request sees (those whose owner is the
-  request's, added to whatever its superclass lets it see); that a row a
-  request makes is the request's.
+  request's and whose zone is the one the request is about, added to
+  whatever its superclass lets it see); that a row a request makes is the
+  request's, in the request's zone, and that none is made in a zone its
+  owner has not (400); which deletions a delta tells (those whose history
+  kept the request's owner and zone).
 - **Does:** takes the place of the default handler of each set whose
-  entity keeps an owner (`+serveOwnedSetsOfService:`).
+  entity keeps an owner (`+serveOwnedSetsOfService:`), the zones' set
+  with a zone set.
 - **Collaborates with:** `ODataRequest (FCLOwner)`, the `FCLServerModel`
   category, ODataSync's handler (version vectors, deletions).
+
+### Zone set (`FCLZoneSetHandler`, an `FCLOwnedSetHandler`)
+- **Decides:** that a zone has a name that can be one (400), and that an
+  owner has one zone of a name (409).
+- **Does:** deletes a zone's records with it, each through its own set's
+  handler, so that each deletion is noted as any other.
+- **Collaborates with:** the service's other handlers,
+  `NSString (FCLRecordZoneName)`.
 
 ### Model, entity, request at the server (`FCLServerModel`, `FCLOwner` categories)
 - **Model does:** makes itself ready to be served as a database of a
   scope, as a server of a generation did (1: the owner; 2: and what a
   record keeps of itself: dates, maker, changer, zone, on each root
-  entity, served and the server's alone to write).
+  entity, served and the server's alone to write; 3: and, in a private
+  database, an entity of the zones users make, `FCLRecordZone`, added
+  before the rest so that it is keyed, owned and served as the app's
+  own).
+- **Model knows:** its zones' entity; nil where none are kept.
 - **Entity knows:** where its rows keep their owner (`fclOwner`, on its
   root: not served, kept in a deletion's history, indexed); nil in the
-  public database.
+  public database. Whether its rows are zones, or records each in a zone.
 - **Row knows:** who made it (`NSManagedObject (FCLServerModel)`).
 - **Row decides:** whether a user is the one who made it (a row no one is
   known to have made is anyone's).
 - **Row does:** notes that it was made, or changed, now and by whom.
-- **Request knows:** whose rows it asks for.
+- **Request knows:** whose rows it asks for, and of which zone (its
+  `FCL-Zone` header; none: the default zone).
+- **A name decides:** whether it can name a zone
+  (`NSString (FCLRecordZoneName)`, the library's: the client asks it
+  too).
 
 ### Storage (`FCLStorage`, a value: the server's own, or a tenant's)
 - **Knows:** the kinds there are, and which this build can open; its
@@ -570,6 +630,13 @@ In the admin app:
 3. An insert goes through ODataSync's handler (the key's history checked),
    and the row made is stamped with the subject. No request names the
    attribute: it is not served.
+   Zones are kept apart the same way: the handler adds
+   `fclZone == <the zone the request names>` (none: the default zone),
+   and stamps a row made with the request's zone. A deletion's history
+   has no zone for a row of the default zone, which ODataKit takes for a
+   predicate it cannot apply and would tell the deletion to everyone: so
+   the handler itself drops from a delta the deletions that are not the
+   request's owner's and zone's (`-changesSince:request:reply:`).
 4. Nothing changes what a signed-in user sees over time, so delta links
    are not versioned by the caller. They carry the store's identifier
    only (`FCLSetHandler`), the same for every user of the store: a link
@@ -605,7 +672,12 @@ On the database's queue (four operations at a time):
 1. The operation asks its database for the schema (the `$metadata`, read
    the first time). No service: `CKErrorNotAuthenticated`
    (`CKErrorBadDatabase` for the shared database).
-2. **Fetch**: each ID is put in a search, under its type or under every
+2. A record's zone: one of the two every database has, or one the user
+   may have made (then the database is asked which zones there are, once
+   for the operation, and a record of a zone there is not fails with
+   `CKErrorZoneNotFound`). A request about a zone the user made carries
+   its name (`FCL-Zone`), and the server answers with that zone's rows.
+   **Fetch**: each ID is put in a search, under its type or under every
    root type of its zone. The search asks each type for one request (the
    rows whose key is one of those names, with the to-ones' keys), the
    database sends them in one batch, and each type makes records of its

@@ -78,6 +78,10 @@
 #define CKFetchRecordZoneChangesOperation FCLFetchRecordZoneChangesOperation
 #define CKFetchDatabaseChangesOperation FCLFetchDatabaseChangesOperation
 
+// CKModifyRecordZonesOperation.h, CKFetchRecordZonesOperation.h
+#define CKModifyRecordZonesOperation FCLModifyRecordZonesOperation
+#define CKFetchRecordZonesOperation FCLFetchRecordZonesOperation
+
 // CKError.h
 #define CKErrorDomain FCLErrorDomain
 #define CKPartialErrorsByItemIDKey FCLPartialErrorsByItemIDKey

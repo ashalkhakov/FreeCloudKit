@@ -56,9 +56,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable NSError *)fcl_errorOfItems:(NSDictionary<FCLRecordID *, NSError *> *)errors;
 // The same of an operation's zones.
 + (nullable NSError *)fcl_errorOfZones:(NSDictionary<FCLRecordZoneID *, NSError *> *)errors;
-// One record's own error of an operation's: its own where the
-// operation's says each one's, else the operation's.
-- (NSError *)fcl_errorOfItem:(FCLRecordID *)recordID;
+// One item's own error of an operation's (a record's by its ID, a zone's
+// by its): its own where the operation's says each one's, else the
+// operation's.
+- (NSError *)fcl_errorOfItem:(id<NSCopying>)itemID;
 // Of one not saved or deleted because another taken with it was refused.
 + (NSError *)fcl_errorOfItemRefusedWithOthers;
 + (NSError *)fcl_errorOfNoZone:(FCLRecordZoneID *)zoneID;
@@ -141,10 +142,27 @@ extern NSString * const FCLAccountOfNoOne;
 - (nullable FCLRecordID *)userRecordID:(NSError **)error;
 // A page of rows: what a GET of the URL answers ({ value, @odata.nextLink }),
 // of at most pageSize rows when that is not 0.
-- (nullable NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize error:(NSError **)error;
+// zone: what the request names its zone by (FCLRecordSchema's
+// -nameSaidOfZone:); nil for the zones every database has.
+- (nullable NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize zone:(nullable NSString *)zone error:(NSError **)error;
 // The same; tracking: the service is asked to keep the place, and gives
 // with the last page the link its changes go on from.
-- (nullable NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize tracking:(BOOL)tracking error:(NSError **)error;
+- (nullable NSDictionary *)pageAtURL:(NSURL *)url
+                            pageSize:(NSUInteger)pageSize
+                                zone:(nullable NSString *)zone
+                            tracking:(BOOL)tracking
+                               error:(NSError **)error;
+// The record zones the user made, by name: each as the record the service
+// keeps of it. None for a service that keeps no zones. nil, and why,
+// when the service could not be asked.
+- (nullable NSDictionary<NSString *, FCLRecord *> *)zonesMade:(NSError **)error;
+// Of those zones, each the database has not: CKErrorZoneNotFound, by its
+// ID. (The service is asked once, and only when one of them may be a
+// zone the user made.) nil, and why, when it could not be asked.
+- (nullable NSDictionary<FCLRecordZoneID *, NSError *> *)errorsOfZonesWithIDs:(NSArray<FCLRecordZoneID *> *)zoneIDs error:(NSError **)error;
+// Whether the database has that zone; NO, and CKErrorZoneNotFound or why
+// the service could not be asked.
+- (BOOL)hasZoneWithID:(FCLRecordZoneID *)zoneID error:(NSError **)error;
 @end
 
 @interface FCLDatabaseOperation ()
@@ -166,6 +184,14 @@ extern NSString * const FCLAccountOfNoOne;
 - (nullable NSString *)linkOfType:(NSString *)type;
 // The token that has that type's changes go on from there.
 - (FCLServerChangeToken *)tokenWithLink:(nullable NSString *)link ofType:(NSString *)type;
+// A database's: the zones the user had made, each by the name of the
+// record the service keeps of it; and its place in a zone's changes
+// (nil: none yet).
+@property (nonatomic, readonly, copy) NSDictionary<NSString *, NSString *> *zoneNames;
+- (nullable FCLServerChangeToken *)tokenOfZoneNamed:(NSString *)zoneName;
+// The token that has those zones, and those places in them.
+- (FCLServerChangeToken *)tokenWithZoneNames:(NSDictionary<NSString *, NSString *> *)zoneNames
+                                  zoneTokens:(NSDictionary<NSString *, FCLServerChangeToken *> *)zoneTokens;
 @end
 
 @interface FCLQueryCursor ()

@@ -192,37 +192,6 @@
 
 #pragma mark Records
 
-// A user's container with no device: its databases, reached as that user.
-- (FCLContainer *)cloudOfUser:(NSString *)user
-{
-  return [self cloudOfUser:user named:@"records"];
-}
-
-// The same, as another run of the app would have it: a container reads
-// what its service keeps once.
-- (FCLContainer *)cloudOfUser:(NSString *)user named:(NSString *)name
-{
-  FCLContainer *cloud = [FCLContainer containerWithIdentifier:[NSString stringWithFormat:@"iCloud.test.%@.%@.%@", self.run, name, user]];
-  if (!cloud.transport) {
-    cloud.secrets = [[FCLTestSecrets alloc] init];
-    [self signIn:user to:cloud];
-    cloud.serviceRoot = [self serviceRoot];
-  }
-  return cloud;
-}
-
-- (NSError *)save:(FCLRecord *)record in:(FCLDatabase *)database
-{
-  __block NSError *failure = nil;
-  __block BOOL told = NO;
-  [database saveRecord:record completionHandler:^(FCLRecord *saved, NSError *error) {
-    failure = error;
-    told = YES;
-  }];
-  XCTAssertTrue([self waitFor:20 until:^BOOL { return told; }]);
-  return failure;
-}
-
 - (NSArray<NSString *> *)titlesIn:(FCLDatabase *)database
 {
   FCLQuery *query = [[FCLQuery alloc] initWithRecordType:@"Note" predicate:[NSPredicate predicateWithValue:YES]];
@@ -337,39 +306,6 @@
 }
 
 #pragma mark What the server keeps of each row
-
-- (FCLRecord *)recordWithID:(FCLRecordID *)recordID in:(FCLDatabase *)database
-{
-  __block FCLRecord *read = nil;
-  __block BOOL told = NO;
-  [database fetchRecordWithID:recordID completionHandler:^(FCLRecord *record, NSError *error) {
-    read = record;
-    told = YES;
-  }];
-  XCTAssertTrue([self waitFor:20 until:^BOOL { return told; }]);
-  return read;
-}
-
-- (NSError *)deleteRecordWithID:(FCLRecordID *)recordID in:(FCLDatabase *)database
-{
-  __block NSError *failure = nil;
-  __block BOOL told = NO;
-  [database deleteRecordWithID:recordID completionHandler:^(FCLRecordID *deleted, NSError *error) {
-    failure = error;
-    told = YES;
-  }];
-  XCTAssertTrue([self waitFor:20 until:^BOOL { return told; }]);
-  return failure;
-}
-
-- (FCLRecord *)noteTitled:(NSString *)title savedIn:(FCLDatabase *)database
-{
-  FCLRecord *note = [[FCLRecord alloc] initWithRecordType:@"Note"];
-  note[@"title"] = title;
-  NSError *error = [self save:note in:database];
-  XCTAssertNil(error, @"%@: %@", title, error);
-  return note;
-}
 
 // The record of that ID with another title, saved; the error, if any.
 - (NSError *)retitle:(FCLRecordID *)recordID to:(NSString *)title in:(FCLDatabase *)database

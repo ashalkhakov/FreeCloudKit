@@ -63,6 +63,8 @@ typedef NSString *FCLRecordFieldKey;
 @interface FCLRecord : NSObject <NSCopying, NSSecureCoding>
 // A record of a name of its own (a UUID), in the default zone.
 - (instancetype)initWithRecordType:(NSString *)recordType;
+// The same, in that zone.
+- (instancetype)initWithRecordType:(NSString *)recordType zoneID:(FCLRecordZoneID *)zoneID;
 - (instancetype)initWithRecordType:(NSString *)recordType recordID:(FCLRecordID *)recordID NS_DESIGNATED_INITIALIZER;
 - (nullable instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
 - (instancetype)init FCL_UNAVAILABLE;

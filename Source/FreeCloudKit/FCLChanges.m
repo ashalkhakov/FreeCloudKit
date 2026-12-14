@@ -10,6 +10,11 @@
   // (To the next page of what was being read, or to what changes after
   // the last: the service knows which.)
   NSDictionary<NSString *, NSString *> *_links;
+  // A database's: its place in each zone's changes, by the zone's name,
+  // and the zones the user had made, each by the name of the record the
+  // service keeps of it (one deleted since is told by that record's).
+  NSDictionary<NSString *, FCLServerChangeToken *> *_zoneTokens;
+  NSDictionary<NSString *, NSString *> *_zoneNames;
 }
 
 - (instancetype)initForZoneNamed:(NSString *)zoneName scope:(FCLDatabaseScope)scope
@@ -24,7 +29,29 @@
   _zoneName = [zoneName copy];
   _scope = scope;
   _links = [links copy];
+  _zoneTokens = @{};
+  _zoneNames = @{};
   return self;
+}
+
+
+- (NSDictionary<NSString *, NSString *> *)zoneNames
+{
+  return _zoneNames;
+}
+
+- (FCLServerChangeToken *)tokenOfZoneNamed:(NSString *)zoneName
+{
+  return _zoneTokens[zoneName];
+}
+
+- (FCLServerChangeToken *)tokenWithZoneNames:(NSDictionary<NSString *, NSString *> *)zoneNames
+                                  zoneTokens:(NSDictionary<NSString *, FCLServerChangeToken *> *)zoneTokens
+{
+  FCLServerChangeToken *token = [[FCLServerChangeToken alloc] initForZoneNamed:_zoneName scope:_scope links:_links];
+  token->_zoneTokens = [zoneTokens copy];
+  token->_zoneNames = [zoneNames copy];
+  return token;
 }
 
 - (BOOL)isOfZoneNamed:(NSString *)zoneName scope:(FCLDatabaseScope)scope
@@ -42,7 +69,10 @@
   NSMutableDictionary<NSString *, NSString *> *links = [_links mutableCopy];
   if (link) links[type] = link;
   else [links removeObjectForKey:type];
-  return [[FCLServerChangeToken alloc] initForZoneNamed:_zoneName scope:_scope links:links];
+  FCLServerChangeToken *token = [[FCLServerChangeToken alloc] initForZoneNamed:_zoneName scope:_scope links:links];
+  token->_zoneTokens = _zoneTokens;
+  token->_zoneNames = _zoneNames;
+  return token;
 }
 
 - (id)copyWithZone:(NSZone *)zone
@@ -55,7 +85,8 @@
   if (other == self) return YES;
   if (![other isKindOfClass:[FCLServerChangeToken class]]) return NO;
   FCLServerChangeToken *token = other;
-  return [token isOfZoneNamed:_zoneName scope:_scope] && [token->_links isEqualToDictionary:_links];
+  return [token isOfZoneNamed:_zoneName scope:_scope] && [token->_links isEqualToDictionary:_links]
+         && [token->_zoneTokens isEqualToDictionary:_zoneTokens] && [token->_zoneNames isEqualToDictionary:_zoneNames];
 }
 
 - (NSUInteger)hash
@@ -80,12 +111,24 @@
   NSString *zoneName = [coder decodeObjectOfClass:[NSString class] forKey:@"zone"];
   if (![links isKindOfClass:[NSDictionary class]]) return nil;
   for (id type in links) if (![type isKindOfClass:[NSString class]] || ![links[type] isKindOfClass:[NSString class]]) return nil;
-  return [self initForZoneNamed:zoneName scope:(FCLDatabaseScope)[coder decodeIntegerForKey:@"scope"] links:links];
+  NSDictionary *zoneNames = [coder decodeObjectOfClasses:[NSSet setWithObjects:[NSDictionary class], [NSString class], nil] forKey:@"zoneNames"] ?: @{};
+  NSDictionary *zoneTokens = [coder decodeObjectOfClasses:[NSSet setWithObjects:[NSDictionary class], [NSString class], [FCLServerChangeToken class], nil]
+                                                   forKey:@"zoneTokens"] ?: @{};
+  if (![zoneNames isKindOfClass:[NSDictionary class]] || ![zoneTokens isKindOfClass:[NSDictionary class]]) return nil;
+  for (id key in zoneNames) if (![key isKindOfClass:[NSString class]] || ![zoneNames[key] isKindOfClass:[NSString class]]) return nil;
+  for (id zone in zoneTokens) if (![zone isKindOfClass:[NSString class]] || ![zoneTokens[zone] isKindOfClass:[FCLServerChangeToken class]]) return nil;
+  self = [self initForZoneNamed:zoneName scope:(FCLDatabaseScope)[coder decodeIntegerForKey:@"scope"] links:links];
+  if (!self) return nil;
+  _zoneNames = [zoneNames copy];
+  _zoneTokens = [zoneTokens copy];
+  return self;
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder
 {
   [coder encodeObject:_links forKey:@"links"];
+  if (_zoneNames.count) [coder encodeObject:_zoneNames forKey:@"zoneNames"];
+  if (_zoneTokens.count) [coder encodeObject:_zoneTokens forKey:@"zoneTokens"];
   [coder encodeObject:_zoneName forKey:@"zone"];
   [coder encodeInteger:_scope forKey:@"scope"];
 }
@@ -97,8 +140,11 @@
 // One record type's changes, read a page at a time from where a token
 // left them (or from the first record, with none).
 @interface FCLChangeReader : NSObject
+// zone: what a request names the zone by; nil for the zones every
+// database has.
 - (instancetype)initWithType:(FCLRecordType *)type
                     database:(FCLDatabase *)database
+                        zone:(nullable NSString *)zone
                        token:(FCLServerChangeToken *)token
                  desiredKeys:(nullable NSArray<NSString *> *)desiredKeys
                     pageSize:(NSUInteger)pageSize;
@@ -116,19 +162,21 @@
 @implementation FCLChangeReader {
   FCLRecordType *_type;
   FCLDatabase *_database;
+  NSString *_zone;
   NSArray<NSString *> *_desiredKeys;
   NSUInteger _pageSize;
   // The link is one a token had: a refusal of it is the token's end.
   BOOL _linkIsTokens;
 }
 
-- (instancetype)initWithType:(FCLRecordType *)type database:(FCLDatabase *)database token:(FCLServerChangeToken *)token
-                 desiredKeys:(NSArray<NSString *> *)desiredKeys pageSize:(NSUInteger)pageSize
+- (instancetype)initWithType:(FCLRecordType *)type database:(FCLDatabase *)database zone:(NSString *)zone
+                       token:(FCLServerChangeToken *)token desiredKeys:(NSArray<NSString *> *)desiredKeys pageSize:(NSUInteger)pageSize
 {
   self = [super init];
   if (!self) return nil;
   _type = type;
   _database = database;
+  _zone = [zone copy];
   _desiredKeys = [desiredKeys copy];
   _pageSize = pageSize;
   _link = [[token linkOfType:type.name] copy];
@@ -146,7 +194,7 @@
     return nil;
   }
   NSError *failure = nil;
-  NSDictionary *page = [_database pageAtURL:url pageSize:_pageSize tracking:whole error:&failure];
+  NSDictionary *page = [_database pageAtURL:url pageSize:_pageSize zone:_zone tracking:whole error:&failure];
   if (!page) {
     if (error) *error = _linkIsTokens && [failure fcl_isOfALinkNotFollowed] ? [NSError fcl_errorOfExpiredChangeToken] : failure;
     return nil;
@@ -163,6 +211,94 @@
   NSMutableArray<NSDictionary *> *read = [NSMutableArray array];
   for (id entry in [entries isKindOfClass:[NSArray class]] ? entries : @[]) if ([entry isKindOfClass:[NSDictionary class]]) [read addObject:entry];
   return read;
+}
+
+@end
+
+#pragma mark -
+
+// A zone's changes, read type by type from where a token left them.
+@interface FCLZoneChanges : NSObject
+// nil, and why, for a zone the database has not, or a token that is not
+// of it.
+- (nullable instancetype)initWithZoneID:(FCLRecordZoneID *)zoneID
+                               database:(FCLDatabase *)database
+                                 schema:(FCLRecordSchema *)schema
+                                  token:(nullable FCLServerChangeToken *)token
+                            desiredKeys:(nullable NSArray<NSString *> *)desiredKeys
+                               pageSize:(NSUInteger)pageSize
+                                  error:(NSError **)error;
+// Where the zone's changes go on after what was read.
+@property (nonatomic, readonly) FCLServerChangeToken *token;
+// What was read stopped before the zone's end.
+@property (nonatomic, readonly) BOOL moreComing;
+// Reads on: every page of each record type (all), or one of each; each
+// entry told with its type, then (between pages, when all) the token so
+// far. NO, and why, when the service could not be asked, the token is
+// expired, or `cancelled` said so.
+- (BOOL)readAll:(BOOL)all
+      cancelled:(BOOL (^)(void))cancelled
+          entry:(void (^)(FCLRecordType *type, NSDictionary *entry))entry
+   tokenUpdated:(nullable void (^)(FCLServerChangeToken *token))tokenUpdated
+          error:(NSError **)error;
+@end
+
+@implementation FCLZoneChanges {
+  FCLDatabase *_database;
+  NSArray<FCLRecordType *> *_types;
+  NSString *_said;
+  NSArray<NSString *> *_desiredKeys;
+  NSUInteger _pageSize;
+}
+
+- (instancetype)initWithZoneID:(FCLRecordZoneID *)zoneID database:(FCLDatabase *)database schema:(FCLRecordSchema *)schema
+                         token:(FCLServerChangeToken *)token desiredKeys:(NSArray<NSString *> *)desiredKeys pageSize:(NSUInteger)pageSize
+                         error:(NSError **)error
+{
+  self = [super init];
+  if (!self) return nil;
+  _types = [schema typesInZone:zoneID];
+  if (!_types) {
+    if (error) *error = [NSError fcl_errorOfNoZone:zoneID];
+    return nil;
+  }
+  _token = token ?: [[FCLServerChangeToken alloc] initForZoneNamed:zoneID.zoneName scope:database.databaseScope];
+  if (![_token isOfZoneNamed:zoneID.zoneName scope:database.databaseScope]) {
+    if (error) *error = [NSError fcl_errorOfInvalidArguments:@"The change token is not one of the zone %@ of this database.", zoneID.zoneName];
+    return nil;
+  }
+  _database = database;
+  _said = [[schema nameSaidOfZone:zoneID] copy];
+  _desiredKeys = [desiredKeys copy];
+  _pageSize = pageSize;
+  return self;
+}
+
+- (BOOL)readAll:(BOOL)all cancelled:(BOOL (^)(void))cancelled entry:(void (^)(FCLRecordType *, NSDictionary *))entry
+   tokenUpdated:(void (^)(FCLServerChangeToken *))tokenUpdated error:(NSError **)error
+{
+  _moreComing = NO;
+  for (FCLRecordType *type in _types) {
+    FCLChangeReader *reader = [[FCLChangeReader alloc] initWithType:type database:_database zone:_said token:_token
+                                                        desiredKeys:_desiredKeys pageSize:_pageSize];
+    while (!reader.isAtEnd) {
+      if (cancelled()) {
+        if (error) *error = [NSError fcl_errorWithCode:FCLErrorOperationCancelled message:@"The operation was cancelled."];
+        return NO;
+      }
+      NSArray<NSDictionary *> *entries = [reader nextPage:error];
+      if (!entries) return NO;
+      for (NSDictionary *each in entries) entry(type, each);
+      _token = [_token tokenWithLink:reader.link ofType:type.name];
+      if (reader.isAtEnd) break;
+      if (!all) {
+        _moreComing = YES;
+        break;
+      }
+      if (tokenUpdated) tokenUpdated(_token);
+    }
+  }
+  return YES;
 }
 
 @end
@@ -247,49 +383,28 @@
 - (FCLServerChangeToken *)changesOfZone:(FCLRecordZoneID *)zoneID schema:(FCLRecordSchema *)schema more:(BOOL *)more error:(NSError **)error
 {
   FCLDatabase *database = self.database;
-  NSArray<FCLRecordType *> *types = [schema typesInZone:zoneID];
-  if (!types) {
-    if (error) *error = [NSError fcl_errorOfNoZone:zoneID];
-    return nil;
-  }
+  if (![database hasZoneWithID:zoneID error:error]) return nil;
   FCLFetchRecordZoneChangesConfiguration *configuration = _configurationsByRecordZoneID[zoneID] ?: _optionsByRecordZoneID[zoneID];
-  FCLServerChangeToken *token = configuration.previousServerChangeToken
-                                    ?: [[FCLServerChangeToken alloc] initForZoneNamed:zoneID.zoneName scope:database.databaseScope];
-  if (![token isOfZoneNamed:zoneID.zoneName scope:database.databaseScope]) {
-    if (error) *error = [NSError fcl_errorOfInvalidArguments:@"The change token is not one of the zone %@ of this database.", zoneID.zoneName];
-    return nil;
-  }
-  for (FCLRecordType *type in types) {
-    FCLChangeReader *reader = [[FCLChangeReader alloc] initWithType:type database:database token:token
-                                                        desiredKeys:configuration.desiredKeys pageSize:configuration.resultsLimit];
-    while (!reader.isAtEnd) {
-      if (self.isCancelled) {
-        if (error) *error = [NSError fcl_errorWithCode:FCLErrorOperationCancelled message:@"The operation was cancelled."];
-        return nil;
-      }
-      NSArray<NSDictionary *> *entries = [reader nextPage:error];
-      if (!entries) return nil;
-      for (NSDictionary *entry in entries) {
-        NSString *gone = [type nameRemovedByEntry:entry];
-        if (gone) {
-          if (_recordWithIDWasDeletedBlock) _recordWithIDWasDeletedBlock([[FCLRecordID alloc] initWithRecordName:gone zoneID:zoneID], type.name);
-          continue;
-        }
-        FCLRecord *record = [type recordOfRow:entry zoneID:zoneID];
-        if (!record) continue;
-        if (_recordWasChangedBlock) _recordWasChangedBlock(record.recordID, record, nil);
-        if (_recordChangedBlock) _recordChangedBlock(record);
-      }
-      token = [token tokenWithLink:reader.link ofType:type.name];
-      if (reader.isAtEnd) break;
-      if (!_fetchAllChanges) {
-        *more = YES;
-        break;
-      }
-      if (_recordZoneChangeTokensUpdatedBlock) _recordZoneChangeTokensUpdatedBlock(zoneID, token, nil);
+  FCLZoneChanges *changes = [[FCLZoneChanges alloc] initWithZoneID:zoneID database:database schema:schema
+                                                             token:configuration.previousServerChangeToken
+                                                       desiredKeys:configuration.desiredKeys pageSize:configuration.resultsLimit error:error];
+  if (!changes) return nil;
+  void (^tokensUpdated)(FCLRecordZoneID *, FCLServerChangeToken *, NSData *) = _recordZoneChangeTokensUpdatedBlock;
+  BOOL read = [changes readAll:_fetchAllChanges cancelled:^BOOL { return self.isCancelled; }
+                         entry:^(FCLRecordType *type, NSDictionary *entry) {
+    NSString *gone = [type nameRemovedByEntry:entry];
+    if (gone) {
+      if (self->_recordWithIDWasDeletedBlock) self->_recordWithIDWasDeletedBlock([[FCLRecordID alloc] initWithRecordName:gone zoneID:zoneID], type.name);
+      return;
     }
-  }
-  return token;
+    FCLRecord *record = [type recordOfRow:entry zoneID:zoneID];
+    if (!record) return;
+    if (self->_recordWasChangedBlock) self->_recordWasChangedBlock(record.recordID, record, nil);
+    if (self->_recordChangedBlock) self->_recordChangedBlock(record);
+  } tokenUpdated:tokensUpdated ? ^(FCLServerChangeToken *token) { tokensUpdated(zoneID, token, nil); } : nil error:error];
+  if (!read) return nil;
+  *more = changes.moreComing;
+  return changes.token;
 }
 
 - (void)main
@@ -334,6 +449,47 @@
   return self;
 }
 
+// What changed of the zones the user made, since the token: each one
+// made is told as changed, each one deleted as deleted. The token that
+// has them as they are now; nil, and why.
+- (FCLServerChangeToken *)zonesMadeSince:(FCLServerChangeToken *)token schema:(FCLRecordSchema *)schema
+                                 changed:(NSMutableOrderedSet<NSString *> *)changed deleted:(NSMutableOrderedSet<NSString *> *)deleted
+                                   error:(NSError **)error
+{
+  FCLRecordType *type = schema.zoneType;
+  if (!type) return token;
+  NSMutableDictionary<NSString *, NSString *> *names = [token.zoneNames mutableCopy];
+  FCLRecordZoneID *anyZoneID = [FCLRecordZone defaultRecordZone].zoneID;
+  FCLChangeReader *reader = [[FCLChangeReader alloc] initWithType:type database:self.database zone:nil token:token desiredKeys:nil pageSize:_resultsLimit];
+  while (!reader.isAtEnd) {
+    NSArray<NSDictionary *> *entries = [reader nextPage:error];
+    if (!entries) return nil;
+    for (NSDictionary *entry in entries) {
+      NSString *gone = [type nameRemovedByEntry:entry];
+      if (gone) {
+        if (names[gone]) [deleted addObject:names[gone]];
+        [names removeObjectForKey:gone];
+        continue;
+      }
+      FCLRecord *zone = [type recordOfRow:entry zoneID:anyZoneID];
+      NSString *name = zone[FCLZoneNameAttribute];
+      if (![name isKindOfClass:[NSString class]] || !name.length) continue;
+      if (!names[zone.recordID.recordName]) [changed addObject:name];
+      names[zone.recordID.recordName] = name;
+    }
+    token = [token tokenWithLink:reader.link ofType:type.name];
+  }
+  // One made again under a name deleted since is there.
+  [deleted minusSet:[NSSet setWithArray:names.allValues]];
+  NSMutableDictionary<NSString *, FCLServerChangeToken *> *zoneTokens = [NSMutableDictionary dictionary];
+  for (NSString *name in [names.allValues arrayByAddingObject:FCLRecordZoneDefaultName]) {
+    // (A zone made again is read from its first record.)
+    FCLServerChangeToken *ofZone = [changed containsObject:name] ? nil : [token tokenOfZoneNamed:name];
+    if (ofZone) zoneTokens[name] = ofZone;
+  }
+  return [token tokenWithZoneNames:names zoneTokens:zoneTokens];
+}
+
 - (void)main
 {
   void (^completion)(FCLServerChangeToken *, BOOL, NSError *) = _fetchDatabaseChangesCompletionBlock;
@@ -349,24 +505,40 @@
     if (completion) completion(nil, NO, [NSError fcl_errorOfInvalidArguments:@"The change token is not one of this database."]);
     return;
   }
-  // The records are the default zone's, however they are named: what
-  // changed of any type changed that zone. With no token, it all did.
-  FCLRecordZoneID *zoneID = [FCLRecordZone defaultRecordZone].zoneID;
-  BOOL changed = _previousServerChangeToken == nil;
-  for (FCLRecordType *type in [schema typesInZone:zoneID] ?: @[]) {
+  // The zones the user made and deleted since; then, of each zone there
+  // is, whether a record of it changed. With no token, every zone did.
+  NSMutableOrderedSet<NSString *> *changed = [NSMutableOrderedSet orderedSet], *deleted = [NSMutableOrderedSet orderedSet];
+  if (!_previousServerChangeToken) [changed addObject:FCLRecordZoneDefaultName];
+  token = [self zonesMadeSince:token schema:schema changed:changed deleted:deleted error:&failure];
+  NSMutableArray<NSString *> *zoneNames = [NSMutableArray arrayWithObject:FCLRecordZoneDefaultName];
+  [zoneNames addObjectsFromArray:[token.zoneNames.allValues sortedArrayUsingSelector:@selector(compare:)]];
+  NSMutableDictionary<NSString *, FCLServerChangeToken *> *zoneTokens = [NSMutableDictionary dictionary];
+  for (NSString *name in token ? zoneNames : @[]) {
+    FCLRecordZoneID *zoneID = [[FCLRecordZoneID alloc] initWithZoneName:name ownerName:FCLCurrentUserDefaultName];
     // Only that something changed is asked: no field of it.
-    FCLChangeReader *reader = [[FCLChangeReader alloc] initWithType:type database:database token:token desiredKeys:@[] pageSize:_resultsLimit];
-    while (!reader.isAtEnd) {
-      NSArray<NSDictionary *> *entries = self.isCancelled ? nil : [reader nextPage:&failure];
-      if (!entries) {
-        if (completion) completion(nil, NO, failure ?: [NSError fcl_errorWithCode:FCLErrorOperationCancelled message:@"The operation was cancelled."]);
-        return;
-      }
-      changed = changed || entries.count > 0;
-      token = [token tokenWithLink:reader.link ofType:type.name];
+    FCLZoneChanges *changes = [[FCLZoneChanges alloc] initWithZoneID:zoneID database:database schema:schema token:[token tokenOfZoneNamed:name]
+                                                         desiredKeys:@[] pageSize:_resultsLimit error:&failure];
+    __block BOOL any = NO;
+    BOOL read = [changes readAll:YES cancelled:^BOOL { return self.isCancelled; }
+                           entry:^(FCLRecordType *type, NSDictionary *entry) { any = YES; } tokenUpdated:nil error:&failure];
+    if (!read) {
+      token = nil;
+      break;
     }
+    if (any) [changed addObject:name];
+    zoneTokens[name] = changes.token;
   }
-  if (changed && _recordZoneWithIDChangedBlock) _recordZoneWithIDChangedBlock(zoneID);
+  if (!token) {
+    if (completion) completion(nil, NO, failure ?: [NSError fcl_errorWithCode:FCLErrorInternalError message:@"The database's changes could not be read."]);
+    return;
+  }
+  token = [token tokenWithZoneNames:token.zoneNames zoneTokens:zoneTokens];
+  for (NSString *name in changed) {
+    if (_recordZoneWithIDChangedBlock) _recordZoneWithIDChangedBlock([[FCLRecordZoneID alloc] initWithZoneName:name ownerName:FCLCurrentUserDefaultName]);
+  }
+  for (NSString *name in deleted) {
+    if (_recordZoneWithIDWasDeletedBlock) _recordZoneWithIDWasDeletedBlock([[FCLRecordZoneID alloc] initWithZoneName:name ownerName:FCLCurrentUserDefaultName]);
+  }
   if (_changeTokenUpdatedBlock) _changeTokenUpdatedBlock(token);
   if (completion) completion(token, NO, nil);
 }

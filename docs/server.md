@@ -125,6 +125,18 @@ them. An app reads them as a record's `creationDate`, `modificationDate`,
 them. Each database also answers `CurrentUser()`, a function: the subject
 of whoever asks.
 
+**Record zones.** The private database also keeps the zones each user
+created (`CKModifyRecordZonesOperation`, [records.md](records.md#zones))
+as rows of a set of the server's own, `FCLRecordZone`: a row has the
+zone's name, and belongs to its user like any other row. A request says
+which zone it is about in the header `FCL-Zone: <name>`; without the
+header it is about the default zone. It sees that zone's rows and no
+others, and a row it creates is in that zone for good. Creating a row in
+a zone the user does not have is refused (400), and so is a second zone
+of the same name (409). Deleting a zone's row deletes the zone's records.
+A device's sync sends no such header, so devices have the default zone's
+rows only.
+
 Who is let in is HTTPServerKit's. With a sign-in set, a request that names
 no one is refused (401), in both databases. What follows from the
 settings:
@@ -392,7 +404,9 @@ same way, and the store carried over whole (`NSMigrationManager`, an
 inferred mapping), its history and its rows' owners with it. The store
 before is kept beside it as `private.sqlite.old` (and `public.sqlite.old`)
 until the next time. A store in a database server is changed in place
-instead, as a tenant's is. A store of a model that is no version of the compiled
+instead, as a tenant's is. A store made by an older `fcl-serve`, from
+before it kept each row's dates and users or the record zones, is brought
+up to date the same way the first time this build opens it. A store of a model that is no version of the compiled
 model stops the server from starting, with the store left as it was.
 
 ## A server of one's own

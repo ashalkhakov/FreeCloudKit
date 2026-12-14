@@ -23,7 +23,7 @@ static const NSUInteger FCLBatchSize = 100;
   self = [super init];
   if (!self) return nil;
   _zoneID = [zoneID copy];
-  _capabilities = FCLRecordZoneCapabilityAtomic;
+  _capabilities = FCLRecordZoneCapabilityAtomic | FCLRecordZoneCapabilityFetchChanges;
   return self;
 }
 
@@ -216,12 +216,12 @@ static const NSUInteger FCLBatchSize = 100;
   return [[FCLRecordID alloc] initWithRecordName:[subject isKindOfClass:[NSString class]] && [subject length] ? subject : FCLCurrentUserDefaultName];
 }
 
-- (NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize error:(NSError **)error
+- (NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize zone:(NSString *)zone error:(NSError **)error
 {
-  return [self pageAtURL:url pageSize:pageSize tracking:NO error:error];
+  return [self pageAtURL:url pageSize:pageSize zone:zone tracking:NO error:error];
 }
 
-- (NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize tracking:(BOOL)tracking error:(NSError **)error
+- (NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize zone:(NSString *)zone tracking:(BOOL)tracking error:(NSError **)error
 {
   ODataClient *client = [_container clientForDatabaseScope:_databaseScope];
   if (!client) {
@@ -231,7 +231,9 @@ static const NSUInteger FCLBatchSize = 100;
   NSMutableArray<NSString *> *preferred = [NSMutableArray array];
   if (tracking) [preferred addObject:@"odata.track-changes"];
   if (pageSize) [preferred addObject:[NSString stringWithFormat:@"odata.maxpagesize=%lu", (unsigned long)pageSize]];
-  NSDictionary *headers = preferred.count ? @{ @"Prefer": [preferred componentsJoinedByString:@", "] } : nil;
+  NSMutableDictionary<NSString *, NSString *> *headers = [NSMutableDictionary dictionary];
+  if (preferred.count) headers[@"Prefer"] = [preferred componentsJoinedByString:@", "];
+  if (zone.length) headers[FCLZoneHeader] = zone;
   NSError *failure = nil;
   id page = [client JSONAtURL:url headers:headers error:&failure];
   if (![page isKindOfClass:[NSDictionary class]]) {
@@ -239,6 +241,56 @@ static const NSUInteger FCLBatchSize = 100;
     return nil;
   }
   return page;
+}
+
+#pragma mark The zones its user made
+
+- (NSDictionary<NSString *, FCLRecord *> *)zonesMade:(NSError **)error
+{
+  FCLRecordSchema *schema = [self schema:error];
+  if (!schema) return nil;
+  FCLRecordType *type = schema.zoneType;
+  NSMutableDictionary<NSString *, FCLRecord *> *made = [NSMutableDictionary dictionary];
+  NSURL *url = type ? [type URLOfChangesWithDesiredKeys:nil error:error] : nil;
+  if (type && !url) return nil;
+  FCLRecordZoneID *zoneID = [FCLRecordZone defaultRecordZone].zoneID;
+  while (url) {
+    NSDictionary *page = [self pageAtURL:url pageSize:0 zone:nil error:error];
+    if (!page) return nil;
+    id rows = page[@"value"];
+    for (NSDictionary *row in [rows isKindOfClass:[NSArray class]] ? rows : @[]) {
+      FCLRecord *zone = [type recordOfRow:row zoneID:zoneID];
+      NSString *name = zone[FCLZoneNameAttribute];
+      if ([name isKindOfClass:[NSString class]] && name.length) made[name] = zone;
+    }
+    id link = page[@"@odata.nextLink"] ?: page[@"@nextLink"];
+    url = [link isKindOfClass:[NSString class]] ? [NSURL URLWithString:link relativeToURL:url].absoluteURL : nil;
+  }
+  return made;
+}
+
+- (NSDictionary<FCLRecordZoneID *, NSError *> *)errorsOfZonesWithIDs:(NSArray<FCLRecordZoneID *> *)zoneIDs error:(NSError **)error
+{
+  FCLRecordSchema *schema = [self schema:error];
+  if (!schema) return nil;
+  NSMutableDictionary<FCLRecordZoneID *, NSError *> *errors = [NSMutableDictionary dictionary];
+  NSDictionary<NSString *, FCLRecord *> *made = nil;
+  for (FCLRecordZoneID *zoneID in zoneIDs) {
+    if (errors[zoneID] || [schema zoneWithID:zoneID]) continue;
+    // Asked once, and only for a zone the user may have made.
+    if (!made && [schema zoneMayBeUsersOwn:zoneID] && !(made = [self zonesMade:error])) return nil;
+    if (!made[zoneID.zoneName]) errors[zoneID] = [NSError fcl_errorOfNoZone:zoneID];
+  }
+  return errors;
+}
+
+- (BOOL)hasZoneWithID:(FCLRecordZoneID *)zoneID error:(NSError **)error
+{
+  NSError *failure = nil;
+  NSDictionary<FCLRecordZoneID *, NSError *> *errors = [self errorsOfZonesWithIDs:@[ zoneID ] error:&failure];
+  if (errors && !errors.count) return YES;
+  if (error) *error = errors[zoneID] ?: failure;
+  return NO;
 }
 
 #pragma mark CloudKit's
@@ -307,29 +359,44 @@ static const NSUInteger FCLBatchSize = 100;
 
 #pragma mark Zones
 
-// Something asked of the service, off the caller's thread.
-- (void)ask:(void (^)(void))block
-{
-  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), block);
-}
-
 - (void)fetchAllRecordZonesWithCompletionHandler:(void (^)(NSArray<FCLRecordZone *> *, NSError *))completionHandler
 {
-  [self ask:^{
-    NSError *error = nil;
-    completionHandler([self schema:&error].zones, error);
-  }];
+  FCLFetchRecordZonesOperation *operation = [FCLFetchRecordZonesOperation fetchAllRecordZonesOperation];
+  NSMutableArray<FCLRecordZone *> *zones = [NSMutableArray array];
+  operation.perRecordZoneCompletionBlock = ^(FCLRecordZoneID *zoneID, FCLRecordZone *zone, NSError *error) {
+    if (zone) [zones addObject:zone];
+  };
+  operation.fetchRecordZonesCompletionBlock = ^(NSDictionary<FCLRecordZoneID *, FCLRecordZone *> *byID, NSError *error) {
+    completionHandler(error ? nil : zones, error);
+  };
+  [self addOperation:operation];
 }
 
 - (void)fetchRecordZoneWithID:(FCLRecordZoneID *)zoneID completionHandler:(void (^)(FCLRecordZone *, NSError *))completionHandler
 {
-  [self ask:^{
-    NSError *error = nil;
-    FCLRecordSchema *schema = [self schema:&error];
-    FCLRecordZone *found = [schema zoneWithID:zoneID];
-    if (schema && !found) error = [NSError fcl_errorOfNoZone:zoneID];
-    completionHandler(found, error);
-  }];
+  FCLFetchRecordZonesOperation *operation = [[FCLFetchRecordZonesOperation alloc] initWithRecordZoneIDs:@[ zoneID ]];
+  operation.fetchRecordZonesCompletionBlock = ^(NSDictionary<FCLRecordZoneID *, FCLRecordZone *> *byID, NSError *error) {
+    completionHandler(byID[zoneID], byID[zoneID] ? nil : [error fcl_errorOfItem:zoneID]);
+  };
+  [self addOperation:operation];
+}
+
+- (void)saveRecordZone:(FCLRecordZone *)zone completionHandler:(void (^)(FCLRecordZone *, NSError *))completionHandler
+{
+  FCLModifyRecordZonesOperation *operation = [[FCLModifyRecordZonesOperation alloc] initWithRecordZonesToSave:@[ zone ] recordZoneIDsToDelete:nil];
+  operation.modifyRecordZonesCompletionBlock = ^(NSArray<FCLRecordZone *> *saved, NSArray<FCLRecordZoneID *> *deleted, NSError *error) {
+    completionHandler(error ? nil : saved.firstObject, [error fcl_errorOfItem:zone.zoneID]);
+  };
+  [self addOperation:operation];
+}
+
+- (void)deleteRecordZoneWithID:(FCLRecordZoneID *)zoneID completionHandler:(void (^)(FCLRecordZoneID *, NSError *))completionHandler
+{
+  FCLModifyRecordZonesOperation *operation = [[FCLModifyRecordZonesOperation alloc] initWithRecordZonesToSave:nil recordZoneIDsToDelete:@[ zoneID ]];
+  operation.modifyRecordZonesCompletionBlock = ^(NSArray<FCLRecordZone *> *saved, NSArray<FCLRecordZoneID *> *deleted, NSError *error) {
+    completionHandler(error ? nil : zoneID, [error fcl_errorOfItem:zoneID]);
+  };
+  [self addOperation:operation];
 }
 
 @end

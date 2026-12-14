@@ -90,13 +90,15 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 // Which zones of a database have changes since a token: for each, the app
-// then fetches the zone's changes with its own token of that zone. The
-// records are the default zone's, which is the one told; the zone Core
-// Data's mirror names them in is another naming of the same records.
+// then fetches the zone's changes with its own token of that zone. Told
+// are the default zone and the zones the user made (FCLZones.h), one made
+// since the token among them, and those deleted since; never the zone
+// Core Data's mirror names records in, which is another naming of the
+// default zone's records.
 @interface FCLFetchDatabaseChangesOperation : FCLDatabaseOperation
 - (instancetype)init;
 - (instancetype)initWithPreviousServerChangeToken:(nullable FCLServerChangeToken *)previousServerChangeToken;
-// nil: the zone is told as changed.
+// nil: every zone is told as changed.
 @property (nonatomic, copy, nullable) FCLServerChangeToken *previousServerChangeToken;
 @property (nonatomic) NSUInteger resultsLimit;
 @property (nonatomic) BOOL fetchAllChanges;

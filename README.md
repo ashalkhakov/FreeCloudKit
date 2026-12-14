@@ -140,7 +140,9 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   record in the error; atomic saves; predicates, sort descriptors,
   `resultsLimit` and cursors; `desiredKeys`; `NSSecureCoding`; change
   tokens (`CKFetchRecordZoneChangesOperation`,
-  `CKFetchDatabaseChangesOperation`); each
+  `CKFetchDatabaseChangesOperation`); zones of the user's own in the
+  private database (`CKModifyRecordZonesOperation`,
+  `CKFetchRecordZonesOperation`); each
   record's creation and modification dates and the users who made and
   last changed it, also in queries; `fetchUserRecordIDWithCompletionHandler:`.
 - **Accounts**: `accountStatusWithCompletionHandler:` and
@@ -165,7 +167,7 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   be fetched as a record.
 - **Next to Apple's CloudKit on macOS**: the classes are named `FCL…`, and
   Apple's names are `#define`s you can leave out, so one app can link both.
-- **Checked**: 66 tests on every push, on Linux (x86_64 and aarch64) and
+- **Checked**: 69 tests on every push, on Linux (x86_64 and aarch64) and
   macOS, including two users syncing through a real `fcl-serve`, the
   server and its tenants kept in PostgreSQL, MySQL and MariaDB servers
   (Linux), and FreeCloudKitAdmin driven against a real server.
@@ -173,7 +175,7 @@ Apple's container: [the Core Data sync guide](docs/container.md).
 ## Limitations
 
 - **Not implemented**: subscriptions and push notifications, `CKAsset`,
-  list and location fields, `CKShare` and the shared database, custom zones, user discovery,
+  list and location fields, `CKShare` and the shared database, user discovery,
   `NSPersistentCloudKitContainerEventRequest`.
 - **No push.** Devices poll the server: every 60 seconds by default, and
   one second after each local save.

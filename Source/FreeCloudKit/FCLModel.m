@@ -14,6 +14,9 @@ NSString * const FCLModificationDateAttribute = @"fclModificationDate";
 NSString * const FCLCreatorAttribute = @"fclCreator";
 NSString * const FCLModifierAttribute = @"fclModifier";
 NSString * const FCLZoneAttribute = @"fclZone";
+NSString * const FCLZoneEntityName = @"FCLRecordZone";
+NSString * const FCLZoneNameAttribute = @"name";
+NSString * const FCLZoneHeader = @"FCL-Zone";
 
 // An optional String attribute of that name, to add to an entity.
 static NSAttributeDescription *FCLStringAttribute(NSString *name)
@@ -228,6 +231,20 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
   }
   if (versions) [record fcl_setRecordChangeTag:[self valueForKey:versions]];
   return record;
+}
+
+@end
+
+@implementation NSString (FCLRecordZoneName)
+
+- (BOOL)fcl_isRecordZoneName
+{
+  if (!self.length || self.length > 255 || [self hasPrefix:@"_"] || [self isEqualToString:FCLCoreDataZoneName]) return NO;
+  for (NSUInteger i = 0; i < self.length; i++) {
+    unichar c = [self characterAtIndex:i];
+    if (c < 0x21 || c > 0x7e) return NO;
+  }
+  return YES;
 }
 
 @end
