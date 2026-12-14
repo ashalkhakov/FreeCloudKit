@@ -483,6 +483,59 @@
   XCTAssertEqual(phone.syncEngine.issues.count, (NSUInteger)0, @"%@", phone.syncEngine.issues);
 }
 
+// What changed is told to the one whose it is, over the network: a user's
+// token says nothing of another's rows, and is of no use to another.
+- (void)testAUsersChangesAreToldToThemAlone
+{
+  // (History kept for a day: long enough for every token here.)
+  NSTask *server = [self startServerWithModelURL:[self modelURLOfVersion:2]
+                                      arguments:@[ @"-TrustedUserHeader", @"X-Forwarded-User", @"-HistoryRetention", @"86400" ]];
+  if (!server) return;
+  FCLContainer *alice = [self cloudOfUser:@"alice"], *bob = [self cloudOfUser:@"bob"];
+  FCLRecord *milk = [self noteTitled:@"Milk" savedIn:alice.privateCloudDatabase];
+  [self noteTitled:@"Eggs" savedIn:alice.privateCloudDatabase];
+  FCLRecord *his = [self noteTitled:@"Bob's" savedIn:bob.privateCloudDatabase];
+  NSArray<NSString *> *told = nil;
+  NSError *error = nil;
+  FCLServerChangeToken *hers = [self changesIn:alice.privateCloudDatabase since:nil are:&told error:&error];
+  XCTAssertNotNil(hers, @"%@", error);
+  XCTAssertEqualObjects(told, (@[ @"Eggs", @"Milk" ]));
+  FCLServerChangeToken *bobs = [self changesIn:bob.privateCloudDatabase since:nil are:&told error:&error];
+  XCTAssertNotNil(bobs, @"%@", error);
+  XCTAssertEqualObjects(told, @[ @"Bob's" ]);
+
+  // His change and her deletion: each is told their own.
+  XCTAssertNil([self retitle:his.recordID to:@"Bob's, changed" in:bob.privateCloudDatabase]);
+  XCTAssertNil([self deleteRecordWithID:milk.recordID in:alice.privateCloudDatabase]);
+  [self noteTitled:@"Jam" savedIn:alice.privateCloudDatabase];
+  FCLServerChangeToken *hersLater = [self changesIn:alice.privateCloudDatabase since:hers are:&told error:&error];
+  XCTAssertNotNil(hersLater, @"%@", error);
+  XCTAssertEqualObjects(told, (@[ @"Jam", [@"-" stringByAppendingString:milk.recordID.recordName] ]));
+  XCTAssertNotNil(([self changesIn:bob.privateCloudDatabase since:bobs are:&told error:&error]), @"%@", error);
+  XCTAssertEqualObjects(told, @[ @"Bob's, changed" ]);
+
+  // Her token in his hands tells him nothing of hers (not what she made
+  // since, nor what she deleted): only what changed of his.
+  XCTAssertNotNil(([self changesIn:bob.privateCloudDatabase since:hers are:&told error:&error]), @"%@", error);
+  XCTAssertEqualObjects(told, @[ @"Bob's, changed" ]);
+
+  // The public database's changes are everyone's, and a token of the
+  // private database is none of its.
+  [self noteTitled:@"For all" savedIn:alice.publicCloudDatabase];
+  FCLServerChangeToken *everyones = [self changesIn:bob.publicCloudDatabase since:nil are:&told error:&error];
+  XCTAssertNotNil(everyones, @"%@", error);
+  XCTAssertEqualObjects(told, @[ @"For all" ]);
+  XCTAssertNil(([self changesIn:bob.publicCloudDatabase since:bobs are:&told error:&error]));
+  XCTAssertEqual(error.code, (NSInteger)FCLErrorInvalidArguments, @"%@", error);
+
+  // The server stopped and started: a token goes on where it was.
+  [self stopServer:server];
+  if (![self startServerWithModelURL:[self modelURLOfVersion:2]]) return;
+  [self noteTitled:@"Bread" savedIn:alice.privateCloudDatabase];
+  XCTAssertNotNil(([self changesIn:alice.privateCloudDatabase since:hersLater are:&told error:&error]), @"%@", error);
+  XCTAssertEqualObjects(told, @[ @"Bread" ]);
+}
+
 // CloudKit's rule for a public database: everyone reads and adds, and a
 // record is changed and deleted by the one who made it.
 - (void)testAPublicRecordIsItsMakersToChangeAndDelete

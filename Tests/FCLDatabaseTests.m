@@ -13,6 +13,13 @@
   // What the last modify operation said.
   NSArray<FCLRecord *> *_saved;
   NSArray<FCLRecordID *> *_deleted;
+  // What the last fetch of a zone's changes told: the records by name,
+  // the deleted "Type name", whether more was to come, how many tokens
+  // came before the last.
+  NSMutableDictionary<NSString *, FCLRecord *> *_changed;
+  NSMutableArray<NSString *> *_gone;
+  BOOL _moreComing;
+  NSUInteger _tokensUpdated;
 }
 
 - (void)setUp
@@ -85,6 +92,135 @@
   FCLRecord *record = [self fetch:@[ recordID ] error:&error][recordID];
   XCTAssertNotNil(record, @"%@", error);
   return record;
+}
+
+// A zone's changes since a token, by an operation: what it told is kept
+// (see the ivars). The zone's token; nil, and the zone's error.
+- (FCLServerChangeToken *)changesOfZone:(FCLRecordZoneID *)zoneID
+                                  since:(FCLServerChangeToken *)token
+                                  limit:(NSUInteger)limit
+                                    all:(BOOL)all
+                            desiredKeys:(NSArray<NSString *> *)desiredKeys
+                                  error:(NSError **)error
+{
+  FCLFetchRecordZoneChangesConfiguration *configuration = [[FCLFetchRecordZoneChangesConfiguration alloc] init];
+  configuration.previousServerChangeToken = token;
+  configuration.resultsLimit = limit;
+  configuration.desiredKeys = desiredKeys;
+  FCLFetchRecordZoneChangesOperation *operation = [[FCLFetchRecordZoneChangesOperation alloc] initWithRecordZoneIDs:@[ zoneID ]
+                                                                                    configurationsByRecordZoneID:@{ zoneID: configuration }];
+  XCTAssertTrue(operation.fetchAllChanges);
+  operation.fetchAllChanges = all;
+  NSMutableDictionary<NSString *, FCLRecord *> *changed = [NSMutableDictionary dictionary];
+  NSMutableArray<NSString *> *gone = [NSMutableArray array];
+  __block FCLServerChangeToken *next = nil;
+  __block NSError *zoneError = nil, *operationError = nil;
+  __block BOOL more = NO;
+  __block NSUInteger zonesDone = 0, updates = 0, done = 0;
+  operation.recordWasChangedBlock = ^(FCLRecordID *recordID, FCLRecord *record, NSError *recordError) {
+    XCTAssertEqualObjects(recordID, record.recordID);
+    XCTAssertEqualObjects(recordID.zoneID, zoneID);
+    XCTAssertNil(recordError);
+    XCTAssertEqual(zonesDone, (NSUInteger)0, @"a record is told before its zone is done");
+    changed[recordID.recordName] = record;
+  };
+  operation.recordWithIDWasDeletedBlock = ^(FCLRecordID *recordID, NSString *recordType) {
+    XCTAssertEqualObjects(recordID.zoneID, zoneID);
+    [gone addObject:[NSString stringWithFormat:@"%@ %@", recordType, recordID.recordName]];
+  };
+  operation.recordZoneChangeTokensUpdatedBlock = ^(FCLRecordZoneID *told, FCLServerChangeToken *soFar, NSData *clientData) {
+    XCTAssertEqualObjects(told, zoneID);
+    XCTAssertNotNil(soFar);
+    updates++;
+  };
+  operation.recordZoneFetchCompletionBlock = ^(FCLRecordZoneID *told, FCLServerChangeToken *last, NSData *clientData, BOOL moreComing, NSError *failure) {
+    XCTAssertEqualObjects(told, zoneID);
+    XCTAssertEqual(done, (NSUInteger)0, @"a zone is done before the operation is");
+    next = last;
+    more = moreComing;
+    zoneError = failure;
+    zonesDone++;
+  };
+  operation.fetchRecordZoneChangesCompletionBlock = ^(NSError *failure) {
+    operationError = failure;
+    done++;
+  };
+  [self run:operation];
+  XCTAssertEqual(zonesDone, (NSUInteger)1);
+  XCTAssertEqual(done, (NSUInteger)1);
+  XCTAssertEqual(next == nil, zoneError != nil);
+  if (zoneError) {
+    XCTAssertEqual(operationError.code, (NSInteger)FCLErrorPartialFailure, @"%@", operationError);
+    XCTAssertEqualObjects(operationError.userInfo[FCLPartialErrorsByItemIDKey][zoneID], zoneError);
+  } else {
+    XCTAssertNil(operationError, @"%@", operationError);
+  }
+  _changed = changed;
+  _gone = gone;
+  _moreComing = more;
+  _tokensUpdated = updates;
+  if (error) *error = zoneError;
+  return next;
+}
+
+- (FCLServerChangeToken *)changesOfZone:(FCLRecordZoneID *)zoneID since:(FCLServerChangeToken *)token
+{
+  NSError *error = nil;
+  FCLServerChangeToken *next = [self changesOfZone:zoneID since:token limit:0 all:YES desiredKeys:nil error:&error];
+  XCTAssertNotNil(next, @"%@", error);
+  return next;
+}
+
+// The titles (or names) of the records the last fetch of changes told, sorted.
+- (NSArray<NSString *> *)changedTitles
+{
+  NSMutableArray<NSString *> *titles = [NSMutableArray array];
+  for (FCLRecord *record in _changed.allValues) [titles addObject:record[@"title"] ?: record[@"name"] ?: record[@"CD_title"] ?: @"?"];
+  return [titles sortedArrayUsingSelector:@selector(compare:)];
+}
+
+// A token as an app keeps one: archived, and read back.
+- (FCLServerChangeToken *)kept:(FCLServerChangeToken *)token
+{
+  NSError *error = nil;
+  NSData *data = [NSKeyedArchiver archivedDataWithRootObject:token requiringSecureCoding:YES error:&error];
+  XCTAssertNotNil(data, @"%@", error);
+  FCLServerChangeToken *read = [NSKeyedUnarchiver unarchivedObjectOfClass:[FCLServerChangeToken class] fromData:data error:&error];
+  XCTAssertEqualObjects(read, token, @"%@", error);
+  return read;
+}
+
+// Which zones of the database changed since a token, by an operation; the
+// database's token.
+- (FCLServerChangeToken *)zonesChangedSince:(FCLServerChangeToken *)token are:(NSArray<FCLRecordZoneID *> **)zoneIDs error:(NSError **)error
+{
+  FCLFetchDatabaseChangesOperation *operation = [[FCLFetchDatabaseChangesOperation alloc] initWithPreviousServerChangeToken:token];
+  NSMutableArray<FCLRecordZoneID *> *changed = [NSMutableArray array];
+  __block FCLServerChangeToken *next = nil, *updated = nil;
+  __block NSError *failure = nil;
+  __block NSUInteger done = 0;
+  operation.recordZoneWithIDChangedBlock = ^(FCLRecordZoneID *zoneID) {
+    [changed addObject:zoneID];
+  };
+  operation.recordZoneWithIDWasDeletedBlock = ^(FCLRecordZoneID *zoneID) {
+    XCTFail(@"no zone is deleted: %@", zoneID);
+  };
+  operation.changeTokenUpdatedBlock = ^(FCLServerChangeToken *soFar) {
+    updated = soFar;
+  };
+  operation.fetchDatabaseChangesCompletionBlock = ^(FCLServerChangeToken *last, BOOL moreComing, NSError *operationError) {
+    XCTAssertFalse(moreComing);
+    next = last;
+    failure = operationError;
+    done++;
+  };
+  [self run:operation];
+  XCTAssertEqual(done, (NSUInteger)1);
+  XCTAssertEqual(next == nil, failure != nil);
+  if (next) XCTAssertEqualObjects(updated, next);
+  if (zoneIDs) *zoneIDs = changed;
+  if (error) *error = failure;
+  return next;
 }
 
 - (FCLRecord *)noteTitled:(NSString *)title
@@ -334,7 +470,243 @@
   XCTAssertEqualObjects(([self titlesWhere:@"folder == %@", folder.recordID]), @[ @"Loose" ]);
 }
 
+- (void)testRecordsThatReferToEachOtherAreSavedTogether
+{
+  FCLRecord *folder = [[FCLRecord alloc] initWithRecordType:@"Folder"];
+  folder[@"name"] = @"Trips";
+  FCLRecord *note = [self noteTitled:@"Lisbon"];
+  note[@"folder"] = [[FCLReference alloc] initWithRecord:folder action:FCLReferenceActionNone];
+  folder[@"cover"] = [[FCLReference alloc] initWithRecord:note action:FCLReferenceActionNone];
+  // Neither is there for the other to refer to: both are, once saved.
+  NSError *failure = [self save:@[ folder, note ]];
+  XCTAssertNil(failure, @"%@", failure.userInfo[FCLPartialErrorsByItemIDKey]);
+  XCTAssertNotNil(folder.recordChangeTag);
+  XCTAssertNotNil(note.recordChangeTag);
+
+  NSError *error = nil;
+  NSDictionary<FCLRecordID *, FCLRecord *> *read = [self fetch:@[ folder.recordID, note.recordID ] error:&error];
+  XCTAssertNil(error);
+  XCTAssertEqualObjects([(FCLReference *)read[folder.recordID][@"cover"] recordID], note.recordID);
+  XCTAssertEqualObjects([(FCLReference *)read[note.recordID][@"folder"] recordID], folder.recordID);
+  XCTAssertEqualObjects(read[folder.recordID].recordChangeTag, folder.recordChangeTag, @"the record here is the one there");
+  XCTAssertEqualObjects(read[note.recordID].recordChangeTag, note.recordChangeTag);
+
+  // Saved again as they are, changed: nothing is in the way.
+  folder[@"name"] = @"Journeys";
+  note[@"title"] = @"Porto";
+  XCTAssertNil(([self save:@[ note, folder ]]));
+
+  // Each on its own, they are saved as well.
+  FCLRecord *other = [[FCLRecord alloc] initWithRecordType:@"Folder"];
+  other[@"name"] = @"Work";
+  FCLRecord *plan = [self noteTitled:@"Plan"];
+  plan[@"folder"] = other.recordID;
+  other[@"cover"] = plan.recordID;
+  failure = [self save:@[ plan, other ] delete:nil policy:FCLRecordSaveIfServerRecordUnchanged atomic:NO];
+  XCTAssertNil(failure, @"%@", failure.userInfo[FCLPartialErrorsByItemIDKey]);
+  XCTAssertEqualObjects(([self titlesWhere:@"coverOf == %@", other.recordID]), @[ @"Plan" ]);
+
+  // One of the two refused (a field its type has not): neither is there.
+  FCLRecord *third = [[FCLRecord alloc] initWithRecordType:@"Folder"];
+  third[@"name"] = @"Third";
+  FCLRecord *bad = [self noteTitled:@"Bad"];
+  bad[@"folder"] = third.recordID;
+  bad[@"colour"] = @"red";
+  third[@"cover"] = bad.recordID;
+  failure = [self save:@[ third, bad ]];
+  XCTAssertEqual([self errorOf:bad.recordID in:failure].code, (NSInteger)FCLErrorInvalidArguments);
+  XCTAssertEqual([self errorOf:third.recordID in:failure].code, (NSInteger)FCLErrorBatchRequestFailed);
+  XCTAssertEqualObjects([self atService:@"Folder" values:@"name"], (@[ @"Journeys", @"Work" ]));
+}
+
+#pragma mark Changes
+
+- (void)testAZonesChangesAreToldFromWhereATokenLeftThem
+{
+  FCLRecordZoneID *zoneID = [FCLRecordZone defaultRecordZone].zoneID;
+  FCLRecord *folder = [[FCLRecord alloc] initWithRecordType:@"Folder"];
+  folder[@"name"] = @"Shopping";
+  FCLRecord *milk = [self noteTitled:@"Milk"], *eggs = [self noteTitled:@"Eggs"], *bread = [self noteTitled:@"Bread"];
+  milk[@"folder"] = folder.recordID;
+  milk[@"body"] = @"Two litres";
+  XCTAssertNil(([self save:@[ folder, milk, eggs, bread ]]));
+
+  // With no token: every record of the zone, as the service has it.
+  FCLServerChangeToken *first = [self changesOfZone:zoneID since:nil];
+  XCTAssertEqualObjects([self changedTitles], (@[ @"Bread", @"Eggs", @"Milk", @"Shopping" ]));
+  XCTAssertEqualObjects(_gone, @[]);
+  XCTAssertFalse(_moreComing);
+  FCLRecord *told = _changed[milk.recordID.recordName];
+  XCTAssertEqualObjects(told.recordType, @"Note");
+  XCTAssertEqualObjects(told[@"body"], @"Two litres");
+  XCTAssertEqualObjects([(FCLReference *)told[@"folder"] recordID], folder.recordID);
+  XCTAssertEqualObjects(told.recordChangeTag, milk.recordChangeTag, @"it is saved as the one it is");
+  first = [self kept:first];
+
+  // Nothing since: nothing told.
+  FCLServerChangeToken *second = [self changesOfZone:zoneID since:first];
+  XCTAssertEqualObjects(_changed, @{});
+  XCTAssertEqualObjects(_gone, @[]);
+
+  // One changed, one deleted, one made: those, and no other.
+  milk[@"title"] = @"Oat milk";
+  FCLRecord *jam = [self noteTitled:@"Jam"];
+  XCTAssertNil(([self save:@[ milk, jam ] delete:@[ eggs.recordID ] policy:FCLRecordSaveIfServerRecordUnchanged atomic:YES]));
+  FCLServerChangeToken *third = [self changesOfZone:zoneID since:second];
+  XCTAssertEqualObjects([self changedTitles], (@[ @"Jam", @"Oat milk" ]));
+  XCTAssertEqualObjects(_gone, (@[ [@"Note " stringByAppendingString:eggs.recordID.recordName] ]));
+  // The same from the token before, as often as it is asked.
+  [self changesOfZone:zoneID since:first];
+  XCTAssertEqualObjects([self changedTitles], (@[ @"Jam", @"Oat milk" ]));
+  XCTAssertEqual(_gone.count, (NSUInteger)1);
+  [self changesOfZone:zoneID since:third];
+  XCTAssertEqualObjects(_changed, @{});
+  XCTAssertEqualObjects(_gone, @[]);
+
+  // Only some fields of each.
+  NSError *error = nil;
+  XCTAssertNotNil(([self changesOfZone:zoneID since:nil limit:0 all:YES desiredKeys:@[ @"title" ] error:&error]), @"%@", error);
+  XCTAssertEqualObjects(_changed[milk.recordID.recordName][@"title"], @"Oat milk");
+  XCTAssertNil(_changed[milk.recordID.recordName][@"body"]);
+
+  // A few at a time: the operation goes on by itself, a token for each
+  // page it has told; or stops and says more is to come.
+  FCLServerChangeToken *paged = [self changesOfZone:zoneID since:nil limit:1 all:YES desiredKeys:nil error:&error];
+  XCTAssertNotNil(paged, @"%@", error);
+  XCTAssertEqualObjects([self changedTitles], (@[ @"Bread", @"Jam", @"Oat milk", @"Shopping" ]));
+  XCTAssertGreaterThanOrEqual(_tokensUpdated, (NSUInteger)2);
+  XCTAssertFalse(_moreComing);
+  NSMutableSet<NSString *> *titles = [NSMutableSet set];
+  FCLServerChangeToken *token = nil;
+  NSUInteger asked = 0;
+  do {
+    token = [self kept:[self changesOfZone:zoneID since:token limit:1 all:NO desiredKeys:nil error:&error]];
+    XCTAssertNotNil(token, @"%@", error);
+    XCTAssertLessThanOrEqual(_changed.count, (NSUInteger)2, @"a page of each type at most");
+    [titles addObjectsFromArray:[self changedTitles]];
+    asked++;
+  } while (token && _moreComing && asked < 20);
+  XCTAssertGreaterThan(asked, (NSUInteger)1);
+  XCTAssertEqualObjects(titles, ([NSSet setWithObjects:@"Bread", @"Jam", @"Oat milk", @"Shopping", nil]));
+  [self changesOfZone:zoneID since:token];
+  XCTAssertEqualObjects(_changed, @{}, @"read to its end, the token is where the changes go on");
+
+  // The zone Core Data's mirror names records in has the same records,
+  // named its way; a token is its own zone's.
+  FCLRecordZoneID *mirrored = [[FCLRecordZoneID alloc] initWithZoneName:@"com.apple.coredata.cloudkit.zone" ownerName:FCLCurrentUserDefaultName];
+  FCLServerChangeToken *ofMirrored = [self changesOfZone:mirrored since:nil];
+  XCTAssertEqual(_changed.count, (NSUInteger)4);
+  XCTAssertEqualObjects(_changed[milk.recordID.recordName].recordType, @"CD_Note");
+  XCTAssertEqualObjects(_changed[milk.recordID.recordName][@"CD_title"], @"Oat milk");
+  XCTAssertNil(([self changesOfZone:zoneID since:ofMirrored limit:0 all:YES desiredKeys:nil error:&error]));
+  XCTAssertEqual(error.code, (NSInteger)FCLErrorInvalidArguments, @"%@", error);
+  XCTAssertNil(([self changesOfZone:[[FCLRecordZoneID alloc] initWithZoneName:@"Elsewhere" ownerName:FCLCurrentUserDefaultName]
+                              since:nil limit:0 all:YES desiredKeys:nil error:&error]));
+  XCTAssertEqual(error.code, (NSInteger)FCLErrorZoneNotFound, @"%@", error);
+
+  // History the service keeps no more: the token is of no use, and says so.
+  [NSThread sleepForTimeInterval:0.01];
+  XCTAssertTrue([self.service pruneHistoryBeforeDate:[NSDate date] error:&error], @"%@", error);
+  XCTAssertNil(([self changesOfZone:zoneID since:third limit:0 all:YES desiredKeys:nil error:&error]));
+  XCTAssertEqual(error.code, (NSInteger)FCLErrorChangeTokenExpired, @"%@", error);
+  XCTAssertEqualObjects(error.domain, FCLErrorDomain);
+  // The zone read again, with none.
+  FCLServerChangeToken *again = [self changesOfZone:zoneID since:nil];
+  XCTAssertEqual(_changed.count, (NSUInteger)4);
+  bread[@"title"] = @"Rye bread";
+  XCTAssertNil(([self save:@[ bread ]]));
+  [self changesOfZone:zoneID since:again];
+  XCTAssertEqualObjects([self changedTitles], @[ @"Rye bread" ]);
+}
+
+- (void)testADatabaseSaysWhichZonesChanged
+{
+  FCLRecordZoneID *zoneID = [FCLRecordZone defaultRecordZone].zoneID;
+  XCTAssertNil(([self save:@[ [self noteTitled:@"Milk"] ]]));
+  // With no token: every zone.
+  NSArray<FCLRecordZoneID *> *zoneIDs = nil;
+  NSError *error = nil;
+  FCLServerChangeToken *first = [self zonesChangedSince:nil are:&zoneIDs error:&error];
+  XCTAssertNotNil(first, @"%@", error);
+  XCTAssertEqualObjects(zoneIDs, @[ zoneID ]);
+  first = [self kept:first];
+  // Nothing since: none.
+  FCLServerChangeToken *second = [self zonesChangedSince:first are:&zoneIDs error:&error];
+  XCTAssertNotNil(second, @"%@", error);
+  XCTAssertEqualObjects(zoneIDs, @[]);
+  // A record made, and one deleted: the zone it is in.
+  FCLRecord *eggs = [self noteTitled:@"Eggs"];
+  XCTAssertNil(([self save:@[ eggs ]]));
+  FCLServerChangeToken *third = [self zonesChangedSince:second are:&zoneIDs error:&error];
+  XCTAssertEqualObjects(zoneIDs, @[ zoneID ], @"%@", error);
+  XCTAssertNil(([self save:nil delete:@[ eggs.recordID ] policy:FCLRecordSaveIfServerRecordUnchanged atomic:YES]));
+  XCTAssertNotNil(([self zonesChangedSince:third are:&zoneIDs error:&error]), @"%@", error);
+  XCTAssertEqualObjects(zoneIDs, @[ zoneID ]);
+
+  // A zone's token is no database's, nor a database's a zone's.
+  FCLServerChangeToken *ofZone = [self changesOfZone:zoneID since:nil];
+  XCTAssertNil(([self zonesChangedSince:ofZone are:NULL error:&error]));
+  XCTAssertEqual(error.code, (NSInteger)FCLErrorInvalidArguments, @"%@", error);
+  XCTAssertNil(([self changesOfZone:zoneID since:third limit:0 all:YES desiredKeys:nil error:&error]));
+  XCTAssertEqual(error.code, (NSInteger)FCLErrorInvalidArguments, @"%@", error);
+
+  // History the service keeps no more.
+  [NSThread sleepForTimeInterval:0.01];
+  XCTAssertTrue([self.service pruneHistoryBeforeDate:[NSDate date] error:&error], @"%@", error);
+  XCTAssertNil(([self zonesChangedSince:third are:NULL error:&error]));
+  XCTAssertEqual(error.code, (NSInteger)FCLErrorChangeTokenExpired, @"%@", error);
+}
+
 #pragma mark Queries
+
+- (void)testAQueryIsKeptWithWhatItAsks
+{
+  FCLRecord *folder = [[FCLRecord alloc] initWithRecordType:@"Folder"];
+  folder[@"name"] = @"Shopping";
+  FCLRecord *milk = [self noteTitled:@"Milk"], *eggs = [self noteTitled:@"Eggs"], *bread = [self noteTitled:@"Bread"];
+  milk[@"folder"] = folder.recordID;
+  eggs[@"folder"] = folder.recordID;
+  eggs[@"pinned"] = @YES;
+  XCTAssertNil(([self save:@[ folder, milk, eggs, bread ]]));
+  NSDate *later = [NSDate dateWithTimeIntervalSinceNow:3600];
+  NSArray<NSPredicate *> *predicates = @[
+    [NSPredicate predicateWithValue:YES],
+    [NSPredicate predicateWithFormat:@"folder == %@ AND (pinned == YES OR title BEGINSWITH %@)", folder.recordID, @"Mi"],
+    [NSPredicate predicateWithFormat:@"folder == %@", [[FCLReference alloc] initWithRecord:folder action:FCLReferenceActionNone]],
+    [NSPredicate predicateWithFormat:@"title IN %@", (@[ @"Bread", @"Eggs", @"Jam" ])],
+    [NSPredicate predicateWithFormat:@"NOT (title CONTAINS[c] %@)", @"EGG"],
+    [NSPredicate predicateWithFormat:@"title BETWEEN %@", (@[ @"C", @"F" ])],
+    [NSPredicate predicateWithFormat:@"folder == nil AND title != %@", @"Jam"],
+    [NSPredicate predicateWithFormat:@"modificationDate < %@ OR body == %@", later, [@"text" dataUsingEncoding:NSUTF8StringEncoding]],
+  ];
+  for (NSPredicate *predicate in predicates) {
+    FCLQuery *query = [[FCLQuery alloc] initWithRecordType:@"Note" predicate:predicate];
+    query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"title" ascending:NO] ];
+    NSError *error = nil;
+    NSData *data = [NSKeyedArchiver archivedDataWithRootObject:query requiringSecureCoding:YES error:&error];
+    XCTAssertNotNil(data, @"%@: %@", predicate, error);
+    FCLQuery *kept = [NSKeyedUnarchiver unarchivedObjectOfClass:[FCLQuery class] fromData:data error:&error];
+    XCTAssertNotNil(kept, @"%@: %@", predicate, error);
+    XCTAssertEqualObjects(kept.recordType, @"Note");
+    XCTAssertEqualObjects(kept.sortDescriptors.firstObject.key, @"title");
+    XCTAssertFalse(kept.sortDescriptors.firstObject.ascending);
+    XCTAssertEqualObjects(kept.predicate.predicateFormat, predicate.predicateFormat);
+    // (The service of these tests keeps no date of a row to ask by.)
+    if (predicate == predicates.lastObject) continue;
+    NSArray<NSString *> *found = [self field:@"title" of:[self recordsOf:query limit:0 desiredKeys:nil pages:NULL]];
+    NSArray<NSString *> *foundByKept = kept ? [self field:@"title" of:[self recordsOf:kept limit:0 desiredKeys:nil pages:NULL]] : nil;
+    XCTAssertEqualObjects(foundByKept, found, @"%@", predicate);
+    if (predicate == predicates.firstObject) XCTAssertEqualObjects(found, (@[ @"Milk", @"Eggs", @"Bread" ]));
+    if ([predicate.predicateFormat containsString:@"BETWEEN"]) XCTAssertEqualObjects(found, @[ @"Eggs" ]);
+  }
+  // One with no sort stays with none.
+  FCLQuery *plain = [[FCLQuery alloc] initWithRecordType:@"Folder" predicate:[NSPredicate predicateWithFormat:@"name == %@", @"Shopping"]];
+  FCLQuery *kept = [NSKeyedUnarchiver unarchivedObjectOfClass:[FCLQuery class]
+                                                      fromData:[NSKeyedArchiver archivedDataWithRootObject:plain requiringSecureCoding:YES error:NULL]
+                                                         error:NULL];
+  XCTAssertNil(kept.sortDescriptors);
+  XCTAssertEqualObjects(([self field:@"name" of:[self recordsOf:kept limit:0 desiredKeys:nil pages:NULL]]), @[ @"Shopping" ]);
+}
 
 - (void)testAQueryFindsSortsAndPages
 {

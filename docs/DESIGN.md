@@ -297,9 +297,12 @@ In the admin app:
   ETag, `If-None-Match: *` for one not known to be there); how a query's
   predicate and sort descriptors are the entity's, a record's dates and
   users among them where the service keeps them.
-- **Does:** gives the request that reads records by name, saves one or
-  deletes one, and the URL a query's rows are read from; makes the record
-  a row is; tells a record it was saved, with the answer.
+- **Does:** gives the request that reads records by name, saves one
+  (with some of its fields left for later, and the request that sends
+  those) or deletes one, and the URL a query's rows are read from, or
+  every row for a service asked to keep the place; makes the record a row
+  is; says which record an entry of its changes tells is gone; tells a
+  record it was saved, with the answer.
 - **Collaborates with:** ODataKit's `ODataPropertyMapper`,
   `ODataQueryBuilder` and `ODataValueCoder`.
 
@@ -313,8 +316,10 @@ In the admin app:
 - **Know:** what the app asked (IDs, records, a query or a cursor, the
   policy, the blocks).
 - **Decide:** the order records are saved in (one after those it refers
-  to); that nothing is sent of an atomic operation one of whose records
-  cannot be asked; each record's outcome and error; that a record refused
+  to); which fields of a record wait until the record they refer to is
+  there (records that refer to each other, neither of them at the service
+  yet), sent once all are; that nothing is sent of an atomic operation one
+  of whose records cannot be asked; each record's outcome and error; that a record refused
   for another version has the service's record fetched for its error.
 - **Collaborate with:** `FCLRecordSchema` and `FCLRecordType` (what to
   ask), `FCLDatabase` (asking), `FCLAnswer`, `FCLRecordSearch`.
@@ -324,8 +329,41 @@ In the admin app:
   answer), whether it was taken, whether it was refused for itself, its
   error in CloudKit's terms, its row or rows, and the row's version.
 
+### Change token (`FCLServerChangeToken`, CloudKit's `CKServerChangeToken`)
+- **Knows:** the zone and database it is a place in (no zone: the
+  database's own), and for each record type the service's link its
+  changes go on from. A value: a token further on is another token. It
+  archives.
+- **Decides:** whether it is a place in a given zone of a given database.
+
+### Change reader (`FCLChangeReader`, private to the change operations)
+- **Knows:** one record type's place in its changes: the link, whether
+  the token had it, whether the last page was read.
+- **Does:** reads the next page (the first one asking the service to keep
+  the place), and says where the changes go on after it.
+- **Decides:** that a link of the token's the service refuses (410, 400)
+  is the token expired (history deleted after `HistoryRetention`, or the
+  store another one: see "How the server keeps users apart", 4).
+
+### Change operations (`FCLFetchRecordZoneChangesOperation`, `FCLFetchDatabaseChangesOperation`)
+- **Know:** the zones and their configurations (token, page size, fields),
+  or the database's token; the blocks.
+- **Decide:** that a token of another zone or database is refused; when to
+  stop (every page, or one of each type and more to come); each zone's
+  outcome, and the operation's.
+- **Do:** read each record type of the zone through a reader, tell each
+  entry as a record changed or a record gone, and hand on the token that
+  has each type's new place. The database's operation asks for no field:
+  any entry is the default zone changed.
+- **Collaborate with:** `FCLRecordSchema` (the zone's types),
+  `FCLRecordType` (the URL, the record of a row, the name an entry
+  removes), `FCLDatabase` (a page read), `FCLServerChangeToken`.
+
 ### Query and cursor (`FCLQuery`, `FCLQueryCursor`)
-- **Query knows:** the record type, predicate and sort descriptors.
+- **Query knows:** the record type, predicate and sort descriptors. It
+  archives; what an archive keeps of a predicate or an expression is that
+  predicate's or expression's own (`NSPredicate (FCLArchive)`,
+  `NSExpression (FCLArchive)`), the same on both platforms.
 - **Cursor knows:** the service's link to the next page, and the type and
   zone its records are named in. It archives.
 
@@ -353,7 +391,8 @@ In the admin app:
   `StoreLocation`, `StoreSchema`, the password from the environment; with
   none of them the folder) and what is wrong with those settings; the
   container's service root and each database's root under it; whether a
-  sign-in is set.
+  sign-in is set. (`HistoryRetention`, like the page limits, is the
+  service's own: the application hands it on.)
 
 ### Server database (`FCLServerDatabase`)
 - **Knows:** its scope and name (private, public); its `ODataService` and

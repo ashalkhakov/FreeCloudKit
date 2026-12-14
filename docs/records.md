@@ -36,7 +36,8 @@ query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"title" asce
 | `CKModifyRecordsOperation` | `savePolicy`, `atomic`, per-record save and delete blocks, completion block |
 | `CKQueryOperation` | `resultsLimit`, `desiredKeys`, `zoneID`, cursors |
 | `CKRecord`, `CKRecordID`, `CKRecordZoneID`, `CKReference` | `NSSecureCoding`, `encodeSystemFieldsWithCoder:`, `changedKeys` |
-| `CKQuery`, `CKQueryCursor` | Cursors support `NSSecureCoding`; queries do not |
+| `CKQuery`, `CKQueryCursor` | Both support `NSSecureCoding` |
+| `CKFetchRecordZoneChangesOperation`, `CKFetchDatabaseChangesOperation`, `CKServerChangeToken` | What changed since a token, see [Fetching changes](#fetching-changes) |
 | `CKRecordZone`, `fetchAllRecordZonesWithCompletionHandler:`, `fetchRecordZoneWithID:` | Two fixed zones, see below |
 
 Completion blocks run on a background queue, as CloudKit's do.
@@ -113,9 +114,11 @@ in it succeeds, or none is applied. The record that caused the failure gets
 its own error and the others get `CKErrorBatchRequestFailed`. Set
 `atomic = NO` to apply each record independently.
 
-When records in one operation refer to each other, the referenced record
-is saved first, whatever order you list them in. Deleting a record that
-does not exist is not an error.
+When a record in an operation refers to another one in it, the referenced
+record is saved first, whatever order you list them in. Two new records
+may also refer to each other: both are created, then the references that
+had to wait are set, in the same operation. Deleting a record that does
+not exist is not an error.
 
 An operation's error is `CKErrorPartialFailure` with each record's error
 under `CKPartialErrorsByItemIDKey`, as in CloudKit. The one-record calls
@@ -132,14 +135,56 @@ Predicates and sort descriptors name fields:
 [NSPredicate predicateWithFormat:@"title IN %@", titles]
 ```
 
-Comparisons, `BEGINSWITH`, `ENDSWITH`, `CONTAINS`, `IN`, `AND`, `OR` and `NOT` are
-translated to the server's filter language. A predicate the server cannot
+Comparisons, `BEGINSWITH`, `ENDSWITH`, `CONTAINS`, `IN`, `BETWEEN`, `AND`,
+`OR` and `NOT` are translated to the server's filter language. A predicate the server cannot
 evaluate, or one that names an unknown field, fails with
 `CKErrorInvalidArguments`.
 
 `resultsLimit` is the page size. When more results remain,
 `queryCompletionBlock` receives a `CKQueryCursor`; start another
 `CKQueryOperation` with it for the next page.
+
+A `CKQuery` can be archived with `NSKeyedArchiver`, its predicate
+included, as long as the predicate compares fields with strings, numbers,
+dates, data, record IDs, references, or lists of those.
+
+## Fetching changes
+
+To keep a local copy up to date without reading everything again, ask
+what changed since last time:
+
+```objc
+CKFetchRecordZoneChangesConfiguration *since = [[CKFetchRecordZoneChangesConfiguration alloc] init];
+since.previousServerChangeToken = savedToken;      // nil the first time: every record
+CKFetchRecordZoneChangesOperation *changes =
+    [[CKFetchRecordZoneChangesOperation alloc] initWithRecordZoneIDs:@[ zoneID ]
+                                       configurationsByRecordZoneID:@{ zoneID: since }];
+changes.recordWasChangedBlock = ^(CKRecordID *recordID, CKRecord *record, NSError *error) { /* created or changed */ };
+changes.recordWithIDWasDeletedBlock = ^(CKRecordID *recordID, CKRecordType recordType) { /* deleted */ };
+changes.recordZoneFetchCompletionBlock = ^(CKRecordZoneID *zoneID, CKServerChangeToken *token, NSData *data,
+                                           BOOL moreComing, NSError *error) { /* save the token */ };
+[database addOperation:changes];
+```
+
+- A `CKServerChangeToken` supports `NSSecureCoding`: archive it and use
+  it in a later run. Asking again with the same token gives the same
+  changes again.
+- `resultsLimit` is the page size. With `fetchAllChanges = YES` (the
+  default) the operation reads every page and calls
+  `recordZoneChangeTokensUpdatedBlock` with a token after each one. With
+  `NO` it reads one page of each record type and sets `moreComing`.
+- `CKFetchDatabaseChangesOperation` says whether anything in the database
+  changed since its own token, by reporting the default zone as changed.
+- A token can expire: when the server is set to delete old history
+  (`HistoryRetention`,
+  [server.md](server.md#history-and-a-new-version-of-the-model)) and the
+  token is older than that, or when the server's data was replaced by
+  another store (a restored backup, a tenant moved to another storage).
+  The fetch then fails with `CKErrorChangeTokenExpired`: discard your copy
+  and fetch again with no token.
+- A token belongs to one zone of one database (or to the database, for
+  `CKFetchDatabaseChangesOperation`). Using it elsewhere fails with
+  `CKErrorInvalidArguments`.
 
 ## Differences from CloudKit
 
@@ -172,8 +217,21 @@ evaluate, or one that names an unknown field, fails with
 - **A record ID made from a name alone is searched for in every record
   type.** That is one batched request covering all types. IDs taken from records
   you fetched or created already know their type.
-- **Two records that refer to each other cannot be created in one save.**
-  Save one without its reference, then set the reference.
+- **Change tokens work in the default zone** and in the public database.
+  CloudKit offers them in custom zones of the private database only.
+- **A deleted record is reported with the type of its entity set**: for a
+  model where `Car` inherits from `Vehicle`, a deleted car is reported as
+  a `Vehicle`. The server no longer knows more about it.
+- **A token does not record whose it is.** If another user signs in and
+  your app reuses the previous user's token, it receives the new user's
+  changes since that token, never the previous user's data. Discard tokens
+  on `CKAccountChangedNotification`, as with CloudKit.
+- **A token keeps the `desiredKeys` it was started with.** To get other
+  fields, fetch with no token.
+- **`CKFetchDatabaseChangesOperation` reports the default zone only.** The
+  Core Data zone is another naming of the same records
+  ([Two zones, two namings](#two-zones-two-namings)); its changes can be
+  fetched with a token of its own.
 - **Do not save a record from `recordForManagedObjectID:`.** Its change
   tag is the sync engine's version of the object, not the server's. Fetch
   the record from the database (`recordIDForManagedObjectID:`, then
@@ -182,6 +240,5 @@ evaluate, or one that names an unknown field, fails with
   If a device changed the same object, the later change wins.
 
 Not implemented: subscriptions and notifications (`CKQuerySubscription`),
-change tokens (`CKFetchRecordZoneChangesOperation`), `CKAsset`, `CKShare`
-and the shared database, creating or deleting zones, user discovery, and
-archiving a `CKQuery`.
+`CKAsset`, `CKShare` and the shared database, creating or deleting zones,
+and user discovery.

@@ -98,6 +98,12 @@
   return theirs ? [NSCompoundPredicate andPredicateWithSubpredicates:@[ theirs, own ]] : own;
 }
 
+// (What the caller may see has no version of its own by who they are: a
+// link to a set's changes given to one user is followed for another, who
+// is told their own rows' changes since. A device whose user changed
+// without its being told goes on from where it was, and reads no set
+// whole again as someone who has none of its rows.)
+
 - (NSManagedObject *)insertObjectWithValues:(NSDictionary<NSString *, id> *)values request:(ODataRequest *)request reply:(ODataReply *)reply
 {
   NSManagedObject *made = [super insertObjectWithValues:values request:request reply:reply];

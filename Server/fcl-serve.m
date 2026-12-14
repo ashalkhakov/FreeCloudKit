@@ -46,6 +46,9 @@
 //   AllowAnonymousMetadata  NO: $metadata too is refused to one not signed
 //                in (default YES: a device reads there how to sign in)
 //   MaxPageSize, MaxPageBytes   what one response holds
+//   HistoryRetention  seconds a store's history of changes is kept: a
+//                device or a change token away for longer reads its
+//                database again (default: all of it is kept)
 //
 // and every other setting of HTTPServerKit's (HSApplication.h): HealthPath,
 // ReadyPath, AccessLog, Metrics, AdminPort, OTLPEndpoint, ...

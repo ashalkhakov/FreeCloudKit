@@ -248,6 +248,13 @@ static NSString * const FCLTestAdministrator = @"root";
   XCTAssertEqualObjects([self titlesOn:laptop], @[ @"Ann's" ], @"%@", name);
   // Saved on the phone, and not sent before the move.
   [self noteTitled:@"Ann's later" on:phone];
+  // Her app's place in her records' changes, by the record API.
+  NSArray<NSString *> *told = nil;
+  NSError *expired = nil;
+  FCLDatabase *records = phone.cloudContainer.privateCloudDatabase;
+  FCLServerChangeToken *before = [self changesIn:records since:nil are:&told error:&expired];
+  XCTAssertNotNil(before, @"%@: %@", name, expired);
+  XCTAssertEqualObjects(told, (@[ @"Ann's", @"Shopping" ]), @"%@", name);
 
   FCLTestAnswer *moved = [self moveTenant:name to:storage];
   XCTAssertEqual(moved.status, (NSInteger)200, @"%@: %@", name, moved.message);
@@ -256,6 +263,13 @@ static NSString * const FCLTestAdministrator = @"root";
   XCTAssertEqualObjects([[moved.JSON objectForKey:@"value"] objectForKey:@"Rows"], @6, @"%@: %@", name, moved.JSON);
   NSDictionary *row = [self administratorSends:@"GET" to:[NSString stringWithFormat:@"Tenants('%@')", name] body:nil].JSON;
   XCTAssertEqualObjects(row[@"StoreKind"], storage[@"StoreKind"], @"%@", name);
+
+  // The place was in the old storage's history: the token says it is of
+  // no use, and the records are read again.
+  XCTAssertNil(([self changesIn:records since:before are:&told error:&expired]), @"%@", name);
+  XCTAssertEqual(expired.code, (NSInteger)FCLErrorChangeTokenExpired, @"%@: %@", name, expired);
+  XCTAssertNotNil(([self changesIn:records since:nil are:&told error:&expired]), @"%@: %@", name, expired);
+  XCTAssertEqualObjects(told, (@[ @"Ann's", @"Shopping" ]), @"%@", name);
 
   [self sync:phone];
   [self sync:laptop];

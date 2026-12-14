@@ -279,6 +279,16 @@ static NSSet<Class> *FCLFieldClasses(void)
   return names;
 }
 
+- (NSSet<NSString *> *)fcl_fieldsReferringToAnyNamed:(NSSet<NSString *> *)names
+{
+  NSMutableSet<NSString *> *fields = [NSMutableSet set];
+  for (NSString *key in [self allKeys]) {
+    NSString *name = [FCLRecordID fcl_recordNameNamedBy:self[key]];
+    if (name && [names containsObject:name]) [fields addObject:key];
+  }
+  return fields;
+}
+
 - (void)fcl_isAtService:(NSString *)etag modified:(NSDate *)modified created:(NSDate *)created creator:(NSString *)creator
                modifier:(NSString *)modifier
 {

@@ -40,6 +40,7 @@ From the property list `-Config` names, the environment (`FCL_PORT`,
 | `AllowAnonymous` | `YES`: a request that names no one is answered too, once a sign-in is set |
 | `AllowAnonymousMetadata` | `NO`: `$metadata` too is refused to one not signed in. Default `YES`: a device reads there how to sign in |
 | `MaxPageSize`, `MaxPageBytes` | what one response holds, the rest a next link away |
+| `HistoryRetention` | seconds each store's history of changes is kept ([below](#history-and-a-new-version-of-the-model)). Default: all of it |
 | `TenantClaim` | where a sign-in says which tenants a user belongs to ([Tenants](#tenants)). Default `groups` |
 | `Administrators` | who may use the admin API: their sign-in's subjects, apart by spaces or commas |
 | `DefaultDatabases` | `NO`: only tenants are served, not the server's own two databases at the service root. Default `YES` |
@@ -371,9 +372,17 @@ yet for its own two databases: tenants are moved with
 ### History, and a new version of the model
 
 A device's place in a database's changes is a place in that store's
-history. When a store is replaced by another (a backup restored, a tenant
-moved), its devices are told so at their next sync and read the database
-whole again.
+history, and so is a change token of the record API. When a store is
+replaced by another (a backup restored, a tenant moved), its devices are
+told so at their next sync and read the database whole again, and a
+change token fails with `CKErrorChangeTokenExpired`.
+
+The history grows with every change. `HistoryRetention` (in seconds)
+deletes what is older, in the background as requests come. A device that
+was away for longer then reads its database whole again, and a change
+token older than that expires. Set it to longer than your devices are
+ever offline (30 days is `2592000`). Without the setting nothing is
+deleted.
 
 When the app's model gains a version, start the server with the new
 compiled model (the `.momd`, which has the older versions in it too). A

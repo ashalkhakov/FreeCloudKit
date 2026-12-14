@@ -74,6 +74,10 @@ NS_ASSUME_NONNULL_BEGIN
 //                in)
 //   MaxPageSize, MaxPageBytes  what one response holds, the rest a next
 //                link away (ODataService.h)
+//   HistoryRetention  seconds a store's history of changes is kept; what
+//                is older is deleted as requests come, and a place in it
+//                (a device's delta link, a change token) is answered 410
+//                (default 0: none is deleted)
 @interface FCLServerConfiguration : HSConfiguration
 @property (nonatomic, readonly, nullable) NSURL *modelURL;
 @property (nonatomic, readonly, nullable) NSURL *storeFolderURL;

@@ -88,6 +88,14 @@ static FCLErrorCode FCLCodeOfStatus(NSInteger status)
                          userInfo:@{ NSLocalizedDescriptionKey: @"Some of the operation's records failed.", FCLPartialErrorsByItemIDKey: [errors copy] }];
 }
 
++ (NSError *)fcl_errorOfZones:(NSDictionary<FCLRecordZoneID *, NSError *> *)errors
+{
+  if (!errors.count) return nil;
+  return [NSError errorWithDomain:FCLErrorDomain
+                             code:FCLErrorPartialFailure
+                         userInfo:@{ NSLocalizedDescriptionKey: @"Some of the operation's zones failed.", FCLPartialErrorsByItemIDKey: [errors copy] }];
+}
+
 - (NSError *)fcl_errorOfItem:(FCLRecordID *)recordID
 {
   NSDictionary *each = self.userInfo[FCLPartialErrorsByItemIDKey];
@@ -102,6 +110,21 @@ static FCLErrorCode FCLCodeOfStatus(NSInteger status)
 + (NSError *)fcl_errorOfNoZone:(FCLRecordZoneID *)zoneID
 {
   return [NSError fcl_errorWithCode:FCLErrorZoneNotFound message:[NSString stringWithFormat:@"The database has no zone %@.", zoneID.zoneName]];
+}
+
++ (NSError *)fcl_errorOfExpiredChangeToken
+{
+  return [NSError fcl_errorWithCode:FCLErrorChangeTokenExpired
+                            message:@"The service keeps the changes since this change token no more: read the zone again, with no token."];
+}
+
+- (BOOL)fcl_isOfALinkNotFollowed
+{
+  for (NSError *each = self; [each isKindOfClass:[NSError class]]; each = each.userInfo[NSUnderlyingErrorKey]) {
+    NSNumber *status = each.userInfo[ODataErrorHTTPStatusKey];
+    if ([status isKindOfClass:[NSNumber class]]) return status.integerValue == 410 || status.integerValue == 400;
+  }
+  return NO;
 }
 
 + (NSError *)fcl_errorOfNoRecordType:(NSString *)recordType

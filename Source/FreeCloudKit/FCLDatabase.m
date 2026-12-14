@@ -218,12 +218,20 @@ static const NSUInteger FCLBatchSize = 100;
 
 - (NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize error:(NSError **)error
 {
+  return [self pageAtURL:url pageSize:pageSize tracking:NO error:error];
+}
+
+- (NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize tracking:(BOOL)tracking error:(NSError **)error
+{
   ODataClient *client = [_container clientForDatabaseScope:_databaseScope];
   if (!client) {
     if (error) *error = [self errorOfNoService];
     return nil;
   }
-  NSDictionary *headers = pageSize ? @{ @"Prefer": [NSString stringWithFormat:@"odata.maxpagesize=%lu", (unsigned long)pageSize] } : nil;
+  NSMutableArray<NSString *> *preferred = [NSMutableArray array];
+  if (tracking) [preferred addObject:@"odata.track-changes"];
+  if (pageSize) [preferred addObject:[NSString stringWithFormat:@"odata.maxpagesize=%lu", (unsigned long)pageSize]];
+  NSDictionary *headers = preferred.count ? @{ @"Prefer": [preferred componentsJoinedByString:@", "] } : nil;
   NSError *failure = nil;
   id page = [client JSONAtURL:url headers:headers error:&failure];
   if (![page isKindOfClass:[NSDictionary class]]) {

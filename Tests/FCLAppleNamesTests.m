@@ -162,6 +162,40 @@
   CKReference *reference = found.firstObject[@"folder"];
   XCTAssertEqualObjects(reference.recordID, folder.recordID);
 
+  // What changed since the app last asked: which zones, then what of each.
+  __block CKServerChangeToken *databaseToken = nil;
+  NSMutableArray<CKRecordZoneID *> *changedZoneIDs = [NSMutableArray array];
+  CKFetchDatabaseChangesOperation *zones = [[CKFetchDatabaseChangesOperation alloc] initWithPreviousServerChangeToken:nil];
+  zones.recordZoneWithIDChangedBlock = ^(CKRecordZoneID *zoneID) { [changedZoneIDs addObject:zoneID]; };
+  zones.fetchDatabaseChangesCompletionBlock = ^(CKServerChangeToken *serverChangeToken, BOOL moreComing, NSError *operationError) {
+    databaseToken = serverChangeToken;
+    failure = operationError;
+  };
+  [database addOperation:zones];
+  [zones waitUntilFinished];
+  XCTAssertNil(failure, @"%@", failure);
+  XCTAssertNotNil(databaseToken);
+  XCTAssertEqualObjects(changedZoneIDs, @[ [CKRecordZone defaultRecordZone].zoneID ]);
+  CKRecordZoneID *changedZoneID = changedZoneIDs.firstObject;
+  CKFetchRecordZoneChangesConfiguration *since = [[CKFetchRecordZoneChangesConfiguration alloc] init];
+  since.previousServerChangeToken = nil;
+  CKFetchRecordZoneChangesOperation *changes = [[CKFetchRecordZoneChangesOperation alloc] initWithRecordZoneIDs:@[ changedZoneID ]
+                                                                                 configurationsByRecordZoneID:@{ changedZoneID: since }];
+  NSMutableArray<CKRecordID *> *changedIDs = [NSMutableArray array];
+  __block CKServerChangeToken *zoneToken = nil;
+  changes.recordWasChangedBlock = ^(CKRecordID *recordID, CKRecord *record, NSError *error) { [changedIDs addObject:recordID]; };
+  changes.recordWithIDWasDeletedBlock = ^(CKRecordID *recordID, CKRecordType recordType) { XCTFail(@"%@ %@", recordType, recordID); };
+  changes.recordZoneFetchCompletionBlock = ^(CKRecordZoneID *zoneID, CKServerChangeToken *serverChangeToken, NSData *clientChangeTokenData,
+                                             BOOL moreComing, NSError *zoneError) {
+    zoneToken = serverChangeToken;
+  };
+  changes.fetchRecordZoneChangesCompletionBlock = ^(NSError *operationError) { failure = operationError; };
+  [database addOperation:changes];
+  [changes waitUntilFinished];
+  XCTAssertNil(failure, @"%@", failure);
+  XCTAssertNotNil(zoneToken);
+  XCTAssertEqualObjects(([NSSet setWithArray:changedIDs]), ([NSSet setWithObjects:folder.recordID, noteID, nil]));
+
   // An older version saved over a newer one: the error, as CloudKit says it.
   CKRecord *newer = found.firstObject;
   newer[@"title"] = @"Oat milk";

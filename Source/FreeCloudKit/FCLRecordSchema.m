@@ -266,6 +266,30 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
   }
   if (![predicate isKindOfClass:[NSComparisonPredicate class]]) return predicate;   // TRUEPREDICATE, FALSEPREDICATE
   NSComparisonPredicate *comparison = (NSComparisonPredicate *)predicate;
+  // BETWEEN two bounds is not less than the one and not more than the
+  // other, which a $filter says.
+  if (comparison.predicateOperatorType == NSBetweenPredicateOperatorType) {
+    NSExpression *bounds = comparison.rightExpression;
+    NSMutableArray<NSExpression *> *ends = [NSMutableArray array];
+    id values = bounds.expressionType == NSConstantValueExpressionType ? bounds.constantValue
+                : bounds.expressionType == NSAggregateExpressionType ? bounds.collection : nil;
+    for (id end in [values isKindOfClass:[NSArray class]] ? values : @[]) {
+      [ends addObject:[end isKindOfClass:[NSExpression class]] ? end : [NSExpression expressionForConstantValue:end]];
+    }
+    if (ends.count != 2) {
+      if (error) *error = [NSError fcl_errorOfInvalidArguments:@"BETWEEN is asked with two bounds (%@).", predicate.predicateFormat];
+      return nil;
+    }
+    NSMutableArray<NSPredicate *> *within = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 2; i++) {
+      [within addObject:[NSComparisonPredicate predicateWithLeftExpression:comparison.leftExpression
+                                                           rightExpression:ends[i]
+                                                                  modifier:comparison.comparisonPredicateModifier
+                                                                      type:i == 0 ? NSGreaterThanOrEqualToPredicateOperatorType : NSLessThanOrEqualToPredicateOperatorType
+                                                                   options:comparison.options]];
+    }
+    return [self predicateOfQueryPredicate:[NSCompoundPredicate andPredicateWithSubpredicates:within] error:error];
+  }
   NSMutableArray<NSExpression *> *sides = [NSMutableArray array];
   for (NSExpression *side in @[ comparison.leftExpression, comparison.rightExpression ]) {
     if (side.expressionType == NSKeyPathExpressionType) {
@@ -374,6 +398,30 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
   return [self URLOfFetch:fetch desiredKeys:desiredKeys error:error];
 }
 
+- (NSURL *)URLOfChangesWithDesiredKeys:(NSArray<NSString *> *)desiredKeys error:(NSError **)error
+{
+  return [self URLOfFetch:[NSFetchRequest fetchRequestWithEntityName:_entity.name] desiredKeys:desiredKeys error:error];
+}
+
+- (NSString *)nameRemovedByEntry:(NSDictionary *)entry
+{
+  // As OData 4.01 says a row is gone, and as 4.0 does.
+  id context = entry[@"@odata.context"] ?: entry[@"@context"];
+  BOOL removed = entry[@"@odata.removed"] || entry[@"@removed"]
+                 || ([context isKindOfClass:[NSString class]] && [context hasSuffix:@"$deletedEntity"]);
+  id identifier = removed ? (entry[@"@odata.id"] ?: entry[@"@id"] ?: entry[@"id"]) : nil;
+  if (![identifier isKindOfClass:[NSString class]]) return removed ? [self nameOfRow:entry] : nil;
+  // Its ID is where it was: the set, and the row's key.
+  NSString *text = [identifier stringByRemovingPercentEncoding] ?: identifier;
+  NSString *set = [_mapper entitySetForEntity:_entity];
+  NSRange at = [text rangeOfString:[NSString stringWithFormat:@"/%@(", set] options:NSBackwardsSearch];
+  if (at.location != NSNotFound) text = [text substringFromIndex:at.location + 1];
+  ODataPathSegment *segment = [ODataResourcePath pathWithString:text error:NULL].segments.firstObject;
+  if (![segment.name isEqualToString:set]) return nil;
+  ODataExpression *key = segment.keys[_keyWire] ?: segment.keys[@""];
+  return [key.value isKindOfClass:[NSString class]] ? key.value : nil;
+}
+
 - (NSString *)nameOfRow:(NSDictionary *)row
 {
   id name = [row isKindOfClass:[NSDictionary class]] ? row[_keyWire] : nil;
@@ -462,15 +510,11 @@ static NSDate *FCLDateOfStamp(id stamp)
   return url;
 }
 
-- (NSDictionary *)requestSaving:(FCLRecord *)record policy:(FCLRecordSavePolicy)policy error:(NSError **)error
+// What is sent of those fields of the record: each as the service takes
+// it. nil, and why, for a field the type has not or a value it cannot
+// hold.
+- (NSMutableDictionary<NSString *, id> *)bodyOfFields:(NSSet<NSString *> *)sent of:(FCLRecord *)record error:(NSError **)error
 {
-  NSURL *url = [self URLOfName:record.recordID.recordName error:error];
-  if (!url) return nil;
-  NSString *etag = record.fcl_ETag;
-  // A record the service is not known to have goes whole; so does any
-  // record when all its fields are asked for.
-  NSMutableSet<NSString *> *sent = [NSMutableSet setWithArray:[record changedKeys]];
-  if (policy == FCLRecordSaveAllKeys || !etag) [sent addObjectsFromArray:[record allKeys]];
   NSMutableDictionary<NSString *, id> *body = [NSMutableDictionary dictionary];
   ODataValueCoder *values = _mapper.values;
   for (NSString *field in sent) {
@@ -510,16 +554,47 @@ static NSDate *FCLDateOfStamp(id stamp)
     NSString *qualified = [_mapper qualifiedTypeForEntity:_entity];
     if (qualified) body[@"@odata.type"] = [@"#" stringByAppendingString:qualified];
   }
-  NSMutableDictionary<NSString *, NSString *> *headers = [NSMutableDictionary dictionary];
-  headers[@"content-type"] = @"application/json";
-  headers[@"accept"] = @"application/json";
-  headers[@"prefer"] = @"return=representation";
+  return body;
+}
+
+// What the service is asked with, to save a record: its row answered.
+- (NSMutableDictionary<NSString *, NSString *> *)headersOfSaving
+{
+  return [@{ @"content-type": @"application/json", @"accept": @"application/json", @"prefer": @"return=representation" } mutableCopy];
+}
+
+- (NSDictionary *)requestSaving:(FCLRecord *)record policy:(FCLRecordSavePolicy)policy error:(NSError **)error
+{
+  return [self requestSaving:record policy:policy later:nil error:error];
+}
+
+- (NSDictionary *)requestSaving:(FCLRecord *)record policy:(FCLRecordSavePolicy)policy later:(NSSet<NSString *> *)later error:(NSError **)error
+{
+  NSURL *url = [self URLOfName:record.recordID.recordName error:error];
+  if (!url) return nil;
+  NSString *etag = record.fcl_ETag;
+  // A record the service is not known to have goes whole; so does any
+  // record when all its fields are asked for.
+  NSMutableSet<NSString *> *sent = [NSMutableSet setWithArray:[record changedKeys]];
+  if (policy == FCLRecordSaveAllKeys || !etag) [sent addObjectsFromArray:[record allKeys]];
+  if (later) [sent minusSet:later];
+  NSMutableDictionary<NSString *, id> *body = [self bodyOfFields:sent of:record error:error];
+  if (!body) return nil;
+  NSMutableDictionary<NSString *, NSString *> *headers = [self headersOfSaving];
   if (policy == FCLRecordSaveIfServerRecordUnchanged) {
     if (etag) headers[@"if-match"] = etag;
     else headers[@"if-none-match"] = @"*";
   }
   // A PATCH to a key makes the row where there is none (an upsert).
   return @{ @"method": @"PATCH", @"url": url.absoluteString, @"headers": headers, @"body": body };
+}
+
+- (NSDictionary *)requestSavingFields:(NSSet<NSString *> *)fields of:(FCLRecord *)record error:(NSError **)error
+{
+  NSURL *url = [self URLOfName:record.recordID.recordName error:error];
+  NSMutableDictionary<NSString *, id> *body = url ? [self bodyOfFields:fields of:record error:error] : nil;
+  if (!body) return nil;
+  return @{ @"method": @"PATCH", @"url": url.absoluteString, @"headers": [self headersOfSaving], @"body": body };
 }
 
 - (void)record:(FCLRecord *)record wasSavedWithAnswer:(FCLAnswer *)answer

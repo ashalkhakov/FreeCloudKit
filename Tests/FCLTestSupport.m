@@ -42,9 +42,28 @@ NSManagedObjectModel *FCLTestModel(void)
   notes.inverseRelationship = inFolder;
   inFolder.inverseRelationship = notes;
 
-  folder.properties = @[ FCLTestAttribute(@"name", NSStringAttributeType), notes ];
+  // A folder's cover is one note, which may be of that folder: two
+  // records that refer to each other.
+  NSRelationshipDescription *cover = [[NSRelationshipDescription alloc] init];
+  cover.name = @"cover";
+  cover.destinationEntity = note;
+  cover.optional = YES;
+  cover.minCount = 0;
+  cover.maxCount = 1;
+  cover.deleteRule = NSNullifyDeleteRule;
+  NSRelationshipDescription *coverOf = [[NSRelationshipDescription alloc] init];
+  coverOf.name = @"coverOf";
+  coverOf.destinationEntity = folder;
+  coverOf.optional = YES;
+  coverOf.minCount = 0;
+  coverOf.maxCount = 1;
+  coverOf.deleteRule = NSNullifyDeleteRule;
+  cover.inverseRelationship = coverOf;
+  coverOf.inverseRelationship = cover;
+
+  folder.properties = @[ FCLTestAttribute(@"name", NSStringAttributeType), notes, cover ];
   note.properties = @[ FCLTestAttribute(@"title", NSStringAttributeType), FCLTestAttribute(@"body", NSStringAttributeType),
-                       FCLTestAttribute(@"pinned", NSBooleanAttributeType), inFolder ];
+                       FCLTestAttribute(@"pinned", NSBooleanAttributeType), inFolder, coverOf ];
   setting.properties = @[ FCLTestAttribute(@"name", NSStringAttributeType), FCLTestAttribute(@"value", NSStringAttributeType) ];
 
   NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];

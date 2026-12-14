@@ -86,6 +86,14 @@ NS_ASSUME_NONNULL_BEGIN
 // The set the server serves an entity's rows as, from a database's service
 // document.
 - (NSString *)setOf:(NSString *)entity inDatabase:(NSString *)database;
+
+// A zone's changes since a token, in a database: the titles of the records
+// made or changed, sorted, then "-" and the name of each deleted. The
+// token to go on from; nil, and why.
+- (nullable FCLServerChangeToken *)changesIn:(FCLDatabase *)database
+                                       since:(nullable FCLServerChangeToken *)token
+                                         are:(NSArray<NSString *> *_Nullable *_Nullable)told
+                                       error:(NSError **)error;
 @end
 
 NS_ASSUME_NONNULL_END

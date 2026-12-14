@@ -231,8 +231,8 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
 }
 
 // The records to save in an order the service can take them in: one after
-// those of them it refers to. (Records that refer to each other stay as
-// given.)
+// those of them it refers to. (Of records that refer to each other, one
+// comes first all the same: -fieldsLeftForLaterOf: says what of it waits.)
 - (NSArray<FCLRecord *> *)savesInOrder
 {
   NSArray<FCLRecord *> *records = _recordsToSave ?: @[];
@@ -242,6 +242,23 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   NSMutableSet<NSString *> *placed = [NSMutableSet set], *visiting = [NSMutableSet set];
   for (FCLRecord *record in records) [self place:record among:byName in:ordered placed:placed visiting:visiting];
   return ordered;
+}
+
+// For each record, in the order they are sent, the fields that cannot go
+// with it: those that refer to a record sent after it (or to itself)
+// which the service has not yet. They are sent once all the records are
+// there. Records with none are not in the answer.
+- (NSDictionary<FCLRecordID *, NSSet<NSString *> *> *)fieldsLeftForLaterOf:(NSArray<FCLRecord *> *)ordered
+{
+  NSMutableSet<NSString *> *notYetThere = [NSMutableSet set];
+  for (FCLRecord *record in ordered) if (!record.fcl_ETag) [notYetThere addObject:record.recordID.recordName];
+  NSMutableDictionary<FCLRecordID *, NSSet<NSString *> *> *later = [NSMutableDictionary dictionary];
+  for (FCLRecord *record in ordered) {
+    NSSet<NSString *> *fields = notYetThere.count ? [record fcl_fieldsReferringToAnyNamed:notYetThere] : nil;
+    if (fields.count) later[record.recordID] = fields;
+    [notYetThere removeObject:record.recordID.recordName];
+  }
+  return later;
 }
 
 - (void)main
@@ -295,17 +312,24 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   NSMutableArray<NSDictionary *> *requests = [NSMutableArray array];
   NSMutableArray *subjects = [NSMutableArray array];   // a record saved, or a record ID deleted
   NSMutableDictionary<FCLRecordID *, FCLRecordType *> *typeOfSaved = [NSMutableDictionary dictionary];
-  for (FCLRecord *record in [self savesInOrder]) {
+  NSArray<FCLRecord *> *ordered = [self savesInOrder];
+  NSDictionary<FCLRecordID *, NSSet<NSString *> *> *later = [self fieldsLeftForLaterOf:ordered];
+  // What is asked last, of the records whose fields waited: by record ID.
+  NSMutableDictionary<FCLRecordID *, NSDictionary *> *asksLater = [NSMutableDictionary dictionary];
+  for (FCLRecord *record in ordered) {
     FCLRecordType *type = [schema typeNamed:record.recordType];
     NSError *each = type ? nil : [NSError fcl_errorOfNoRecordType:record.recordType];
-    NSDictionary *request = type ? [type requestSaving:record policy:_savePolicy error:&each] : nil;
-    if (!request) {
+    NSSet<NSString *> *waiting = later[record.recordID];
+    NSDictionary *request = type ? [type requestSaving:record policy:_savePolicy later:waiting error:&each] : nil;
+    NSDictionary *rest = request && waiting ? [type requestSavingFields:waiting of:record error:&each] : nil;
+    if (!request || (waiting && !rest)) {
       errors[record.recordID] = each;
       continue;
     }
     typeOfSaved[record.recordID] = type;
     [requests addObject:request];
     [subjects addObject:record];
+    if (rest) asksLater[record.recordID] = rest;
   }
   for (FCLRecordID *recordID in deletes) {
     FCLRecordType *type = typeOfDeleted[recordID];
@@ -318,6 +342,15 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
     }
     [requests addObject:request];
     [subjects addObject:recordID];
+  }
+  // Then the fields that waited for their records: after the subjects'
+  // own requests, each answered where -restOf says.
+  NSMutableDictionary<FCLRecordID *, NSNumber *> *restOf = [NSMutableDictionary dictionary];
+  for (FCLRecord *record in ordered) {
+    NSDictionary *rest = asksLater[record.recordID];
+    if (!rest) continue;
+    restOf[record.recordID] = @(requests.count);
+    [requests addObject:rest];
   }
 
   // Taken together, nothing is sent once one of them cannot be.
@@ -341,6 +374,11 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
     FCLAnswer *answer = i < answers.count ? answers[i] : [[FCLAnswer alloc] initWithPart:nil];
     BOOL saving = [subject isKindOfClass:[FCLRecord class]];
     FCLRecordID *recordID = saving ? [(FCLRecord *)subject recordID] : subject;
+    // A record whose fields waited is saved once they are: that answer is
+    // its row. (Refused before that, the first answer says why.)
+    NSNumber *rest = saving ? restOf[recordID] : nil;
+    FCLAnswer *last = rest && rest.unsignedIntegerValue < answers.count ? answers[rest.unsignedIntegerValue] : nil;
+    if (last && (answer.wasTaken || (last.wasRefusedForItself && !answer.wasRefusedForItself))) answer = last;
     BOOL changed = saving && answer.status == 412;
     if (refused) {
       // Its own refusal, or the others'.

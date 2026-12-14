@@ -33,6 +33,8 @@
 
 // CKRecord.h, CKRecordID.h, CKRecordZoneID.h, CKRecordZone.h, CKReference.h
 #define CKRecord FCLRecord
+#define CKRecordType FCLRecordTypeName
+#define CKRecordFieldKey FCLRecordFieldKey
 #define CKRecordID FCLRecordID
 #define CKRecordZoneID FCLRecordZoneID
 #define CKRecordZoneDefaultName FCLRecordZoneDefaultName
@@ -67,6 +69,14 @@
 #define CKRecordSaveAllKeys FCLRecordSaveAllKeys
 #define CKQueryOperation FCLQueryOperation
 #define CKQueryOperationMaximumResults FCLQueryOperationMaximumResults
+
+// CKServerChangeToken.h, CKFetchRecordZoneChangesOperation.h,
+// CKFetchDatabaseChangesOperation.h
+#define CKServerChangeToken FCLServerChangeToken
+#define CKFetchRecordZoneChangesConfiguration FCLFetchRecordZoneChangesConfiguration
+#define CKFetchRecordZoneChangesOptions FCLFetchRecordZoneChangesOptions
+#define CKFetchRecordZoneChangesOperation FCLFetchRecordZoneChangesOperation
+#define CKFetchDatabaseChangesOperation FCLFetchDatabaseChangesOperation
 
 // CKError.h
 #define CKErrorDomain FCLErrorDomain

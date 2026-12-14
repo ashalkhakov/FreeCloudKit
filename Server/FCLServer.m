@@ -32,7 +32,8 @@ static NSError *FCLServerError(NSString *message)
   return [[super knownSettings] arrayByAddingObjectsFromArray:@[ @"Model", @"StoreURL", @"ServiceRoot", @"AllowAnonymous",
                                                                  @"AllowAnonymousMetadata", @"MaxPageSize", @"MaxPageBytes", @"TenantClaim",
                                                                  @"Administrators", @"DefaultDatabases", @"StoreKind", @"StoreLocation", @"StoreSchema",
-                                                                 @"StorePasswordEnvironment", @"PublicWriters", @"PublicPermissions", @"StoreGeneration" ]];
+                                                                 @"StorePasswordEnvironment", @"PublicWriters", @"PublicPermissions", @"StoreGeneration",
+                                                                 @"HistoryRetention" ]];
 }
 
 - (NSURL *)modelURL
@@ -210,6 +211,9 @@ static NSError *FCLServerError(NSString *message)
   service.allowsAnonymousMetadata = [configuration flag:@"AllowAnonymousMetadata" otherwise:YES];
   if ([configuration setting:@"MaxPageSize"]) service.maxPageSize = (NSUInteger)MAX(0.0, [configuration number:@"MaxPageSize" otherwise:0]);
   if ([configuration setting:@"MaxPageBytes"]) service.maxPageBytes = (NSUInteger)MAX(0.0, [configuration number:@"MaxPageBytes" otherwise:0]);
+  // How long a place in a database's changes holds (a device's, a change
+  // token's): with none set, for as long as the store is.
+  if ([configuration setting:@"HistoryRetention"]) service.historyRetention = MAX(0.0, [configuration number:@"HistoryRetention" otherwise:0]);
   if (scope == FCLDatabaseScopePublic && ![self applyPublicRulesTo:database error:error]) return nil;
   [self configureDatabase:database];
   return database;

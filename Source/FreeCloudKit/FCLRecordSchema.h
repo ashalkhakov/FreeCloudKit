@@ -58,6 +58,13 @@ NS_ASSUME_NONNULL_BEGIN
 // CKErrorInvalidArguments, for a predicate or a sort the service cannot
 // be asked.
 - (nullable NSURL *)URLOfQuery:(FCLQuery *)query desiredKeys:(nullable NSArray<NSString *> *)desiredKeys error:(NSError **)error;
+// Where every record of the type (and of those derived from it) is read
+// from, for a service asked to keep the place: its changes go on from
+// the link it then gives.
+- (nullable NSURL *)URLOfChangesWithDesiredKeys:(nullable NSArray<NSString *> *)desiredKeys error:(NSError **)error;
+// The name of the record an entry of the type's changes says is gone; nil
+// for a row, which is a record made or changed.
+- (nullable NSString *)nameRemovedByEntry:(NSDictionary *)entry;
 // The name of the record a row is; nil for what is no row of the type.
 - (nullable NSString *)nameOfRow:(NSDictionary *)row;
 // The record a row is, named in zoneID: of this type, or of the type
@@ -70,6 +77,15 @@ NS_ASSUME_NONNULL_BEGIN
 // the service's version matters); nil, and CKErrorInvalidArguments, for a
 // field the type has not or a value the field cannot hold.
 - (nullable NSDictionary *)requestSaving:(FCLRecord *)record policy:(FCLRecordSavePolicy)policy error:(NSError **)error;
+// The same, with some of its fields left for later: those that refer to
+// records the service will only then have.
+- (nullable NSDictionary *)requestSaving:(FCLRecord *)record
+                                  policy:(FCLRecordSavePolicy)policy
+                                   later:(nullable NSSet<NSString *> *)later
+                                   error:(NSError **)error;
+// Those fields sent, whatever version the service has: asked after the
+// request that left them.
+- (nullable NSDictionary *)requestSavingFields:(NSSet<NSString *> *)fields of:(FCLRecord *)record error:(NSError **)error;
 // The service took the save: the record is there as it is here, under
 // the change tag the answer gives.
 - (void)record:(FCLRecord *)record wasSavedWithAnswer:(FCLAnswer *)answer;

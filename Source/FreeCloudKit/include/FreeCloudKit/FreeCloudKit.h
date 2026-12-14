@@ -11,5 +11,6 @@
 #import <FreeCloudKit/FCLDatabase.h>
 #import <FreeCloudKit/FCLQuery.h>
 #import <FreeCloudKit/FCLOperation.h>
+#import <FreeCloudKit/FCLChanges.h>
 #import <FreeCloudKit/FCLModel.h>
 #import <FreeCloudKit/FCLPersistentCloudKitContainer.h>

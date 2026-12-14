@@ -51,6 +51,11 @@ FCL_EXPORT NSString * const FCLCoreDataZoneName;         // @"com.apple.coredata
 @property (nonatomic, readonly, copy) FCLRecordZoneID *zoneID;
 @end
 
+// CloudKit's CKRecordType and CKRecordFieldKey: the name of a record
+// type, and of a field.
+typedef NSString *FCLRecordTypeName;
+typedef NSString *FCLRecordFieldKey;
+
 // A record archives whole (its fields too); -encodeSystemFieldsWithCoder:
 // archives what the database knows it by and none of its fields, for an
 // app that keeps its own copy of the fields: read back (-initWithCoder:),

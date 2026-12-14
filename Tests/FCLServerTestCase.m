@@ -339,4 +339,32 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
   return entity;
 }
 
+- (FCLServerChangeToken *)changesIn:(FCLDatabase *)database since:(FCLServerChangeToken *)token are:(NSArray<NSString *> **)told error:(NSError **)error
+{
+  FCLRecordZoneID *zoneID = [FCLRecordZone defaultRecordZone].zoneID;
+  FCLFetchRecordZoneChangesConfiguration *configuration = [[FCLFetchRecordZoneChangesConfiguration alloc] init];
+  configuration.previousServerChangeToken = token;
+  FCLFetchRecordZoneChangesOperation *operation = [[FCLFetchRecordZoneChangesOperation alloc] initWithRecordZoneIDs:@[ zoneID ]
+                                                                                    configurationsByRecordZoneID:@{ zoneID: configuration }];
+  NSMutableArray<NSString *> *titles = [NSMutableArray array], *gone = [NSMutableArray array];
+  __block FCLServerChangeToken *next = nil;
+  __block NSError *failure = nil;
+  operation.recordWasChangedBlock = ^(FCLRecordID *recordID, FCLRecord *record, NSError *recordError) {
+    [titles addObject:record[@"title"] ?: record[@"name"] ?: @"?"];
+  };
+  operation.recordWithIDWasDeletedBlock = ^(FCLRecordID *recordID, NSString *recordType) {
+    [gone addObject:[@"-" stringByAppendingString:recordID.recordName]];
+  };
+  operation.recordZoneFetchCompletionBlock = ^(FCLRecordZoneID *done, FCLServerChangeToken *last, NSData *clientData, BOOL more, NSError *zoneError) {
+    next = last;
+    failure = zoneError;
+  };
+  [database addOperation:operation];
+  [operation waitUntilFinished];
+  [titles sortUsingSelector:@selector(compare:)];
+  if (told) *told = [titles arrayByAddingObjectsFromArray:gone];
+  if (error) *error = failure;
+  return next;
+}
+
 @end
