@@ -40,10 +40,13 @@ static NSString * const FCAHelpPage = @"https://github.com/ashalkhakov/FreeCloud
 
 // The last window closed by the user: the app done. Connecting elsewhere
 // closes one and opens the other in the same event, which is not the last
-// closing.
+// closing. A self-test loads and closes windows with none on screen, and
+// ends the app itself: its closings are not the user's. (Under the Eau
+// theme the app is otherwise ended in the middle of the test, at the first
+// wait for the pasteboard server: the AppImage's smoke test.)
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender
 {
-  return YES;
+  return ![FCASelfTest isRunning];
 }
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender
