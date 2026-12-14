@@ -197,6 +197,25 @@ static const NSUInteger FCLBatchSize = 100;
   return answers;
 }
 
+- (FCLRecordID *)userRecordID:(NSError **)error
+{
+  NSURL *root = [_container serviceRootForDatabaseScope:_databaseScope];
+  if (!root) {
+    if (error) *error = [self errorOfNoService];
+    return nil;
+  }
+  NSURL *url = [NSURL URLWithString:@"CurrentUser()" relativeToURL:root].absoluteURL;
+  FCLAnswer *answer = [self answersTo:@[ @{ @"method": @"GET", @"url": url.absoluteString } ] together:NO error:error].firstObject;
+  if (!answer) return nil;
+  // A service with no such function says nothing of who its users are.
+  if (!answer.wasTaken && answer.status != 404) {
+    if (error) *error = answer.error;
+    return nil;
+  }
+  id subject = answer.wasTaken ? answer.row[@"value"] : nil;
+  return [[FCLRecordID alloc] initWithRecordName:[subject isKindOfClass:[NSString class]] && [subject length] ? subject : FCLCurrentUserDefaultName];
+}
+
 - (NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize error:(NSError **)error
 {
   ODataClient *client = [_container clientForDatabaseScope:_databaseScope];

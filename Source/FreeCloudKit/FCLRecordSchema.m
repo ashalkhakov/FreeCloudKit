@@ -152,6 +152,10 @@ static NSString * const FCLCoreDataEntityField = @"CD_entityName";
   // The property the sync keeps its stamp of the row in, as the service
   // calls it; nil for an entity that keeps none.
   NSString *_modifiedWire;
+  // What the service keeps of a row besides (FCLModel.h), by attribute
+  // name: the record's own, not fields of it. Empty for a service that
+  // keeps none.
+  NSDictionary<NSString *, NSAttributeDescription *> *_facts;
   NSDictionary<NSString *, NSPropertyDescription *> *_fields;   // by field name
 }
 
@@ -176,10 +180,17 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
   if (!_key) return nil;
   _keyWire = [_mapper propertyForAttribute:_key];
   NSMutableDictionary<NSString *, NSPropertyDescription *> *fields = [NSMutableDictionary dictionary];
+  NSMutableDictionary<NSString *, NSAttributeDescription *> *facts = [NSMutableDictionary dictionary];
+  NSSet<NSString *> *kept = [NSSet setWithObjects:FCLCreationDateAttribute, FCLModificationDateAttribute, FCLCreatorAttribute,
+                                                  FCLModifierAttribute, FCLZoneAttribute, nil];
   NSDictionary<NSString *, NSAttributeDescription *> *attributes = entity.attributesByName;
   for (NSString *each in attributes) {
     NSAttributeDescription *attribute = attributes[each];
     if (attribute == _key || attribute.isTransient || [_mapper attributeHoldsDynamicProperties:attribute]) continue;
+    if ([kept containsObject:each]) {
+      facts[each] = attribute;
+      continue;
+    }
     // What the sync keeps of a row is the record's own, not a field of it.
     if ([each isEqualToString:FCLModifiedAttribute]) _modifiedWire = [_mapper propertyForAttribute:attribute];
     if ([each isEqualToString:FCLModifiedAttribute] || [each isEqualToString:FCLVersionsAttribute]) continue;
@@ -194,6 +205,7 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
     fields[[prefix stringByAppendingString:each]] = relationship;
   }
   _fields = fields;
+  _facts = facts;
   return self;
 }
 
@@ -215,8 +227,15 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
 {
   *toOne = nil;
   if ([field isEqualToString:@"recordID"] || [field isEqualToString:@"recordID.recordName"]) return _key.name;
-  if ([field isEqualToString:@"creationDate"] || [field isEqualToString:@"modificationDate"]) {
-    if (error) *error = [NSError fcl_errorOfInvalidArguments:@"Records cannot be found or sorted by %@: the service keeps no such date.", field];
+  // What the service keeps of each row, where it does.
+  NSDictionary<NSString *, NSString *> *own = @{ @"creationDate": FCLCreationDateAttribute, @"modificationDate": FCLModificationDateAttribute,
+                                                 @"creatorUserRecordID": FCLCreatorAttribute,
+                                                 @"creatorUserRecordID.recordName": FCLCreatorAttribute,
+                                                 @"lastModifiedUserRecordID": FCLModifierAttribute,
+                                                 @"lastModifiedUserRecordID.recordName": FCLModifierAttribute };
+  if (own[field]) {
+    if (_facts[own[field]]) return own[field];
+    if (error) *error = [NSError fcl_errorOfInvalidArguments:@"Records cannot be found or sorted by %@: the service keeps no such thing of a row.", field];
     return nil;
   }
   NSPropertyDescription *property = _fields[field];
@@ -302,6 +321,7 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
   if (desiredKeys) {
     NSMutableSet<NSString *> *wanted = [NSMutableSet setWithObject:_keyWire];
     if (_modifiedWire) [wanted addObject:_modifiedWire];
+    for (NSString *fact in _facts) [wanted addObject:[_mapper propertyForAttribute:_facts[fact]]];
     for (NSString *field in desiredKeys) {
       NSPropertyDescription *property = _fields[field];
       if ([property isKindOfClass:[NSAttributeDescription class]]) [wanted addObject:[_mapper propertyForAttribute:(NSAttributeDescription *)property]];
@@ -371,6 +391,23 @@ static NSDate *FCLDateOfStamp(id stamp)
   return [NSDate dateWithTimeIntervalSince1970:(NSTimeInterval)milliseconds / 1000.0];
 }
 
+// What the service keeps of the row under that name, as the model has it.
+- (id)fact:(NSString *)name ofRow:(NSDictionary *)row
+{
+  NSAttributeDescription *attribute = _facts[name];
+  id json = attribute ? row[[_mapper propertyForAttribute:attribute]] : nil;
+  id value = json && json != [NSNull null] ? [_mapper.values coreDataValueForJSON:json attribute:attribute] : nil;
+  return value == [NSNull null] ? nil : value;
+}
+
+// The record is at the service as that row of it, under that ETag.
+- (void)record:(FCLRecord *)record isAtServiceAsRow:(NSDictionary *)row ETag:(NSString *)etag
+{
+  NSDate *modified = [self fact:FCLModificationDateAttribute ofRow:row] ?: (_modifiedWire ? FCLDateOfStamp(row[_modifiedWire]) : nil);
+  [record fcl_isAtService:etag modified:modified created:[self fact:FCLCreationDateAttribute ofRow:row]
+                  creator:[self fact:FCLCreatorAttribute ofRow:row] modifier:[self fact:FCLModifierAttribute ofRow:row]];
+}
+
 - (FCLRecord *)recordOfRow:(NSDictionary *)row zoneID:(FCLRecordZoneID *)zoneID
 {
   NSString *name = [self nameOfRow:row];
@@ -410,7 +447,7 @@ static NSDate *FCLDateOfStamp(id stamp)
   }
   if (_prefix.length) [record fcl_takeValue:_entity.name forKey:FCLCoreDataEntityField];
   id etag = row[@"@odata.etag"] ?: row[@"@etag"];
-  [record fcl_isAtService:[etag isKindOfClass:[NSString class]] ? etag : nil modified:_modifiedWire ? FCLDateOfStamp(row[_modifiedWire]) : nil];
+  [self record:record isAtServiceAsRow:row ETag:[etag isKindOfClass:[NSString class]] ? etag : nil];
   return record;
 }
 
@@ -487,7 +524,7 @@ static NSDate *FCLDateOfStamp(id stamp)
 
 - (void)record:(FCLRecord *)record wasSavedWithAnswer:(FCLAnswer *)answer
 {
-  [record fcl_isAtService:answer.ETag modified:_modifiedWire ? FCLDateOfStamp(answer.row[_modifiedWire]) : nil];
+  [self record:record isAtServiceAsRow:answer.row ?: @{} ETag:answer.ETag];
 }
 
 - (NSDictionary *)requestDeletingName:(NSString *)name error:(NSError **)error

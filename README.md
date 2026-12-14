@@ -42,7 +42,7 @@ fcl-serve -Model Tests/obj/Notes.momd -StoreURL /tmp/notes -Port 8765
 fcl-serve: warning: no sign-in is set (-TrustedUserHeader, -JWTIssuer, -IntrospectionEndpoint): everyone who reaches the server shares one private database
 fcl-serve: on port 8765 (loopback)
 fcl-serve: the private database at http://127.0.0.1:8765/private/, 2 entity sets, each user's own rows
-fcl-serve: the public database at http://127.0.0.1:8765/public/, 2 entity sets, everyone's
+fcl-serve: the public database at http://127.0.0.1:8765/public/, 2 entity sets, everyone's to read, a row its maker's to change
 ```
 
 The server is a plain OData service, so `curl` can read it:
@@ -138,13 +138,16 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   `CKModifyRecordsOperation` and `CKQueryOperation`; `CKReference`; the
   three save policies with `CKErrorServerRecordChanged` and the server's
   record in the error; atomic saves; predicates, sort descriptors,
-  `resultsLimit` and cursors; `desiredKeys`; `NSSecureCoding`.
+  `resultsLimit` and cursors; `desiredKeys`; `NSSecureCoding`; each
+  record's creation and modification dates and the users who made and
+  last changed it, also in queries; `fetchUserRecordIDWithCompletionHandler:`.
 - **Accounts**: `accountStatusWithCompletionHandler:` and
   `CKAccountChangedNotification`; sign-in with a user name and password or
   OpenID Connect's device flow; the local store is emptied when a different
   user signs in, as Apple's is.
 - **Server**: one private database per signed-in user and one public
-  database; users identified by a reverse proxy's header, a JWT or token
+  database, where a record is changed only by its creator (or by everyone,
+  or as a permissions file says); users identified by a reverse proxy's header, a JWT or token
   introspection; a store made with an older version of the model is
   migrated at startup; health and readiness endpoints. Its data is kept
   in SQLite files, or (on GNUstep) all of it in PostgreSQL, MySQL or
@@ -160,7 +163,7 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   be fetched as a record.
 - **Next to Apple's CloudKit on macOS**: the classes are named `FCL…`, and
   Apple's names are `#define`s you can leave out, so one app can link both.
-- **Checked**: 56 tests on every push, on Linux (x86_64 and aarch64) and
+- **Checked**: 61 tests on every push, on Linux (x86_64 and aarch64) and
   macOS, including two users syncing through a real `fcl-serve`, the
   server and its tenants kept in PostgreSQL, MySQL and MariaDB servers
   (Linux), and FreeCloudKitAdmin driven against a real server.
@@ -179,12 +182,11 @@ Apple's container: [the Core Data sync guide](docs/container.md).
 - **One SQLite store per container syncs**, and the container works on its
   own copy of your model, with three attributes added to each synced
   entity.
-- **Server**: the public database has no per-user permissions. A database
-  server (PostgreSQL, MySQL, MariaDB) can be used on GNUstep only, where
-  FreeCoreData's SQL stores are marked experimental; the macOS build keeps
-  SQLite files. FreeCloudKitAdmin signs in with
-  OpenID Connect, or without a sign-in on the server's own machine; it
-  cannot sign in through a proxy. There is no web interface.
+- **Server**: a database server (PostgreSQL, MySQL, MariaDB) can be used
+  on GNUstep only, where FreeCoreData's SQL stores are marked
+  experimental; the macOS build keeps SQLite files. FreeCloudKitAdmin
+  signs in with OpenID Connect, or without a sign-in on the server's own
+  machine; it cannot sign in through a proxy. There is no web interface.
 - **No release yet**: build from source, or take the artifacts of a CI run.
   There are no Windows or iOS builds.
 - **GNUstep** needs the patched stack from

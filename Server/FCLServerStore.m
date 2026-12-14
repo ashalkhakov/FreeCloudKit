@@ -38,7 +38,14 @@ static NSError *FCLServerStoreError(NSInteger code, NSString *message)
   _URL = url;
   _modelURL = modelURL;
   _scope = scope;
+  _generation = FCLServerModelGeneration;
   return self;
+}
+
+- (void)setGeneration:(NSUInteger)generation
+{
+  _generation = MIN(MAX(generation, (NSUInteger)1), FCLServerModelGeneration);
+  _model = nil;
 }
 
 + (NSDictionary *)options
@@ -65,7 +72,7 @@ static NSError *FCLServerStoreError(NSInteger code, NSString *message)
     }
     return nil;
   }
-  [model fcl_prepareForServerDatabaseScope:_scope];
+  [model fcl_prepareForServerDatabaseScope:_scope generation:_generation];
   _model = model;
   return model;
 }
@@ -87,12 +94,12 @@ static NSError *FCLServerStoreError(NSInteger code, NSString *message)
 // A version as the database stored it when the store was made: made ready,
 // less those entities ODataSync has gained since (the store has none of
 // them; the migration adds them).
-- (NSManagedObjectModel *)versionAtURL:(NSURL *)url asStoredWith:(NSDictionary *)metadata
+- (NSManagedObjectModel *)versionAtURL:(NSURL *)url generation:(NSUInteger)generation asStoredWith:(NSDictionary *)metadata
 {
   NSManagedObjectModel *version = ODataSyncModelAtURL(url, NULL);
   if (!version) return nil;
   NSSet *own = [NSSet setWithArray:[version.entities valueForKey:@"name"]];
-  [version fcl_prepareForServerDatabaseScope:_scope];
+  [version fcl_prepareForServerDatabaseScope:_scope generation:generation];
   NSDictionary *hashes = metadata[NSStoreModelVersionHashesKey];
   if (![hashes isKindOfClass:[NSDictionary class]]) return version;
   NSMutableArray *kept = [NSMutableArray array];
@@ -105,9 +112,13 @@ static NSError *FCLServerStoreError(NSInteger code, NSString *message)
 
 - (NSManagedObjectModel *)sourceModelFor:(NSDictionary *)metadata
 {
-  for (NSURL *url in [self versionURLs]) {
-    NSManagedObjectModel *version = [self versionAtURL:url asStoredWith:metadata];
-    if ([version isConfiguration:nil compatibleWithStoreMetadata:metadata]) return version;
+  // Each version as each generation of the server made it ready
+  // (FCLServerModel.h), the current one first.
+  for (NSUInteger generation = FCLServerModelGeneration; generation >= 1; generation--) {
+    for (NSURL *url in [self versionURLs]) {
+      NSManagedObjectModel *version = [self versionAtURL:url generation:generation asStoredWith:metadata];
+      if ([version isConfiguration:nil compatibleWithStoreMetadata:metadata]) return version;
+    }
   }
   return nil;
 }

@@ -68,11 +68,21 @@ FCL_EXPORT NSString * const FCLCoreDataZoneName;         // @"com.apple.coredata
 // vector (ODataSync.versions) for one a persistent container answered.
 // nil for a record not saved yet.
 @property (nonatomic, readonly, copy, nullable) NSString *recordChangeTag;
-// When the row was last changed, by the stamp the sync keeps of it
-// (ODataSync.modified). nil for a record not saved yet, or of a type
-// that keeps none. When it was made is not kept: nil.
+// When the row was made and last changed, by the service's clock, and
+// who did: what the service keeps of each row (FCLModel.h; fcl-serve
+// does). nil for a record not saved yet. Of a service that keeps none of
+// it, the modification date is the stamp the sync keeps of the row
+// (ODataSync.modified) and the others are nil.
+//
+// A user's record ID is named as the service names the user (the
+// sign-in's subject), the same for the user's own records as for
+// another's: what -[FCLContainer fetchUserRecordIDWithCompletionHandler:]
+// answers. CloudKit names the user's own __defaultOwner__ here; compare
+// with the fetched ID, which holds with both.
 @property (nonatomic, readonly, copy, nullable) NSDate *modificationDate;
 @property (nonatomic, readonly, copy, nullable) NSDate *creationDate;
+@property (nonatomic, readonly, copy, nullable) FCLRecordID *creatorUserRecordID;
+@property (nonatomic, readonly, copy, nullable) FCLRecordID *lastModifiedUserRecordID;
 - (nullable id)objectForKey:(NSString *)key;
 - (void)setObject:(nullable id)object forKey:(NSString *)key;
 - (NSArray<NSString *> *)allKeys;

@@ -6,6 +6,18 @@
 #import <ODataKit/ODataPropertyMapper.h>
 
 NSString * const FCLOwnerAttribute = @"fclOwner";
+const NSUInteger FCLServerModelGeneration = 2;
+
+// An attribute the server alone writes, or one said once.
+static NSAttributeDescription *FCLRowFact(NSString *name, NSAttributeType type, NSString *said)
+{
+  NSAttributeDescription *fact = [[NSAttributeDescription alloc] init];
+  fact.name = name;
+  fact.attributeType = type;
+  fact.optional = YES;
+  fact.userInfo = @{ said: @"YES" };
+  return fact;
+}
 
 @implementation NSManagedObjectModel (FCLServerModel)
 
@@ -36,6 +48,28 @@ NSString * const FCLOwnerAttribute = @"fclOwner";
   }
 }
 
+// Each entity that derives from none given what a record keeps of itself.
+- (void)fcl_addRowFacts
+{
+  for (NSEntityDescription *entity in self.entities) {
+    if (entity.superentity || entity.attributesByName[FCLCreationDateAttribute]) continue;
+    // A deletion is told to those who ask for a zone's changes, by what
+    // its history kept of the row.
+    NSAttributeDescription *zone = FCLRowFact(FCLZoneAttribute, NSStringAttributeType, ODataUserInfoImmutable);
+    zone.preservesValueInHistoryOnDeletion = YES;
+    NSArray *facts = @[ FCLRowFact(FCLCreationDateAttribute, NSDateAttributeType, ODataUserInfoComputed),
+                        FCLRowFact(FCLModificationDateAttribute, NSDateAttributeType, ODataUserInfoComputed),
+                        FCLRowFact(FCLCreatorAttribute, NSStringAttributeType, ODataUserInfoComputed),
+                        FCLRowFact(FCLModifierAttribute, NSStringAttributeType, ODataUserInfoComputed),
+                        zone ];
+    // The indexes kept over the properties' change, as for the owner.
+    NSArray *indexes = [entity.indexes copy];
+    entity.properties = [entity.properties arrayByAddingObjectsFromArray:facts];
+    entity.indexes = @[];
+    entity.indexes = indexes;
+  }
+}
+
 // Whether its entities have owners already.
 - (BOOL)fcl_hasOwners
 {
@@ -47,10 +81,16 @@ NSString * const FCLOwnerAttribute = @"fclOwner";
 
 - (void)fcl_prepareForServerDatabaseScope:(FCLDatabaseScope)scope
 {
+  [self fcl_prepareForServerDatabaseScope:scope generation:FCLServerModelGeneration];
+}
+
+- (void)fcl_prepareForServerDatabaseScope:(FCLDatabaseScope)scope generation:(NSUInteger)generation
+{
   [self fcl_prepareForCloudKitInConfiguration:nil];
   // Before the bookkeeping's entities are there: the app's rows have
-  // owners, the bookkeeping's do not.
+  // owners and their own dates, the bookkeeping's do not.
   if (scope == FCLDatabaseScopePrivate && ![self fcl_hasOwners]) [self fcl_addOwners];
+  if (generation >= 2) [self fcl_addRowFacts];
   [ODataSyncService addBookkeepingToModel:self configuration:nil];
 }
 
@@ -61,6 +101,43 @@ NSString * const FCLOwnerAttribute = @"fclOwner";
 - (NSAttributeDescription *)fcl_ownerAttribute
 {
   return [self fcl_rootEntity].attributesByName[FCLOwnerAttribute];
+}
+
+@end
+
+@implementation NSManagedObject (FCLServerModel)
+
+- (BOOL)fcl_keepsRowFacts
+{
+  return self.entity.attributesByName[FCLCreatorAttribute] != nil;
+}
+
+- (void)fcl_noteCreationBy:(NSString *)user
+{
+  if (![self fcl_keepsRowFacts]) return;
+  NSDate *now = [NSDate date];
+  [self setValue:now forKey:FCLCreationDateAttribute];
+  [self setValue:now forKey:FCLModificationDateAttribute];
+  [self setValue:user forKey:FCLCreatorAttribute];
+  [self setValue:user forKey:FCLModifierAttribute];
+}
+
+- (void)fcl_noteChangeBy:(NSString *)user
+{
+  if (![self fcl_keepsRowFacts]) return;
+  [self setValue:[NSDate date] forKey:FCLModificationDateAttribute];
+  [self setValue:user forKey:FCLModifierAttribute];
+}
+
+- (NSString *)fcl_creator
+{
+  return [self fcl_keepsRowFacts] ? [self valueForKey:FCLCreatorAttribute] : nil;
+}
+
+- (BOOL)fcl_wasMadeBy:(NSString *)user
+{
+  NSString *creator = [self fcl_creator];
+  return !creator.length || [creator isEqualToString:user];
 }
 
 @end

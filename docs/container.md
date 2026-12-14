@@ -136,6 +136,10 @@ iCloud account changes.
   they are rewritten as new objects so that the first sync uploads them.
 - **Keep the store's persistent history.** The sync engine reads it to find
   what to send. Do not purge it.
+- **In the public database a device changes only what its user made.** A
+  change to an object another user made is refused by the server, as
+  CloudKit refuses it. It stays in the local store, is listed in
+  `container.syncEngine.issues`, and the rest of the sync goes on.
 - **An entity can opt out.** Set `ODataSync.direction` to `local` in the
   entity's `userInfo` and it stays on the device.
 - **On GNUstep, FreeCoreData's collections are untyped.**

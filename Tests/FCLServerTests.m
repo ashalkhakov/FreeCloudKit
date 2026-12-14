@@ -195,7 +195,14 @@
 // A user's container with no device: its databases, reached as that user.
 - (FCLContainer *)cloudOfUser:(NSString *)user
 {
-  FCLContainer *cloud = [FCLContainer containerWithIdentifier:[NSString stringWithFormat:@"iCloud.test.%@.records.%@", self.run, user]];
+  return [self cloudOfUser:user named:@"records"];
+}
+
+// The same, as another run of the app would have it: a container reads
+// what its service keeps once.
+- (FCLContainer *)cloudOfUser:(NSString *)user named:(NSString *)name
+{
+  FCLContainer *cloud = [FCLContainer containerWithIdentifier:[NSString stringWithFormat:@"iCloud.test.%@.%@.%@", self.run, name, user]];
   if (!cloud.transport) {
     cloud.secrets = [[FCLTestSecrets alloc] init];
     [self signIn:user to:cloud];
@@ -327,6 +334,272 @@
   XCTAssertEqualObjects([[self objectsOf:@"Note" in:laptop.viewContext sortedBy:@"title"].firstObject valueForKey:@"tag"], @"food");
   // Whose the rows are came over with them.
   XCTAssertEqualObjects([self titlesOn:[self deviceOfUser:@"bob"]], @[]);
+}
+
+#pragma mark What the server keeps of each row
+
+- (FCLRecord *)recordWithID:(FCLRecordID *)recordID in:(FCLDatabase *)database
+{
+  __block FCLRecord *read = nil;
+  __block BOOL told = NO;
+  [database fetchRecordWithID:recordID completionHandler:^(FCLRecord *record, NSError *error) {
+    read = record;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return told; }]);
+  return read;
+}
+
+- (NSError *)deleteRecordWithID:(FCLRecordID *)recordID in:(FCLDatabase *)database
+{
+  __block NSError *failure = nil;
+  __block BOOL told = NO;
+  [database deleteRecordWithID:recordID completionHandler:^(FCLRecordID *deleted, NSError *error) {
+    failure = error;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return told; }]);
+  return failure;
+}
+
+- (FCLRecord *)noteTitled:(NSString *)title savedIn:(FCLDatabase *)database
+{
+  FCLRecord *note = [[FCLRecord alloc] initWithRecordType:@"Note"];
+  note[@"title"] = title;
+  NSError *error = [self save:note in:database];
+  XCTAssertNil(error, @"%@: %@", title, error);
+  return note;
+}
+
+// The record of that ID with another title, saved; the error, if any.
+- (NSError *)retitle:(FCLRecordID *)recordID to:(NSString *)title in:(FCLDatabase *)database
+{
+  FCLRecord *read = [self recordWithID:recordID in:database];
+  XCTAssertNotNil(read);
+  read[@"title"] = title;
+  return [self save:read in:database];
+}
+
+- (FCLRecordID *)userRecordIDOf:(FCLContainer *)cloud
+{
+  __block FCLRecordID *user = nil;
+  __block NSError *failure = nil;
+  __block BOOL told = NO;
+  [cloud fetchUserRecordIDWithCompletionHandler:^(FCLRecordID *recordID, NSError *error) {
+    user = recordID;
+    failure = error;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return told; }]);
+  XCTAssertNil(failure, @"%@", failure);
+  return user;
+}
+
+- (NSArray<NSString *> *)titlesIn:(FCLDatabase *)database matching:(NSPredicate *)predicate sortedBy:(NSString *)key ascending:(BOOL)ascending
+{
+  FCLQuery *query = [[FCLQuery alloc] initWithRecordType:@"Note" predicate:predicate];
+  query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:key ascending:ascending] ];
+  __block NSArray<FCLRecord *> *found = nil;
+  __block NSError *failure = nil;
+  __block BOOL told = NO;
+  [database performQuery:query inZoneWithID:nil completionHandler:^(NSArray<FCLRecord *> *results, NSError *error) {
+    found = results;
+    failure = error;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return told; }]);
+  XCTAssertNil(failure, @"%@", failure);
+  NSMutableArray<NSString *> *titles = [NSMutableArray array];
+  for (FCLRecord *record in found) [titles addObject:record[@"title"] ?: @""];
+  return titles;
+}
+
+- (void)testARecordSaysWhenAndByWhomItWasMadeAndChanged
+{
+  NSArray *everyone = @[ @"-TrustedUserHeader", @"X-Forwarded-User", @"-PublicWriters", @"everyone" ];
+  if (![self startServerWithModelURL:[self modelURLOfVersion:2] arguments:everyone]) return;
+  NSDate *before = [NSDate dateWithTimeIntervalSinceNow:-5];
+  FCLContainer *alice = [self cloudOfUser:@"alice"], *bob = [self cloudOfUser:@"bob"];
+  FCLRecordID *her = [self userRecordIDOf:alice], *him = [self userRecordIDOf:bob];
+  XCTAssertEqualObjects(her.recordName, @"alice");
+  XCTAssertEqualObjects(him.recordName, @"bob");
+
+  FCLRecord *first = [[FCLRecord alloc] initWithRecordType:@"Note"];
+  first[@"title"] = @"First";
+  XCTAssertNil(first.creationDate);
+  XCTAssertNil(first.creatorUserRecordID);
+  XCTAssertNil([self save:first in:alice.publicCloudDatabase]);
+  // The record saved says it, as the service answered.
+  XCTAssertEqualObjects(first.creatorUserRecordID, her);
+  XCTAssertEqualObjects(first.lastModifiedUserRecordID, her);
+  XCTAssertEqual([first.creationDate compare:before], NSOrderedDescending, @"%@", first.creationDate);
+  XCTAssertLessThan(fabs(first.creationDate.timeIntervalSinceNow), 60.0);
+  XCTAssertNotNil(first.modificationDate);
+
+  // Another user's change: who made it stays, who changed it is told.
+  [NSThread sleepForTimeInterval:0.05];
+  XCTAssertNil([self retitle:first.recordID to:@"First, changed" in:bob.publicCloudDatabase]);
+  FCLRecord *read = [self recordWithID:first.recordID in:alice.publicCloudDatabase];
+  XCTAssertEqualObjects(read[@"title"], @"First, changed");
+  XCTAssertEqualObjects(read.creatorUserRecordID, her);
+  XCTAssertEqualObjects(read.lastModifiedUserRecordID, him);
+  XCTAssertLessThan(fabs([read.creationDate timeIntervalSinceDate:first.creationDate]), 0.01);
+  XCTAssertEqual([read.modificationDate compare:read.creationDate], NSOrderedDescending, @"%@ %@", read.modificationDate, read.creationDate);
+  // And kept with the record, archived.
+  NSData *archive = [NSKeyedArchiver archivedDataWithRootObject:read requiringSecureCoding:YES error:NULL];
+  FCLRecord *unarchived = [NSKeyedUnarchiver unarchivedObjectOfClass:[FCLRecord class] fromData:archive error:NULL];
+  XCTAssertEqualObjects(unarchived.creatorUserRecordID, her);
+  XCTAssertEqualObjects(unarchived.lastModifiedUserRecordID, him);
+  XCTAssertEqualObjects(unarchived.creationDate, read.creationDate);
+
+  // Found and sorted by them.
+  [NSThread sleepForTimeInterval:0.05];
+  FCLRecord *second = [self noteTitled:@"Second" savedIn:bob.publicCloudDatabase];
+  FCLDatabase *all = alice.publicCloudDatabase;
+  NSPredicate *any = [NSPredicate predicateWithValue:YES];
+  XCTAssertEqualObjects([self titlesIn:all matching:any sortedBy:@"creationDate" ascending:NO], (@[ @"Second", @"First, changed" ]));
+  XCTAssertEqualObjects([self titlesIn:all matching:any sortedBy:@"creationDate" ascending:YES], (@[ @"First, changed", @"Second" ]));
+  NSPredicate *madeByHer = [NSPredicate predicateWithFormat:@"creatorUserRecordID == %@", her];
+  XCTAssertEqualObjects([self titlesIn:all matching:madeByHer sortedBy:@"title" ascending:YES], (@[ @"First, changed" ]));
+  NSPredicate *changedByHim = [NSPredicate predicateWithFormat:@"lastModifiedUserRecordID == %@", him];
+  XCTAssertEqualObjects([self titlesIn:all matching:changedByHim sortedBy:@"title" ascending:YES], (@[ @"First, changed", @"Second" ]));
+  NSPredicate *madeLater = [NSPredicate predicateWithFormat:@"creationDate > %@", [second.creationDate dateByAddingTimeInterval:-0.02]];
+  XCTAssertEqualObjects([self titlesIn:all matching:madeLater sortedBy:@"title" ascending:YES], (@[ @"Second" ]));
+  NSPredicate *changedBefore = [NSPredicate predicateWithFormat:@"modificationDate < %@", before];
+  XCTAssertEqualObjects([self titlesIn:all matching:changedBefore sortedBy:@"title" ascending:YES], (@[]));
+
+  // What a device syncs is noted the same, and so is the private database's.
+  FCLPersistentCloudKitContainer *phone = [self deviceOfUser:@"alice"];
+  NSManagedObject *note = [self noteTitled:@"From her phone" on:phone];
+  [self sync:phone];
+  FCLRecordID *synced = [[FCLRecordID alloc] initWithRecordName:[note fcl_recordName]];
+  read = [self recordWithID:[[FCLRecord alloc] initWithRecordType:@"Note" recordID:synced].recordID in:alice.privateCloudDatabase];
+  XCTAssertEqualObjects(read[@"title"], @"From her phone");
+  XCTAssertEqualObjects(read.creatorUserRecordID, her);
+  XCTAssertNotNil(read.creationDate);
+  // The device's own objects are as they were: its model has none of it.
+  [self sync:phone];
+  XCTAssertEqualObjects([self titlesOn:phone], (@[ @"From her phone" ]));
+  XCTAssertEqual(phone.syncEngine.issues.count, (NSUInteger)0, @"%@", phone.syncEngine.issues);
+}
+
+// CloudKit's rule for a public database: everyone reads and adds, and a
+// record is changed and deleted by the one who made it.
+- (void)testAPublicRecordIsItsMakersToChangeAndDelete
+{
+  if (![self startServerWithModelURL:[self modelURLOfVersion:2]]) return;
+  FCLContainer *alice = [self cloudOfUser:@"alice"], *bob = [self cloudOfUser:@"bob"];
+  FCLRecord *hers = [self noteTitled:@"Hers" savedIn:alice.publicCloudDatabase];
+  XCTAssertEqualObjects([self recordWithID:hers.recordID in:bob.publicCloudDatabase][@"title"], @"Hers");
+  XCTAssertEqual([self retitle:hers.recordID to:@"His now" in:bob.publicCloudDatabase].code, (NSInteger)FCLErrorPermissionFailure);
+  XCTAssertEqual([self deleteRecordWithID:hers.recordID in:bob.publicCloudDatabase].code, (NSInteger)FCLErrorPermissionFailure);
+  FCLRecord *his = [self noteTitled:@"His" savedIn:bob.publicCloudDatabase];
+  XCTAssertEqualObjects([self titlesIn:alice.publicCloudDatabase], (@[ @"Hers", @"His" ]));
+
+  // A device of his has both, and its change of hers is not taken: hers
+  // stays as she saved it, and his device goes on syncing his own.
+  FCLPersistentCloudKitContainer *device = [self deviceOfUser:@"bob" model:[self modelOfVersion:2] scope:FCLDatabaseScopePublic];
+  XCTAssertEqualObjects([self titlesOn:device], (@[ @"Hers", @"His" ]));
+  NSManagedObjectContext *context = [device newBackgroundContext];
+  [context performBlockAndWait:^{
+    for (NSManagedObject *note in [self objectsOf:@"Note" in:context sortedBy:@"title"]) {
+      [note setValue:[[note valueForKey:@"title"] stringByAppendingString:@", by his device"] forKey:@"title"];
+    }
+    NSError *error = nil;
+    XCTAssertTrue([context save:&error], @"%@", error);
+  }];
+  [device syncAndWait:NULL];
+  XCTAssertEqualObjects([self titlesIn:alice.publicCloudDatabase], (@[ @"Hers", @"His, by his device" ]));
+  XCTAssertEqual(device.syncEngine.issues.count, (NSUInteger)1, @"what was refused is told: %@", device.syncEngine.issues);
+  [self noteTitled:@"His second" on:device];
+  [device syncAndWait:NULL];
+  XCTAssertEqualObjects([self titlesIn:alice.publicCloudDatabase], (@[ @"Hers", @"His second", @"His, by his device" ]));
+
+  // The makers themselves change and delete theirs.
+  XCTAssertNil([self retitle:hers.recordID to:@"Hers, changed" in:alice.publicCloudDatabase]);
+  XCTAssertNil([self deleteRecordWithID:his.recordID in:bob.publicCloudDatabase]);
+  XCTAssertNil([self deleteRecordWithID:hers.recordID in:alice.publicCloudDatabase]);
+  XCTAssertEqualObjects([self titlesIn:bob.publicCloudDatabase], (@[ @"His second" ]));
+}
+
+// A permissions file says who changes what in place of that rule.
+- (void)testAPermissionsFileSaysWhoChangesAPublicRecord
+{
+  NSURL *file = [self temporaryURLNamed:@"public.permissions"];
+  NSString *rules = @"{ Version = 1; Entities = { Note = {"
+                    @" update = ( { where = \"fclCreator IN $user\"; }, { where = \"pinned == YES\"; } );"
+                    @" delete = ( { where = \"fclCreator IN $user\"; } ); }; }; }";
+  XCTAssertTrue([rules writeToURL:file atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
+  NSArray *arguments = @[ @"-TrustedUserHeader", @"X-Forwarded-User", @"-PublicPermissions", file.path ];
+  if (![self startServerWithModelURL:[self modelURLOfVersion:2] arguments:arguments]) return;
+  FCLContainer *alice = [self cloudOfUser:@"alice"], *bob = [self cloudOfUser:@"bob"];
+  FCLRecord *plain = [self noteTitled:@"Plain" savedIn:alice.publicCloudDatabase];
+  FCLRecord *pinned = [[FCLRecord alloc] initWithRecordType:@"Note"];
+  pinned[@"title"] = @"Pinned";
+  pinned[@"pinned"] = @YES;
+  XCTAssertNil([self save:pinned in:alice.publicCloudDatabase]);
+  // A pinned note is anyone's to change, a plain one its maker's; neither
+  // is another's to delete.
+  XCTAssertNil([self retitle:pinned.recordID to:@"Pinned, by him" in:bob.publicCloudDatabase]);
+  XCTAssertEqual([self retitle:plain.recordID to:@"Plain, by him" in:bob.publicCloudDatabase].code, (NSInteger)FCLErrorPermissionFailure);
+  XCTAssertNotNil([self deleteRecordWithID:pinned.recordID in:bob.publicCloudDatabase]);
+  XCTAssertNil([self retitle:plain.recordID to:@"Plain, by her" in:alice.publicCloudDatabase]);
+  XCTAssertEqualObjects([self titlesIn:bob.publicCloudDatabase], (@[ @"Pinned, by him", @"Plain, by her" ]));
+
+  // A file that does not fit the model, or says nothing a server can use,
+  // stops the server from starting.
+  NSURL *wrong = [self temporaryURLNamed:@"wrong.permissions"];
+  NSString *unfit = @"{ Version = 1; Entities = { Nothing = { update = ( { where = \"x == 1\"; } ); }; }; }";
+  XCTAssertTrue([unfit writeToURL:wrong atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
+  NSString *folder = [self temporaryURLNamed:@"other-stores"].path;
+  NSString *why = [self whyServerDoesNotStartWithArguments:(@[ @"-StoreURL", folder, @"-PublicPermissions", wrong.path ])];
+  XCTAssertTrue([why containsString:@"-PublicPermissions"], @"%@", why);
+  why = [self whyServerDoesNotStartWithArguments:(@[ @"-StoreURL", folder, @"-PublicWriters", @"nobody" ])];
+  XCTAssertTrue([why containsString:@"PublicWriters is creator or everyone"], @"%@", why);
+}
+
+// A store of a server from before rows had dates and makers is brought
+// to what this one keeps: its rows are no one's, anyone's to change, and
+// what is made and changed from now on is noted.
+- (void)testAStoreOfAnOlderServerIsBroughtToWhatThisOneKeeps
+{
+  NSTask *older = [self startServerWithModelURL:[self modelURLOfVersion:2]
+                                      arguments:@[ @"-TrustedUserHeader", @"X-Forwarded-User", @"-StoreGeneration", @"1" ]];
+  if (!older) return;
+  FCLContainer *alice = [self cloudOfUser:@"alice"], *bob = [self cloudOfUser:@"bob"];
+  FCLRecord *old = [self noteTitled:@"From before" savedIn:alice.publicCloudDatabase];
+  XCTAssertNil(old.creationDate, @"that server kept no such thing");
+  XCTAssertNil(old.creatorUserRecordID);
+  FCLPersistentCloudKitContainer *phone = [self deviceOfUser:@"alice"];
+  [self noteTitled:@"Milk" on:phone];
+  [self sync:phone];
+  [self stopServer:older];
+
+  if (![self startServerWithModelURL:[self modelURLOfVersion:2]]) return;
+  XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:[[self.stores URLByAppendingPathComponent:@"public.sqlite.old"] path]],
+                @"the store before is kept");
+  alice = [self cloudOfUser:@"alice" named:@"later"];
+  bob = [self cloudOfUser:@"bob" named:@"later"];
+  // The device goes on from where it was.
+  [self noteTitled:@"Bread" on:phone];
+  [self sync:phone];
+  FCLPersistentCloudKitContainer *laptop = [self deviceOfUser:@"alice"];
+  XCTAssertEqualObjects([self titlesOn:laptop], (@[ @"Bread", @"Milk" ]));
+  XCTAssertEqualObjects([self titlesOn:[self deviceOfUser:@"bob"]], (@[]));
+  NSPredicate *madeByHer = [NSPredicate predicateWithFormat:@"creatorUserRecordID == %@", [self userRecordIDOf:alice]];
+  NSArray *made = [self titlesIn:alice.privateCloudDatabase matching:madeByHer sortedBy:@"title" ascending:YES];
+  XCTAssertEqualObjects(made, (@[ @"Bread" ]), @"what was made since is noted");
+
+  FCLRecord *read = [self recordWithID:old.recordID in:bob.publicCloudDatabase];
+  XCTAssertEqualObjects(read[@"title"], @"From before");
+  XCTAssertNil(read.creatorUserRecordID);
+  XCTAssertNil(read.creationDate);
+  XCTAssertNil([self retitle:old.recordID to:@"From before, changed" in:bob.publicCloudDatabase], @"no one's: anyone's to change");
+  read = [self recordWithID:old.recordID in:alice.publicCloudDatabase];
+  XCTAssertEqualObjects(read.lastModifiedUserRecordID.recordName, @"bob");
+  XCTAssertNil(read.creatorUserRecordID);
+  FCLRecord *newer = [self noteTitled:@"Since" savedIn:alice.publicCloudDatabase];
+  XCTAssertEqual([self retitle:newer.recordID to:@"Since, by him" in:bob.publicCloudDatabase].code, (NSInteger)FCLErrorPermissionFailure);
 }
 
 @end

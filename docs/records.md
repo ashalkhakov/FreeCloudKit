@@ -53,7 +53,20 @@ is one row.
 | Field (`title`) | An attribute, by its Core Data name |
 | `CKReference` field (`folder`) | A to-one relationship |
 | `recordChangeTag` | The row's version (its ETag) |
-| `modificationDate` | When the row was last changed |
+| `creationDate`, `modificationDate` | When the row was made and last changed, by the server's clock |
+| `creatorUserRecordID`, `lastModifiedUserRecordID` | Who made it and who changed it last. The record name is the user's sign-in subject |
+
+`fcl-serve` keeps the dates and users for every row. A query can filter
+and sort by them:
+
+```objc
+CKQuery *query = [[CKQuery alloc] initWithRecordType:@"Note"
+    predicate:[NSPredicate predicateWithFormat:@"creatorUserRecordID == %@", myUserRecordID]];
+query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"modificationDate" ascending:NO] ];
+```
+
+`-[CKContainer fetchUserRecordIDWithCompletionHandler:]` gives the
+signed-in user's record ID, the one to compare with.
 
 A field holds a string, a number, a date or data. Set a to-one field to a
 `CKReference` or a `CKRecordID`; it reads back as a `CKReference`. Setting a
@@ -136,9 +149,23 @@ evaluate, or one that names an unknown field, fails with
 - **Fields are attributes and to-one relationships only.** There are no
   list fields, `CKAsset`s or locations. To read a to-many relationship,
   query the other side: the records whose reference points at this one.
-- **`creationDate` is always nil**, and so are the creator and modifier
-  user record IDs. Queries cannot filter or sort by `creationDate` or
-  `modificationDate`.
+- **A user's record ID is named after the sign-in's subject**, for your own
+  records too. CloudKit names the current user `__defaultOwner__`
+  (`CKCurrentUserDefaultName`) in `creatorUserRecordID`; here compare with
+  the ID `fetchUserRecordIDWithCompletionHandler:` gives, which works on
+  both. A server with no sign-in names no one: the creator is nil, and the
+  fetched ID is `__defaultOwner__`.
+- **In the public database only a record's creator can change or delete
+  it**, as in CloudKit, unless the server is set up otherwise
+  ([server.md](server.md#who-sees-what)). Anyone else gets
+  `CKErrorPermissionFailure`.
+- **Dates and users need a server that keeps them.** `fcl-serve` does.
+  With another OData service that does not, `creationDate` and the user
+  record IDs are nil, and `modificationDate` comes from the sync's own
+  timestamp and cannot be queried.
+- **The app reads what the server keeps once per run.** After the server
+  is upgraded to a version that keeps more, a running app sees it after a
+  restart.
 - **`CKReferenceActionDeleteSelf` is not enforced.** What happens to a
   record when the record it refers to is deleted is decided by the delete
   rule in the server's model.

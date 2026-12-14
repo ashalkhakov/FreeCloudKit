@@ -35,8 +35,12 @@ NS_ASSUME_NONNULL_BEGIN
 // A field as the service has it: no change of the record's.
 - (void)fcl_takeValue:(nullable id)value forKey:(NSString *)key;
 // The record is at the service as it is here, under that ETag: nothing of
-// it is changed any more.
-- (void)fcl_isAtService:(nullable NSString *)etag modified:(nullable NSDate *)modified;
+// it is changed any more. And what the service said of the row besides:
+// when it was made and last changed, and who did (their subjects), each
+// nil where it said nothing. A record keeps what it knew of when and by
+// whom it was made.
+- (void)fcl_isAtService:(nullable NSString *)etag modified:(nullable NSDate *)modified created:(nullable NSDate *)created
+                creator:(nullable NSString *)creator modifier:(nullable NSString *)modifier;
 // The names its fields name records by: those of the records it refers
 // to are among them.
 - (NSSet<NSString *> *)fcl_namesReferredTo;
@@ -121,6 +125,11 @@ extern NSString * const FCLAccountOfNoOne;
 // group, all of them taken or none. nil, and why, when the service was
 // not reached or refused the batch itself.
 - (nullable NSArray<FCLAnswer *> *)answersTo:(NSArray<NSDictionary *> *)requests together:(BOOL)together error:(NSError **)error;
+// Who the service takes whoever asks for, as a user record's ID: what its
+// CurrentUser() answers, the name its rows' creators are written by. A
+// service that names no one, or has no such function: the default owner's.
+// nil, and why, when it was not reached or refused.
+- (nullable FCLRecordID *)userRecordID:(NSError **)error;
 // A page of rows: what a GET of the URL answers ({ value, @odata.nextLink }),
 // of at most pageSize rows when that is not 0.
 - (nullable NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize error:(NSError **)error;

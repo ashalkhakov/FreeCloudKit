@@ -141,6 +141,18 @@ static NSURL *FCLServiceRootOf(id said)
   if (ask) [signIn learn];
 }
 
+- (void)fetchUserRecordIDWithCompletionHandler:(void (^)(FCLRecordID *, NSError *))completionHandler
+{
+  // Who the private database takes the user for; with none, the public one.
+  FCLDatabaseScope scope = [self serviceRootForDatabaseScope:FCLDatabaseScopePrivate] ? FCLDatabaseScopePrivate : FCLDatabaseScopePublic;
+  FCLDatabase *database = [self databaseWithDatabaseScope:scope];
+  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    NSError *error = nil;
+    FCLRecordID *user = [database userRecordID:&error];
+    completionHandler(user, user ? nil : error);
+  });
+}
+
 // Those who asked for the status, answered.
 - (void)answerStatus:(FCLAccountStatus)status error:(NSError *)error
 {

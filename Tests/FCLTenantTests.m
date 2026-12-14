@@ -425,6 +425,46 @@ static NSString * const FCLTestAdministrator = @"root";
   }
 }
 
+// Stores of a server from before rows had dates and makers, in a database
+// server: changed in place to what this one keeps, their rows kept.
+- (void)testStoresOfAnOlderServerInADatabaseServerAreBroughtToWhatThisOneKeeps
+{
+  self.keepsNoFolder = YES;
+  for (NSArray<NSString *> *each in [self databaseServers]) {
+    NSString *name = each[0], *ann = [@"ann-" stringByAppendingString:each[0]];
+    NSArray *arguments = @[ @"-TrustedUserHeader", @"X-Forwarded-User", @"-StoreKind", each[1], @"-StoreLocation", each[2],
+                            @"-StoreSchema", [self schemaNamed:@"gen"] ];
+    NSTask *older = [self startServerWithModelURL:[self modelURLOfVersion:2]
+                                        arguments:[arguments arrayByAddingObjectsFromArray:@[ @"-StoreGeneration", @"1" ]]];
+    if (!older) return;
+    FCLPersistentCloudKitContainer *phone = [self deviceOfUser:ann];
+    [self noteTitled:@"Milk" on:phone];
+    [self sync:phone];
+    NSString *notes = @"private/Notes?$orderby=Title";
+    NSArray *rows = [[self get:notes asUser:ann].JSON objectForKey:@"value"];
+    XCTAssertEqualObjects([rows valueForKey:@"Title"], (@[ @"Milk" ]), @"%@", name);
+    XCTAssertNil([rows.firstObject objectForKey:@"FclCreationDate"], @"%@: that server kept no such thing", name);
+    [self stopServer:older];
+
+    NSTask *server = [self startServerWithModelURL:[self modelURLOfVersion:2] arguments:arguments];
+    if (!server) return;
+    [self noteTitled:@"Bread" on:phone];
+    [self sync:phone];
+    XCTAssertEqual(phone.syncEngine.issues.count, (NSUInteger)0, @"%@: %@", name, phone.syncEngine.issues);
+    FCLPersistentCloudKitContainer *laptop = [self deviceOfUser:ann];
+    [self sync:laptop];
+    XCTAssertEqualObjects([self titlesOn:laptop], (@[ @"Bread", @"Milk" ]), @"%@", name);
+    rows = [[self get:notes asUser:ann].JSON objectForKey:@"value"];
+    XCTAssertEqualObjects([rows valueForKey:@"Title"], (@[ @"Bread", @"Milk" ]), @"%@", name);
+    XCTAssertEqualObjects([rows.firstObject objectForKey:@"FclCreator"], ann, @"%@: what is made since is noted", name);
+    XCTAssertNotNil([rows.firstObject objectForKey:@"FclCreationDate"], @"%@", name);
+    XCTAssertEqualObjects([rows.lastObject objectForKey:@"FclCreator"], [NSNull null], @"%@: what was there is no one's", name);
+    for (FCLPersistentCloudKitContainer *device in [self.made copy]) [self forget:device];
+    [self.made removeAllObjects];
+    [self stopServer:server];
+  }
+}
+
 #pragma mark Database servers
 
 // The database servers the environment names, as the workflows and

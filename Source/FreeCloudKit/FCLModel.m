@@ -9,6 +9,11 @@
 NSString * const FCLRecordNameAttribute = @"fclRecordName";
 NSString * const FCLVersionsAttribute = @"fclVersions";
 NSString * const FCLModifiedAttribute = @"fclModified";
+NSString * const FCLCreationDateAttribute = @"fclCreationDate";
+NSString * const FCLModificationDateAttribute = @"fclModificationDate";
+NSString * const FCLCreatorAttribute = @"fclCreator";
+NSString * const FCLModifierAttribute = @"fclModifier";
+NSString * const FCLZoneAttribute = @"fclZone";
 
 // An optional String attribute of that name, to add to an entity.
 static NSAttributeDescription *FCLStringAttribute(NSString *name)

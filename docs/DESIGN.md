@@ -112,10 +112,17 @@ At the server:
 - **What a model needs to be served as a database** (made ready as a
   container's, an owner on each entity of the private database, ODataSync's
   server bookkeeping) is the model's:
-  `-[NSManagedObjectModel fcl_prepareForServerDatabaseScope:]`. Where an
+  `-[NSManagedObjectModel fcl_prepareForServerDatabaseScope:]`, and so
+  is what each generation of the server added to it. Where an
   entity's rows keep their owner is the entity's (`-fcl_ownerAttribute`).
   The store's migration asks the same method of each older version, so a
   store's model is never worked out twice.
+- **Who made a row, and whether a user did** is the row's own
+  (`NSManagedObject (FCLServerModel)`): the set's handler asks it and
+  refuses, and has it note each write; the handler keeps no rule of its
+  own. **Whether a public database's rows are kept to their makers** is
+  the settings' (`PublicWriters`, `PublicPermissions`), which the
+  application passes to the database.
 - **Whose rows a request asks for** is the request's
   (`-[ODataRequest fcl_owner]`: its principal's subject). **Which rows it
   sees, and whose a row it makes is**, is the set's handler's
@@ -252,7 +259,8 @@ In the admin app:
 - **Record knows:** its type, ID and fields; which fields were set since
   it was read or saved; its change tag (a database's: the service's ETag;
   a persistent container's: the object's version vector); when the row was
-  last stamped; the names its fields refer to.
+  made and last changed, and by whom, as the service said; the names its
+  fields refer to.
 - **Record does:** archives itself whole, or what the database knows it
   by alone (`-encodeSystemFieldsWithCoder:`).
 - **Record ID knows:** its name and zone, and (no part of what it is) the
@@ -266,7 +274,8 @@ In the admin app:
   again when the service is another); its operation queue.
 - **Does:** runs operations; sends requests as one `$batch` or one for
   each hundred, in one atomicity group when asked, and gives each one's
-  answer; reads a page of rows; makes the operation for each one-record
+  answer; reads a page of rows; asks the service who the user is to it
+  (`CurrentUser()`), which the container answers `fetchUserRecordID…` with; makes the operation for each one-record
   call, and follows a query's pages for `performQuery:`.
 - **Collaborates with:** `FCLContainer` (the client, the `$metadata`),
   `FCLRecordSchema`, the operations.
@@ -281,11 +290,13 @@ In the admin app:
 ### Record type (`FCLRecordType`)
 - **Knows:** its entity, key and fields (the entity's attributes and
   to-ones by their names, with the zone's prefix; not the key, nor what
-  the sync keeps of a row).
+  the sync keeps of a row); what the service keeps of each row (dates,
+  maker, changer, zone), which are the record's own and no fields.
 - **Decides:** whether a field can hold a value; what of a record a save
   sends, and under which condition, by the save policy (`If-Match` its
   ETag, `If-None-Match: *` for one not known to be there); how a query's
-  predicate and sort descriptors are the entity's.
+  predicate and sort descriptors are the entity's, a record's dates and
+  users among them where the service keeps them.
 - **Does:** gives the request that reads records by name, saves one or
   deletes one, and the URL a query's rows are read from; makes the record
   a row is; tells a record it was saved, with the answer.
@@ -347,8 +358,12 @@ In the admin app:
 ### Server database (`FCLServerDatabase`)
 - **Knows:** its scope and name (private, public); its `ODataService` and
   ODataSync's part of it.
+- **Knows also:** whether its rows are kept to their makers (a public
+  database's are, unless the settings say otherwise).
 - **Does:** asks its store for a coordinator and makes the service at its
-  root; has the owned sets served before ODataSync's part is made; as the
+  root; has the owned sets served before ODataSync's part is made; gives
+  the service its operations (`CurrentUser()`: who asks; ODataSync's own
+  passed on); as the
   application's module, mounts the service at its root's path with the
   application's authenticator and metrics; answers readiness under its own
   name (two modules that both answered as "store" would be one answer).
@@ -359,9 +374,12 @@ In the admin app:
 ### Server store (`FCLServerStore`)
 - **Knows:** the store's file, the compiled model and its versions, the
   database's scope; the current version made ready.
+- **Knows also:** its generation: how much the server keeps of each row
+  in it (default: all it keeps now).
 - **Decides:** whether a migration is needed; which version the store was
-  made with (each made ready the same way, less the bookkeeping entities
-  the store has none of).
+  made with, and by a server of which generation (each version made ready
+  as each generation did it, less the bookkeeping entities the store has
+  none of).
 - **Does:** migrates into a folder beside the store (`NSMigrationManager`,
   inferred mapping, history carried over), puts the result in the store's
   place and keeps the old as `.old`; opens the store with history in a
@@ -378,10 +396,17 @@ In the admin app:
   category, ODataSync's handler (version vectors, deletions).
 
 ### Model, entity, request at the server (`FCLServerModel`, `FCLOwner` categories)
-- **Model does:** makes itself ready to be served as a database of a scope.
+- **Model does:** makes itself ready to be served as a database of a
+  scope, as a server of a generation did (1: the owner; 2: and what a
+  record keeps of itself: dates, maker, changer, zone, on each root
+  entity, served and the server's alone to write).
 - **Entity knows:** where its rows keep their owner (`fclOwner`, on its
   root: not served, kept in a deletion's history, indexed); nil in the
   public database.
+- **Row knows:** who made it (`NSManagedObject (FCLServerModel)`).
+- **Row decides:** whether a user is the one who made it (a row no one is
+  known to have made is anyone's).
+- **Row does:** notes that it was made, or changed, now and by whom.
 - **Request knows:** whose rows it asks for.
 
 ### Storage (`FCLStorage`, a value: the server's own, or a tenant's)
@@ -449,7 +474,11 @@ In the admin app:
   and, for its class, a store of any model so (the registry's).
 
 ### Set of a database (`FCLSetHandler`, an `ODataSyncSetHandler`; `FCLOwnedSetHandler` is one)
-- **Decides:** that a delta link is of the store it was made in.
+- **Decides:** that a delta link is of the store it was made in; whether
+  whoever asks may change or delete a row (where rows are kept to their
+  makers: asked of the row; 403 otherwise).
+- **Does:** has each row note who made it and who changed it, as a write
+  goes through.
 
 ### Admin app (`Apps/Admin`: `FCATenant`, `FCAStore`, the window controllers)
 - **`FCATenant` knows:** its attributes as the admin API serves them;

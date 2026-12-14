@@ -79,7 +79,7 @@ installed.
 
 ## Tests
 
-`make check` runs 56 XCTest cases:
+`make check` runs 61 XCTest cases:
 
 - devices syncing with each other through a service running inside the test
   process;
@@ -89,7 +89,7 @@ installed.
 - tenants: added through the admin API, used only by their group, kept
   apart, moved to other storage.
 
-Five of the tenant tests need database servers, and run on GNUstep when
+Six of the tenant tests need database servers, and run on GNUstep when
 the environment names them (they say so and pass when it does not):
 
 ```sh

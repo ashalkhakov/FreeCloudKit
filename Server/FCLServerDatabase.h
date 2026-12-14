@@ -8,7 +8,15 @@
 // remembered). They differ in who sees what:
 //
 //   private   each signed-in user's own rows (FCLOwnedSetHandler)
-//   public    one set of rows, everyone's the server lets in
+//   public    one set of rows, everyone's the server lets in to read and
+//             add to; a row is changed and deleted by the one who made it
+//             (keepsRowsToTheirCreators), unless the server says otherwise
+//
+// Each notes who made a row and who changed it, and when (FCLSetHandler),
+// and tells whoever asks who they are to it:
+//
+//   CurrentUser()   a function: the subject of who asks, as the rows'
+//                   creators are written; no content for no one
 //
 // It is the application's module for that database: mounted at its root's
 // path, its store a readiness check under its own name. A tenant's
@@ -39,6 +47,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)init FCL_UNAVAILABLE;
 @property (nonatomic, readonly) FCLDatabaseScope scope;
 @property (nonatomic, readonly) ODataService *service;
+// Whether a row is its maker's alone to change and delete (FCLSetHandler).
+// Default: YES for a public database; a private one's rows are their
+// owner's anyway. Before the first request.
+@property (nonatomic) BOOL keepsRowsToTheirCreators;
 // ODataSync's part of the service.
 @property (nonatomic, readonly) ODataSyncService *histories;
 // Given the application's sign-in and metrics, with no route of its own.

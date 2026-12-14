@@ -3,6 +3,7 @@
 
 #import "FCLServer.h"
 #import "FCLTenantHandler.h"
+#import "FCLServerModel.h"
 
 // A setting that names a place: a URL, or a path, which is a file's (an
 // absolute one too, which on Windows, C:/cloud, would otherwise be read as
@@ -31,7 +32,7 @@ static NSError *FCLServerError(NSString *message)
   return [[super knownSettings] arrayByAddingObjectsFromArray:@[ @"Model", @"StoreURL", @"ServiceRoot", @"AllowAnonymous",
                                                                  @"AllowAnonymousMetadata", @"MaxPageSize", @"MaxPageBytes", @"TenantClaim",
                                                                  @"Administrators", @"DefaultDatabases", @"StoreKind", @"StoreLocation", @"StoreSchema",
-                                                                 @"StorePasswordEnvironment" ]];
+                                                                 @"StorePasswordEnvironment", @"PublicWriters", @"PublicPermissions", @"StoreGeneration" ]];
 }
 
 - (NSURL *)modelURL
@@ -76,6 +77,28 @@ static NSError *FCLServerError(NSString *message)
   NSString *variable = [self text:@"StorePasswordEnvironment"];
   NSString *password = variable ? [[NSProcessInfo processInfo].environment objectForKey:variable] : nil;
   return [said storageWithPassword:password];
+}
+
+- (NSUInteger)storeGeneration
+{
+  return (NSUInteger)MAX(1.0, [self number:@"StoreGeneration" otherwise:(double)FCLServerModelGeneration]);
+}
+
+- (BOOL)publicRowsAreTheirCreators
+{
+  return ![[self text:@"PublicWriters"].lowercaseString isEqualToString:@"everyone"];
+}
+
+- (NSString *)publicWritersProblem
+{
+  NSString *said = [self text:@"PublicWriters"].lowercaseString;
+  return !said || [@[ @"creator", @"everyone" ] containsObject:said] ? nil : @"PublicWriters is creator or everyone.";
+}
+
+- (NSURL *)publicPermissionsURL
+{
+  NSString *path = [self text:@"PublicPermissions"];
+  return path ? [NSURL fileURLWithPath:path] : nil;
 }
 
 - (NSString *)storageProblem
@@ -187,8 +210,39 @@ static NSError *FCLServerError(NSString *message)
   service.allowsAnonymousMetadata = [configuration flag:@"AllowAnonymousMetadata" otherwise:YES];
   if ([configuration setting:@"MaxPageSize"]) service.maxPageSize = (NSUInteger)MAX(0.0, [configuration number:@"MaxPageSize" otherwise:0]);
   if ([configuration setting:@"MaxPageBytes"]) service.maxPageBytes = (NSUInteger)MAX(0.0, [configuration number:@"MaxPageBytes" otherwise:0]);
+  if (scope == FCLDatabaseScopePublic && ![self applyPublicRulesTo:database error:error]) return nil;
   [self configureDatabase:database];
   return database;
+}
+
+// Who may change a public database's rows, as the settings say: the one
+// who made each (the default), everyone, or what a permissions file says.
+- (BOOL)applyPublicRulesTo:(FCLServerDatabase *)database error:(NSError **)error
+{
+  FCLServerConfiguration *configuration = [self settings];
+  NSString *problem = configuration.publicWritersProblem;
+  NSURL *file = configuration.publicPermissionsURL;
+  ODataPermissions *permissions = nil;
+  if (!problem && file) {
+    NSError *failure = nil;
+    permissions = [ODataPermissions permissionsWithContentsOfURL:file error:&failure];
+    if (!permissions) problem = [NSString stringWithFormat:@"-PublicPermissions %@: %@", file.path, failure.localizedDescription];
+  }
+  if (!problem && permissions) {
+    database.service.permissions = permissions;
+    NSArray<NSString *> *problems = [permissions problemsWithModel:database.service.coordinator.managedObjectModel];
+    if (problems.count) {
+      problem = [NSString stringWithFormat:@"-PublicPermissions %@ does not fit the model:\n  %@", file.path,
+                                           [problems componentsJoinedByString:@"\n  "]];
+    }
+  }
+  if (problem) {
+    if (error) *error = FCLServerError(problem);
+    return NO;
+  }
+  // A permissions file says who changes what, in place of the plain rule.
+  database.keepsRowsToTheirCreators = !permissions && configuration.publicRowsAreTheirCreators;
+  return YES;
 }
 
 // The settings' databases, their stores opened, and the tenants' registry.
@@ -215,6 +269,7 @@ static NSError *FCLServerError(NSString *message)
   for (NSNumber *each in configuration.servesDefaultDatabases ? @[ @(FCLDatabaseScopePrivate), @(FCLDatabaseScopePublic) ] : @[]) {
     FCLDatabaseScope scope = each.integerValue;
     FCLServerStore *store = [storage storeOfScope:scope modelURL:modelURL];
+    store.generation = configuration.storeGeneration;
     FCLServerDatabase *database = [self databaseWithScope:scope store:store serviceRoot:[configuration serviceRootForDatabaseScope:scope]
                                                 anonymous:YES error:error];
     if (!database) return NO;
@@ -255,6 +310,7 @@ static NSError *FCLServerError(NSString *message)
   FCLServerConfiguration *configuration = [self settings];
   FCLStorage *own = [storage storageOfTenantNamed:name inFolder:configuration.storeFolderURL];
   FCLServerStore *store = [own storeOfScope:scope modelURL:configuration.modelURL];
+  store.generation = configuration.storeGeneration;
   if (!store && error) {
     *error = FCLServerError(@"this tenant is kept in the server's files, and the server keeps none (no -StoreURL): "
                             @"move the tenant to storage of its own, or start the server with a -StoreURL");

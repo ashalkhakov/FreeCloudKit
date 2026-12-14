@@ -3,6 +3,7 @@
 
 #import "FCLOwnedSetHandler.h"
 #import "FCLServerModel.h"
+#import <ODataKit/ODataError.h>
 
 @implementation ODataRequest (FCLOwner)
 
@@ -24,6 +25,47 @@
     handler.engine = ((ODataSyncSetHandler *)plain).engine;
     [service setHandler:handler forEntitySet:set];
   }
+}
+
++ (void)keepRowsToTheirCreators:(BOOL)keeps inService:(ODataService *)service
+{
+  for (NSString *set in service.entitySets) {
+    ODataEntitySetHandler *handler = [service handlerForEntitySet:set];
+    if ([handler isKindOfClass:[FCLSetHandler class]]) ((FCLSetHandler *)handler).keepsRowsToTheirCreators = keeps;
+  }
+}
+
+#pragma mark Who made a row, and who may change it
+
+// Whether whoever asks may change or delete the row; refused in the reply
+// when not.
+- (BOOL)request:(ODataRequest *)request mayChange:(NSManagedObject *)object reply:(ODataReply *)reply
+{
+  if (!_keepsRowsToTheirCreators || [object fcl_wasMadeBy:[request fcl_owner]]) return YES;
+  [reply failWithError:ODataServiceError(403, @"Only the one who made this record may change or delete it.")];
+  return NO;
+}
+
+- (NSManagedObject *)insertObjectWithValues:(NSDictionary<NSString *, id> *)values request:(ODataRequest *)request reply:(ODataReply *)reply
+{
+  NSManagedObject *made = [super insertObjectWithValues:values request:request reply:reply];
+  [made fcl_noteCreationBy:[request fcl_owner]];
+  return made;
+}
+
+- (NSManagedObject *)updateObject:(NSManagedObject *)object values:(NSDictionary<NSString *, id> *)values request:(ODataRequest *)request
+                            reply:(ODataReply *)reply
+{
+  if (![self request:request mayChange:object reply:reply]) return nil;
+  NSManagedObject *updated = [super updateObject:object values:values request:request reply:reply];
+  [updated fcl_noteChangeBy:[request fcl_owner]];
+  return updated;
+}
+
+- (void)deleteObject:(NSManagedObject *)object request:(ODataRequest *)request reply:(ODataReply *)reply
+{
+  if (![self request:request mayChange:object reply:reply]) return;
+  [super deleteObject:object request:request reply:reply];
 }
 
 // What the caller may see, and the store it is seen in.

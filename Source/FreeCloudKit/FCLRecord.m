@@ -158,6 +158,9 @@ static NSSet<Class> *FCLFieldClasses(void)
   NSMutableDictionary<NSString *, id> *_values;
   NSMutableSet<NSString *> *_changed;
   NSString *_etag;
+  // Who made it and who changed it last, as the service names them.
+  NSString *_creator;
+  NSString *_modifier;
 }
 
 - (instancetype)initWithRecordType:(NSString *)recordType
@@ -195,6 +198,9 @@ static NSSet<Class> *FCLFieldClasses(void)
   _recordChangeTag = [[coder decodeObjectOfClass:[NSString class] forKey:@"changeTag"] copy];
   _etag = [[coder decodeObjectOfClass:[NSString class] forKey:@"etag"] copy];
   _modificationDate = [[coder decodeObjectOfClass:[NSDate class] forKey:@"modified"] copy];
+  _creationDate = [[coder decodeObjectOfClass:[NSDate class] forKey:@"created"] copy];
+  _creator = [[coder decodeObjectOfClass:[NSString class] forKey:@"creator"] copy];
+  _modifier = [[coder decodeObjectOfClass:[NSString class] forKey:@"modifier"] copy];
   NSDictionary *values = [coder decodeObjectOfClasses:FCLFieldClasses() forKey:@"values"];
   NSArray *changed = [coder decodeObjectOfClasses:[NSSet setWithObjects:[NSArray class], [NSString class], nil] forKey:@"changed"];
   _values = [NSMutableDictionary dictionaryWithDictionary:[values isKindOfClass:[NSDictionary class]] ? values : @{}];
@@ -209,6 +215,9 @@ static NSSet<Class> *FCLFieldClasses(void)
   if (_recordChangeTag) [coder encodeObject:_recordChangeTag forKey:@"changeTag"];
   if (_etag) [coder encodeObject:_etag forKey:@"etag"];
   if (_modificationDate) [coder encodeObject:_modificationDate forKey:@"modified"];
+  if (_creationDate) [coder encodeObject:_creationDate forKey:@"created"];
+  if (_creator) [coder encodeObject:_creator forKey:@"creator"];
+  if (_modifier) [coder encodeObject:_modifier forKey:@"modifier"];
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder
@@ -226,12 +235,20 @@ static NSSet<Class> *FCLFieldClasses(void)
   copy->_recordChangeTag = [_recordChangeTag copy];
   copy->_etag = [_etag copy];
   copy->_modificationDate = [_modificationDate copy];
+  copy->_creationDate = [_creationDate copy];
+  copy->_creator = [_creator copy];
+  copy->_modifier = [_modifier copy];
   return copy;
 }
 
-- (NSDate *)creationDate
+- (FCLRecordID *)creatorUserRecordID
 {
-  return nil;
+  return _creator ? [[FCLRecordID alloc] initWithRecordName:_creator] : nil;
+}
+
+- (FCLRecordID *)lastModifiedUserRecordID
+{
+  return _modifier ? [[FCLRecordID alloc] initWithRecordName:_modifier] : nil;
 }
 
 #pragma mark What a container and a database know of it
@@ -262,11 +279,15 @@ static NSSet<Class> *FCLFieldClasses(void)
   return names;
 }
 
-- (void)fcl_isAtService:(NSString *)etag modified:(NSDate *)modified
+- (void)fcl_isAtService:(NSString *)etag modified:(NSDate *)modified created:(NSDate *)created creator:(NSString *)creator
+               modifier:(NSString *)modifier
 {
   _etag = [etag copy];
   _recordChangeTag = [etag copy];
   if (modified) _modificationDate = [modified copy];
+  if (created) _creationDate = [created copy];
+  if (creator) _creator = [creator copy];
+  if (modifier) _modifier = [modifier copy];
   [_changed removeAllObjects];
 }
 

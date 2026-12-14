@@ -24,10 +24,19 @@ NS_ASSUME_NONNULL_BEGIN
 // database was moved to another store (FCLTenantMove.h), or its store was
 // replaced by a copy, is answered 410 Gone, and the device reads the set
 // whole again, which ODataSync does by itself.
+//
+// It notes of each row who made it and who changed it last, and when
+// (FCLServerModel.h): the server's to say, whatever a request sent.
 @interface FCLSetHandler : ODataSyncSetHandler
 // Each synced set of the service that has ODataSync's plain handler given
 // one of these. After ODataSyncService is made of the service.
 + (void)serveSetsOfService:(ODataService *)service;
+// YES: a row is changed and deleted by the one who made it alone (403 to
+// anyone else), as a record of CloudKit's public database is. A row no
+// one is known to have made stays anyone's. Default NO.
+@property (nonatomic) BOOL keepsRowsToTheirCreators;
+// The same of every set of the service that has one of these.
++ (void)keepRowsToTheirCreators:(BOOL)keeps inService:(ODataService *)service;
 @end
 
 @interface FCLOwnedSetHandler : FCLSetHandler

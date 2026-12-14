@@ -29,6 +29,8 @@ From the property list `-Config` names, the environment (`FCL_PORT`,
 | `StoreURL` | a folder: each database's store is a SQLite file in it (`private.sqlite`, `public.sqlite`), made when first needed |
 | `StoreKind`, `StoreLocation`, `StoreSchema` | the server's data in a database server instead of files: `postgresql` or `mysql`, its connection URL, and a prefix for the names made there ([The server's data in a database server](#the-servers-data-in-a-database-server)). GNUstep only |
 | `StorePasswordEnvironment` | the environment variable that has the connection's password, so that it is not in `StoreLocation` |
+| `PublicWriters` | who changes and deletes a row of a public database: `creator` (the default: the user who made it) or `everyone` ([Who sees what](#who-sees-what)) |
+| `PublicPermissions` | a permissions file for the public databases, in place of that rule |
 | `ServiceRoot` | the container's service root, as the apps are told it: the public URL the server is reached at. Default `http://127.0.0.1:<Port>/` |
 | `Port`, `Localhost` | default 8080, on loopback only (`Localhost NO`: every address) |
 | `TrustedUserHeader`, `ProxySecretHeader`, `ProxySecretEnvironment` | who is asking, from a header a proxy sets once it has signed them in |
@@ -94,8 +96,33 @@ permissions file could say the same (`where = "owner IN $user"`), but it
 too needs the attribute and something to set it, so the handler alone is
 the simpler of the two.
 
-**The public database is one set of rows**, everyone's the server lets in:
-whoever is signed in reads and writes all of it.
+**The public database is one set of rows**, everyone's the server lets in
+to read and to add to. A row is changed and deleted only by the user who
+made it, as a record of CloudKit's public database is; anyone else is
+answered 403. Two settings change that:
+
+- `PublicWriters everyone`: whoever is signed in changes and deletes every
+  row.
+- `PublicPermissions <file>`: a permissions file
+  ([ODataKit's](https://github.com/ashalkhakov/ODataKit/blob/master/docs/permissions.md))
+  says who reads, adds, changes and deletes what, in place of the rule
+  above. A rule can use what the server keeps of a row, for example
+  `update = ( { where = "fclCreator IN $user"; }, { where = "pinned == YES"; } );`.
+  A file that does not fit the model stops the server from starting.
+
+A row that no one is known to have made (written with no sign-in, or by a
+build of the server from before it kept this) is anyone's to change.
+
+**What the server keeps of every row**, in both databases: when it was
+made and last changed, and who did (`fclCreationDate`,
+`fclModificationDate`, `fclCreator`, `fclModifier`), and the record zone
+it is in (`fclZone`). The server writes them; a request can read, filter
+and sort by them (`$orderby=FclModificationDate desc`) and cannot set
+them. An app reads them as a record's `creationDate`, `modificationDate`,
+`creatorUserRecordID` and `lastModifiedUserRecordID`
+([records.md](records.md)). A device's own Core Data model has none of
+them. Each database also answers `CurrentUser()`, a function: the subject
+of whoever asks.
 
 Who is let in is HTTPServerKit's. With a sign-in set, a request that names
 no one is refused (401), in both databases. What follows from the
@@ -388,8 +415,6 @@ decided as for a device: by who asks (Who sees what, above).
 
 ## What is not there
 
-- A permissions file for the public database (ODataKit's `Permissions`):
-  everyone let in may change everything in it.
 - A database server on macOS: that build keeps SQLite files only, for the
   server's own databases and for tenants.
 - A tool that moves the server's own two databases from files to a

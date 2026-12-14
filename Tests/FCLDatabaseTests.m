@@ -205,6 +205,21 @@
   XCTAssertEqualObjects([read changedKeys], @[]);
   XCTAssertNotNil(read.modificationDate);
   XCTAssertLessThan(fabs(read.modificationDate.timeIntervalSinceNow), 300.0);
+  // This service keeps nothing more of a row (fcl-serve does: the server's
+  // tests), and says nothing of who its users are.
+  XCTAssertNil(read.creationDate);
+  XCTAssertNil(read.creatorUserRecordID);
+  XCTAssertNil(read.lastModifiedUserRecordID);
+  __block FCLRecordID *user = nil;
+  told = NO;
+  [self.cloud fetchUserRecordIDWithCompletionHandler:^(FCLRecordID *recordID, NSError *error) {
+    user = recordID;
+    failure = error;
+    told = YES;
+  }];
+  XCTAssertTrue([self waitFor:10 until:^BOOL { return told; }]);
+  XCTAssertNil(failure, @"%@", failure);
+  XCTAssertEqualObjects(user.recordName, FCLCurrentUserDefaultName);
 
   // Changed: the changed field goes, and the tag is another.
   read[@"title"] = @"Oat milk";

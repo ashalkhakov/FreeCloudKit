@@ -52,6 +52,17 @@ NS_ASSUME_NONNULL_BEGIN
 //                spaces or commas (or a list, in a property list)
 //   DefaultDatabases  NO: the two databases at the service root itself are
 //                not served, only the tenants'. Default YES
+//   StoreGeneration  how much the server keeps of each row
+//                (FCLServerModel.h): 1, as a server before the rows' dates
+//                and creators did. For checking that such a store is
+//                brought over; leave it out otherwise
+//   PublicWriters  who changes and deletes a row of a public database:
+//                creator (the default: the one who made it, as CloudKit
+//                has it; a row no one is known to have made is anyone's)
+//                or everyone (whoever is let in)
+//   PublicPermissions  a permissions file (ODataKit's docs/permissions.md)
+//                for the public databases, in place of that rule: who
+//                reads, adds, changes and deletes what
 //   ServiceRoot  the container's service root, as the apps are told it
 //                (FCLContainer's serviceRoot): the public URL the server
 //                is reached at. Default http://127.0.0.1:<Port>/
@@ -72,6 +83,14 @@ NS_ASSUME_NONNULL_BEGIN
 // And what is wrong with those settings, in words; nil: nothing.
 @property (nonatomic, readonly) FCLStorage *storage;
 @property (nonatomic, readonly, copy, nullable) NSString *storageProblem;
+// How much the stores keep of each row (StoreGeneration; FCLServerStore.h).
+@property (nonatomic, readonly) NSUInteger storeGeneration;
+// The public databases' rule: whether a row is its maker's alone to
+// change, the permissions file that says so instead, and what is wrong
+// with what PublicWriters says.
+@property (nonatomic, readonly) BOOL publicRowsAreTheirCreators;
+@property (nonatomic, readonly, nullable) NSURL *publicPermissionsURL;
+@property (nonatomic, readonly, copy, nullable) NSString *publicWritersProblem;
 // With a slash at its end, as requests are written against it.
 @property (nonatomic, readonly) NSURL *serviceRoot;
 // Where a database is asked for: its name under the service root.

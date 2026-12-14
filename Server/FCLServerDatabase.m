@@ -4,6 +4,42 @@
 #import "FCLServerDatabase.h"
 #import "FCLOwnedSetHandler.h"
 
+// What a database answers besides its sets.
+@protocol FCLDatabaseFunctions <ODataFunctions>
+// CurrentUser(): who asks.
+- (nullable NSString *)currentUser:(ODataReply *)reply;
+@end
+
+// The service's operations: its own, and ODataSync's, which a service
+// with operations of its own passes on (ODataSyncService.h).
+@interface FCLDatabaseOperations : NSObject <FCLDatabaseFunctions, ODataSyncMergeActions, ODataSyncPeerTokenActions>
+@property (nonatomic, weak, nullable) ODataSyncService *histories;
+@end
+
+@implementation FCLDatabaseOperations
+
++ (NSDictionary *)ODataOperationTypes
+{
+  return @{ @"mergeAttributesWithReplica:items:reply:.items": @"Edm.Untyped" };
+}
+
+- (NSString *)currentUser:(ODataReply *)reply
+{
+  return [reply.request fcl_owner];
+}
+
+- (NSDictionary *)mergeAttributesWithReplica:(NSString *)replica items:(NSArray *)items reply:(ODataReply *)reply
+{
+  return [_histories mergeAttributesWithReplica:replica items:items reply:reply];
+}
+
+- (NSDictionary *)peerTokenWithReplica:(NSString *)replica thumbprint:(NSString *)thumbprint reply:(ODataReply *)reply
+{
+  return [_histories peerTokenWithReplica:replica thumbprint:thumbprint reply:reply];
+}
+
+@end
+
 @implementation FCLServerDatabase {
   ODataServiceStoreCheck *_storeCheck;
 }
@@ -36,13 +72,24 @@
   if (!self) return nil;
   _scope = scope;
   _service = [[ODataService alloc] initWithPersistentStoreCoordinator:coordinator serviceRoot:serviceRoot];
-  // The owners' handlers before ODataSync's part, which keeps them.
+  // The owners' handlers, and the database's own operations, before
+  // ODataSync's part, which keeps them.
   [FCLOwnedSetHandler serveOwnedSetsOfService:_service];
+  FCLDatabaseOperations *operations = [[FCLDatabaseOperations alloc] init];
+  _service.serviceOperations = operations;
   _histories = [[ODataSyncService alloc] initWithService:_service];
+  operations.histories = _histories;
   [FCLSetHandler serveSetsOfService:_service];
+  self.keepsRowsToTheirCreators = scope == FCLDatabaseScopePublic;
   _storeCheck = [[ODataServiceStoreCheck alloc] initWithService:_service];
   _handler = [[ODataServiceHandler alloc] initWithService:_service];
   return self;
+}
+
+- (void)setKeepsRowsToTheirCreators:(BOOL)keeps
+{
+  _keepsRowsToTheirCreators = keeps;
+  [FCLSetHandler keepRowsToTheirCreators:keeps inService:_service];
 }
 
 #pragma mark The application's module
@@ -84,7 +131,9 @@
 {
   return [NSString stringWithFormat:@"the %@ database at %@, %lu entity sets%@", self.name, _service.serviceRoot.absoluteString,
                                     (unsigned long)_service.entitySets.count,
-                                    _scope == FCLDatabaseScopePrivate ? @", each user's own rows" : @", everyone's"];
+                                    _scope == FCLDatabaseScopePrivate ? @", each user's own rows"
+                                        : _keepsRowsToTheirCreators ? @", everyone's to read, a row its maker's to change"
+                                        : _service.permissions ? @", everyone's as its permissions say" : @", everyone's"];
 }
 
 #pragma mark Readiness

@@ -27,6 +27,17 @@
 //   NSManagedObjectModel *model = ODataSyncModelAtURL(momd, &error);
 //   [model fcl_prepareForCloudKitInConfiguration:nil];
 //   [ODataSyncService addBookkeepingToModel:model configuration:nil];
+//
+// A service may keep more of each row, which a device's model has not and
+// a database reads as the record's own (FCLRecord.h): fcl-serve does
+// (docs/server.md), in attributes of these names that it alone writes
+// (OData.computed) on each entity that derives from none:
+//
+//   fclCreationDate      Date, when the row was made
+//   fclModificationDate  Date, when it was last changed, by the service's clock
+//   fclCreator           String, who made it: the subject of who asked
+//   fclModifier          String, who last changed it
+//   fclZone              String, the record zone it is in; none: the default zone
 
 #pragma once
 #import <FreeCloudKit/FCLDefines.h>
@@ -39,6 +50,12 @@ NS_ASSUME_NONNULL_BEGIN
 FCL_EXPORT NSString * const FCLRecordNameAttribute;   // @"fclRecordName"
 FCL_EXPORT NSString * const FCLVersionsAttribute;     // @"fclVersions"
 FCL_EXPORT NSString * const FCLModifiedAttribute;     // @"fclModified"
+// What a service keeps of each row besides (above).
+FCL_EXPORT NSString * const FCLCreationDateAttribute;       // @"fclCreationDate"
+FCL_EXPORT NSString * const FCLModificationDateAttribute;   // @"fclModificationDate"
+FCL_EXPORT NSString * const FCLCreatorAttribute;            // @"fclCreator"
+FCL_EXPORT NSString * const FCLModifierAttribute;           // @"fclModifier"
+FCL_EXPORT NSString * const FCLZoneAttribute;               // @"fclZone"
 
 @interface NSManagedObjectModel (FCLModel)
 // A model of the receiver's entities that is its caller's own, and can be

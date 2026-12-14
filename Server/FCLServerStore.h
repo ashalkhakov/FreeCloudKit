@@ -28,6 +28,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithURL:(NSURL *)url modelURL:(NSURL *)modelURL scope:(FCLDatabaseScope)scope NS_DESIGNATED_INITIALIZER;
 - (instancetype)init FCL_UNAVAILABLE;
 @property (nonatomic, readonly) NSURL *URL;
+// How much the server keeps of each row in it (FCLServerModel.h's
+// generations). Default: all it keeps now; less is what an older server's
+// store was, for checking that such a store is brought over. Before the
+// store is opened.
+@property (nonatomic) NSUInteger generation;
 // Where it is, in words for a log or an administrator: a file's path, a
 // connection URL without its password.
 @property (nonatomic, readonly, copy) NSString *place;
