@@ -39,6 +39,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSMutableArray<FCLPersistentCloudKitContainer *> *made;
 // What tells this test's containers from every other's.
 @property (nonatomic, readonly, copy) NSString *run;
+// YES: the server is started with no folder (-StoreURL) to keep files in,
+// its arguments saying where its storage is instead.
+@property (nonatomic) BOOL keepsNoFolder;
+// What the server's environment has besides this process's own.
+@property (nonatomic, copy, nullable) NSDictionary<NSString *, NSString *> *serverEnvironment;
 
 // The compiled test model: its current version (2), or the first alone.
 - (nullable NSURL *)modelURLOfVersion:(NSUInteger)version;
@@ -51,6 +56,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSTask *)startServerWithModelURL:(nullable NSURL *)modelURL;
 - (nullable NSTask *)startServerWithModelURL:(nullable NSURL *)modelURL arguments:(NSArray<NSString *> *)arguments;
 - (void)stopServer:(NSTask *)server;
+// fcl-serve started with the model and those settings alone, which it is
+// to refuse: what it said as it stopped. nil (and a failure) when it
+// did not stop, or stopped saying all was well.
+- (nullable NSString *)whyServerDoesNotStartWithArguments:(NSArray<NSString *> *)arguments;
 
 // A request of a path under the service root, as a user (nil: as no one)
 // in those groups; body: JSON.

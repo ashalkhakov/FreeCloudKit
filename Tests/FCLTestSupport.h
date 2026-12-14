@@ -38,8 +38,10 @@ FOUNDATION_EXPORT NSManagedObjectModel *FCLTestModel(void);
 @property (nonatomic, readonly) FCLContainer *cloud;
 // A file of this test's, removed after it.
 - (NSURL *)temporaryURLNamed:(NSString *)name;
-// A device: a container whose store is mirrored, loaded; it syncs when
-// asked (-syncAndWait:), not on its own.
+// A device: a container whose store is mirrored, loaded and synced once;
+// from then on it syncs when asked (-syncAndWait:), not on its own.
+// leavesFirstSyncToTheTest: the devices made from now on have not synced.
+@property (nonatomic) BOOL leavesFirstSyncToTheTest;
 - (FCLPersistentCloudKitContainer *)device;
 - (FCLPersistentCloudKitContainer *)deviceWithStoreURL:(NSURL *)url identifier:(NSString *)identifier;
 // The same of another model than the test model, mirrored as the options say.

@@ -27,45 +27,9 @@
 
 #pragma once
 #import <FreeCloudKit/FreeCloudKit.h>
-#import "FCLServerStore.h"
+#import "FCLStorage.h"
 
 NS_ASSUME_NONNULL_BEGIN
-
-// The kinds of storage: the values of a tenant's storeKind.
-FOUNDATION_EXPORT NSString * const FCLTenantStorageSQLite;       // @"sqlite"
-FOUNDATION_EXPORT NSString * const FCLTenantStoragePostgreSQL;   // @"postgresql"
-FOUNDATION_EXPORT NSString * const FCLTenantStorageMySQL;        // @"mysql" (MySQL and MariaDB)
-
-// Where a tenant's two databases are kept.
-//
-//   sqlite      location: a folder (an absolute path) holding private.sqlite
-//               and public.sqlite. nil: <the server's StoreURL>/tenants/<name>/
-//   postgresql  location: a connection URL (postgresql://user:secret@host/db).
-//               schema: a prefix for the two schemas the databases get
-//               (<schema>_private, <schema>_public; default fcl)
-//   mysql       location: a connection URL (mysql://user:secret@host/db).
-//               The two databases are MySQL databases named
-//               <schema>_private and <schema>_public (default: the URL's
-//               database name as the prefix)
-@interface FCLTenantStorage : NSObject
-- (instancetype)initWithKind:(NSString *)kind location:(nullable NSString *)location schema:(nullable NSString *)schema NS_DESIGNATED_INITIALIZER;
-- (instancetype)init FCL_UNAVAILABLE;
-@property (nonatomic, readonly, copy) NSString *kind;
-@property (nonatomic, readonly, copy, nullable) NSString *location;
-@property (nonatomic, readonly, copy, nullable) NSString *schema;
-// Every kind there is, and those this server can open (the SQL kinds need
-// FreeCoreData's stores: FCLServerStore.h).
-+ (NSArray<NSString *> *)kinds;
-+ (BOOL)canOpenKind:(NSString *)kind;
-// What is wrong with it, in words for the administrator; nil: nothing.
-- (nullable NSString *)problem;
-// The store of one database of the tenant of that name. folder: the
-// server's StoreURL, for a SQLite tenant with no location of its own.
-- (FCLServerStore *)storeOfTenantNamed:(NSString *)name scope:(FCLDatabaseScope)scope modelURL:(NSURL *)modelURL folder:(NSURL *)folder;
-// The location, safe to show: a connection URL without its password.
-@property (nonatomic, readonly, copy, nullable) NSString *locationWithoutSecret;
-- (BOOL)isEqualToStorage:(FCLTenantStorage *)other;
-@end
 
 @interface FCLTenant : NSManagedObject
 @property (nonatomic, copy) NSString *name;
@@ -81,7 +45,7 @@ FOUNDATION_EXPORT NSString * const FCLTenantStorageMySQL;        // @"mysql" (My
 + (nullable NSString *)problemWithName:(nullable NSString *)name;
 // Where its data is, as its stores are opened: from the store attributes,
 // the password in its place; and those set from a storage.
-@property (nonatomic, strong) FCLTenantStorage *storage;
+@property (nonatomic, strong) FCLStorage *storage;
 // A password in the location moved to where it is kept. Whoever writes
 // the location sends this before the row is saved.
 - (void)keepSecretApart;

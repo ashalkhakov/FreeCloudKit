@@ -189,9 +189,16 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
     NSUInteger port = _port ?: 20000 + chosen % 30000;
     NSTask *server = [[NSTask alloc] init];
     server.launchPath = tool;
-    server.arguments = [@[ @"-Model", modelURL.path, @"-StoreURL", _stores.path, @"-Port", [NSString stringWithFormat:@"%lu", (unsigned long)port],
-                           @"-ServiceRoot", [NSString stringWithFormat:@"http://127.0.0.1:%lu/notes/", (unsigned long)port],
-                           @"-AccessLog", @"NO", @"-LogLevel", @"warn" ] arrayByAddingObjectsFromArray:arguments];
+    NSArray *folder = _keepsNoFolder ? @[] : @[ @"-StoreURL", _stores.path ];
+    server.arguments = [[@[ @"-Model", modelURL.path, @"-Port", [NSString stringWithFormat:@"%lu", (unsigned long)port],
+                            @"-ServiceRoot", [NSString stringWithFormat:@"http://127.0.0.1:%lu/notes/", (unsigned long)port],
+                            @"-AccessLog", @"NO", @"-LogLevel", @"warn" ] arrayByAddingObjectsFromArray:folder]
+        arrayByAddingObjectsFromArray:arguments];
+    if (_serverEnvironment) {
+      NSMutableDictionary *environment = [[NSProcessInfo processInfo].environment mutableCopy];
+      [environment addEntriesFromDictionary:_serverEnvironment];
+      server.environment = environment;
+    }
     [server launch];
     NSUInteger before = _port;
     _port = port;
@@ -209,6 +216,29 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
   }
   XCTFail(@"fcl-serve did not start");
   return nil;
+}
+
+- (NSString *)whyServerDoesNotStartWithArguments:(NSArray<NSString *> *)arguments
+{
+  NSString *tool = [self toolPath];
+  NSURL *modelURL = [self modelURLOfVersion:2];
+  XCTAssertTrue(tool.length && modelURL, @"no fcl-serve or no compiled test model: the makefiles' check sets them");
+  if (!tool.length || !modelURL) return nil;
+  NSTask *server = [[NSTask alloc] init];
+  NSPipe *said = [NSPipe pipe];
+  server.launchPath = tool;
+  server.arguments = [@[ @"-Model", modelURL.path, @"-Port", @"0" ] arrayByAddingObjectsFromArray:arguments];
+  server.standardError = said;
+  [server launch];
+  BOOL stopped = [self waitFor:20 until:^BOOL {
+    return !server.isRunning;
+  }];
+  if (!stopped) [server terminate];
+  [server waitUntilExit];
+  NSString *words = [[NSString alloc] initWithData:[said.fileHandleForReading readDataToEndOfFile] encoding:NSUTF8StringEncoding];
+  XCTAssertTrue(stopped, @"fcl-serve started with %@", [arguments componentsJoinedByString:@" "]);
+  XCTAssertEqual(server.terminationStatus, 1, @"%@: %@", [arguments componentsJoinedByString:@" "], words);
+  return stopped && server.terminationStatus == 1 ? words : nil;
 }
 
 - (void)stopServer:(NSTask *)server

@@ -17,7 +17,7 @@ static const NSTimeInterval FCLServerTenantRetryInterval = 5;
   BOOL _closed;
 }
 
-- (instancetype)initWithName:(NSString *)name group:(NSString *)group enabled:(BOOL)enabled storage:(FCLTenantStorage *)storage
+- (instancetype)initWithName:(NSString *)name group:(NSString *)group enabled:(BOOL)enabled storage:(FCLStorage *)storage
                        maker:(id<FCLTenantDatabaseMaking>)maker
 {
   self = [super init];
@@ -55,7 +55,7 @@ static const NSTimeInterval FCLServerTenantRetryInterval = 5;
     }
     id<FCLTenantDatabaseMaking> maker = _maker;
     NSError *failure = nil;
-    FCLServerStore *store = [maker storeOfTenantNamed:_name scope:scope storage:_storage];
+    FCLServerStore *store = [maker storeOfTenantNamed:_name scope:scope storage:_storage error:&failure];
     database = store ? [maker databaseOfTenantNamed:_name scope:scope store:store error:&failure] : nil;
     if (!database) {
       failure = failure ?: [NSError errorWithDomain:HSErrorDomain code:503 userInfo:@{ NSLocalizedDescriptionKey: @"the server is stopping" }];

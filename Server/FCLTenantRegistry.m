@@ -19,35 +19,25 @@ static NSError *FCLTenantRegistryError(NSInteger status, NSString *message)
   NSMutableSet<NSString *> *_moving;
 }
 
-+ (instancetype)registryAtURL:(NSURL *)url error:(NSError **)error
++ (instancetype)registryInStorage:(FCLStorage *)storage error:(NSError **)error
 {
   NSError *failure = nil;
-  if (![[NSFileManager defaultManager] createDirectoryAtURL:[url URLByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil
-                                                      error:&failure]) {
-    if (error) *error = failure;
-    return nil;
-  }
-  NSPersistentStoreCoordinator *coordinator =
-      [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:[NSManagedObjectModel fcl_tenantRegistryModel]];
-  NSDictionary *options = @{ NSMigratePersistentStoresAutomaticallyOption: @YES, NSInferMappingModelAutomaticallyOption: @YES };
-  if (![coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:url options:options error:&failure]) {
+  // The passwords of the tenants' databases are in it.
+  NSPersistentStoreCoordinator *coordinator = [storage openStoreNamed:@"tenants" model:[NSManagedObjectModel fcl_tenantRegistryModel] error:&failure];
+  if (!coordinator) {
     if (error) {
-      NSString *message = [NSString stringWithFormat:@"the tenant registry at %@ does not open: %@", url.path, failure.localizedDescription];
+      NSString *message = [NSString stringWithFormat:@"the tenant registry does not open: %@", failure.localizedDescription];
       *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOpenError userInfo:@{ NSLocalizedDescriptionKey: message }];
     }
     return nil;
   }
-  // The passwords of the tenants' databases are in it: the server's user's
-  // alone to read.
-  [[NSFileManager defaultManager] setAttributes:@{ NSFilePosixPermissions: @(0600) } ofItemAtPath:url.path error:NULL];
-  return [[self alloc] initWithURL:url coordinator:coordinator];
+  return [[self alloc] initWithCoordinator:coordinator];
 }
 
-- (instancetype)initWithURL:(NSURL *)url coordinator:(NSPersistentStoreCoordinator *)coordinator
+- (instancetype)initWithCoordinator:(NSPersistentStoreCoordinator *)coordinator
 {
   self = [super init];
   if (!self) return nil;
-  _URL = url;
   _coordinator = coordinator;
   _context = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSPrivateQueueConcurrencyType];
   _context.persistentStoreCoordinator = coordinator;
@@ -110,9 +100,9 @@ static NSError *FCLTenantRegistryError(NSInteger status, NSString *message)
 #pragma mark Moving
 
 // The storage a tenant has, as its row says; nil for no such tenant.
-- (FCLTenantStorage *)storageOfTenantNamed:(NSString *)name
+- (FCLStorage *)storageOfTenantNamed:(NSString *)name
 {
-  __block FCLTenantStorage *storage = nil;
+  __block FCLStorage *storage = nil;
   [_context performBlockAndWait:^{
     [self->_context reset];
     NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Tenant"];
@@ -123,7 +113,7 @@ static NSError *FCLTenantRegistryError(NSInteger status, NSString *message)
 }
 
 // The tenant's row saved with that storage.
-- (BOOL)setStorage:(FCLTenantStorage *)storage ofTenantNamed:(NSString *)name error:(NSError **)error
+- (BOOL)setStorage:(FCLStorage *)storage ofTenantNamed:(NSString *)name error:(NSError **)error
 {
   __block BOOL saved = NO;
   __block NSError *failure = nil;
@@ -144,10 +134,10 @@ static NSError *FCLTenantRegistryError(NSInteger status, NSString *message)
   return saved;
 }
 
-- (BOOL)moveTenantNamed:(NSString *)name toStorage:(FCLTenantStorage *)storage rows:(NSUInteger *)rows error:(NSError **)error
+- (BOOL)moveTenantNamed:(NSString *)name toStorage:(FCLStorage *)storage rows:(NSUInteger *)rows error:(NSError **)error
 {
   id<FCLTenantDatabaseMaking> maker = _maker;
-  FCLTenantStorage *now = [self storageOfTenantNamed:name];
+  FCLStorage *now = [self storageOfTenantNamed:name];
   NSString *problem = !now ? [NSString stringWithFormat:@"There is no tenant named %@.", name]
       : [storage problem] ?: ([storage isEqualToStorage:now] ? @"The tenant is in that storage already." : nil);
   if (problem || !maker) {
@@ -173,9 +163,10 @@ static NSError *FCLTenantRegistryError(NSInteger status, NSString *message)
     moved = YES;
     for (NSNumber *each in @[ @(FCLDatabaseScopePrivate), @(FCLDatabaseScopePublic) ]) {
       FCLDatabaseScope scope = each.integerValue;
-      FCLTenantMove *move = [[FCLTenantMove alloc] initWithSource:[maker storeOfTenantNamed:name scope:scope storage:now]
-                                                      destination:[maker storeOfTenantNamed:name scope:scope storage:storage]];
       NSError *why = nil;
+      FCLServerStore *from = [maker storeOfTenantNamed:name scope:scope storage:now error:&why];
+      FCLServerStore *to = from ? [maker storeOfTenantNamed:name scope:scope storage:storage error:&why] : nil;
+      FCLTenantMove *move = to ? [[FCLTenantMove alloc] initWithSource:from destination:to] : nil;
       moved = [move run:&why];
       count += move.countOfRows;
       if (moved) continue;

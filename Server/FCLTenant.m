@@ -6,131 +6,6 @@
 #import <ODataKit/ODataPropertyMapper.h>
 #import <objc/runtime.h>
 
-NSString * const FCLTenantStorageSQLite = @"sqlite";
-NSString * const FCLTenantStoragePostgreSQL = @"postgresql";
-NSString * const FCLTenantStorageMySQL = @"mysql";
-
-@implementation FCLTenantStorage
-
-- (instancetype)initWithKind:(NSString *)kind location:(NSString *)location schema:(NSString *)schema
-{
-  self = [super init];
-  if (!self) return nil;
-  _kind = [(kind.length ? kind : FCLTenantStorageSQLite) copy];
-  _location = location.length ? [location copy] : nil;
-  _schema = schema.length ? [schema copy] : nil;
-  return self;
-}
-
-+ (NSArray<NSString *> *)kinds
-{
-  return @[ FCLTenantStorageSQLite, FCLTenantStoragePostgreSQL, FCLTenantStorageMySQL ];
-}
-
-// FreeCoreData's store type for a kind kept in a database server; nil for
-// a kind kept in files.
-+ (NSString *)storeTypeOfKind:(NSString *)kind
-{
-  if ([kind isEqualToString:FCLTenantStoragePostgreSQL]) return @"CDPostgreSQLStore";
-  if ([kind isEqualToString:FCLTenantStorageMySQL]) return @"CDMySQLStore";
-  return nil;
-}
-
-// The URL schemes a kind's connection URL may have.
-+ (NSArray<NSString *> *)schemesOfKind:(NSString *)kind
-{
-  if ([kind isEqualToString:FCLTenantStoragePostgreSQL]) return @[ @"postgresql", @"postgres" ];
-  if ([kind isEqualToString:FCLTenantStorageMySQL]) return @[ @"mysql", @"mariadb" ];
-  return @[];
-}
-
-+ (BOOL)canOpenKind:(NSString *)kind
-{
-  if ([kind isEqualToString:FCLTenantStorageSQLite]) return YES;
-  NSString *type = [self storeTypeOfKind:kind];
-  return type && [FCLServerSQLStore canOpenType:type];
-}
-
-- (NSURL *)connectionURL
-{
-  return _location ? [NSURL URLWithString:_location] : nil;
-}
-
-// A schema's name, or a prefix of one: what both servers take unquoted.
-+ (BOOL)isSchemaName:(NSString *)name
-{
-  if (!name.length || name.length > 40) return NO;
-  NSCharacterSet *others = [[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz0123456789_"] invertedSet];
-  return [name rangeOfCharacterFromSet:others].location == NSNotFound && !isdigit([name characterAtIndex:0]);
-}
-
-- (NSString *)problem
-{
-  if (![[FCLTenantStorage kinds] containsObject:_kind]) {
-    return [NSString stringWithFormat:@"StoreKind is one of %@.", [[FCLTenantStorage kinds] componentsJoinedByString:@", "]];
-  }
-  if (_schema && ![FCLTenantStorage isSchemaName:_schema]) {
-    return @"StoreSchema is up to 40 of a-z, 0-9 and _, not starting with a digit.";
-  }
-  if ([_kind isEqualToString:FCLTenantStorageSQLite]) {
-    if (_location && !_location.isAbsolutePath) return @"StoreLocation of a sqlite tenant is a folder's absolute path, or nothing.";
-    if (_schema) return @"A sqlite tenant has no StoreSchema.";
-    return nil;
-  }
-  NSURL *url = [self connectionURL];
-  if (!url.host.length || ![[FCLTenantStorage schemesOfKind:_kind] containsObject:url.scheme.lowercaseString ?: @""]) {
-    return [NSString stringWithFormat:@"StoreLocation of a %@ tenant is a connection URL: %@://user:password@host/database.", _kind,
-                                      [FCLTenantStorage schemesOfKind:_kind].firstObject];
-  }
-  if ([_kind isEqualToString:FCLTenantStorageMySQL] && !_schema && url.path.length < 2) {
-    return @"A mysql tenant's StoreLocation names a database, or it has a StoreSchema: its two databases are named after one of them.";
-  }
-  if (![FCLTenantStorage canOpenKind:_kind]) {
-    return [NSString stringWithFormat:@"This server cannot open %@ stores: it needs FreeCoreData's lib%@ installed (Linux).", _kind,
-                                      [FCLTenantStorage storeTypeOfKind:_kind]];
-  }
-  return nil;
-}
-
-- (FCLServerStore *)storeOfTenantNamed:(NSString *)name scope:(FCLDatabaseScope)scope modelURL:(NSURL *)modelURL folder:(NSURL *)folder
-{
-  NSString *database = [FCLServerDatabase nameOfScope:scope];
-  NSString *type = [FCLTenantStorage storeTypeOfKind:_kind];
-  if (!type) {
-    NSURL *own = _location ? [NSURL fileURLWithPath:_location isDirectory:YES]
-                           : [[folder URLByAppendingPathComponent:@"tenants" isDirectory:YES] URLByAppendingPathComponent:name isDirectory:YES];
-    return [[FCLServerStore alloc] initWithURL:[own URLByAppendingPathComponent:[database stringByAppendingPathExtension:@"sqlite"]]
-                                      modelURL:modelURL scope:scope];
-  }
-  // The two databases have entities of the same names: each keeps to a
-  // schema (PostgreSQL) or a database (MySQL) of its own.
-  NSURL *url = [self connectionURL];
-  NSString *prefix = _schema;
-  if (!prefix) {
-    NSString *named = url.path.length > 1 ? [url.path substringFromIndex:1] : nil;
-    prefix = [_kind isEqualToString:FCLTenantStorageMySQL] && named.length ? named : @"fcl";
-  }
-  return [[FCLServerSQLStore alloc] initWithType:type URL:url schema:[NSString stringWithFormat:@"%@_%@", prefix, database] modelURL:modelURL
-                                           scope:scope];
-}
-
-- (NSString *)locationWithoutSecret
-{
-  if (!_location || [_kind isEqualToString:FCLTenantStorageSQLite]) return _location;
-  NSURLComponents *parts = [NSURLComponents componentsWithString:_location];
-  if (!parts) return nil;
-  parts.password = nil;
-  return parts.string;
-}
-
-- (BOOL)isEqualToStorage:(FCLTenantStorage *)other
-{
-  return other && [_kind isEqualToString:other.kind] && (_location == other.location || [_location isEqualToString:other.location ?: @""])
-      && (_schema == other.schema || [_schema isEqualToString:other.schema ?: @""]);
-}
-
-@end
-
 @implementation FCLTenant
 
 @dynamic name, displayName, group, storeKind, storeLocation, storeSchema, storeSecret, enabled, created;
@@ -158,7 +33,7 @@ NSString * const FCLTenantStorageMySQL = @"mysql";
 }
 
 // The location as the store is opened with it: its password in its place.
-- (FCLTenantStorage *)storage
+- (FCLStorage *)storage
 {
   NSString *location = self.storeLocation;
   NSString *secret = self.storeSecret;
@@ -169,10 +44,10 @@ NSString * const FCLTenantStorageMySQL = @"mysql";
       location = parts.string ?: location;
     }
   }
-  return [[FCLTenantStorage alloc] initWithKind:self.storeKind location:location schema:self.storeSchema];
+  return [[FCLStorage alloc] initWithKind:self.storeKind location:location schema:self.storeSchema];
 }
 
-- (void)setStorage:(FCLTenantStorage *)storage
+- (void)setStorage:(FCLStorage *)storage
 {
   self.storeKind = storage.kind;
   self.storeLocation = storage.location;
@@ -283,7 +158,7 @@ static NSAttributeDescription *FCLTenantAttribute(NSString *name, NSAttributeTyp
     FCLTenantAttribute(@"name", NSStringAttributeType, NO, nil, @{ ODataUserInfoKey: @"YES" }),
     FCLTenantAttribute(@"displayName", NSStringAttributeType, YES, nil, nil),
     FCLTenantAttribute(@"group", NSStringAttributeType, NO, nil, nil),
-    FCLTenantAttribute(@"storeKind", NSStringAttributeType, NO, FCLTenantStorageSQLite, nil),
+    FCLTenantAttribute(@"storeKind", NSStringAttributeType, NO, FCLStorageSQLite, nil),
     FCLTenantAttribute(@"storeLocation", NSStringAttributeType, YES, nil, nil),
     FCLTenantAttribute(@"storeSchema", NSStringAttributeType, YES, nil, nil),
     // The server's alone: no request reads it.

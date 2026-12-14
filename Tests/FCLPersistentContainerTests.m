@@ -61,6 +61,33 @@ static NSAttributeDescription *FCLRecordNameOfNotes(NSManagedObjectModel *model)
 
 @end
 
+// The service as a transport that tells a block of each request first.
+@interface FCLTestWatchedTransport : NSObject <ODataTransport>
+- (instancetype)initWithTransport:(id<ODataTransport>)transport before:(void (^)(NSURLRequest *request))before;
+@end
+
+@implementation FCLTestWatchedTransport {
+  id<ODataTransport> _transport;
+  void (^_before)(NSURLRequest *);
+}
+
+- (instancetype)initWithTransport:(id<ODataTransport>)transport before:(void (^)(NSURLRequest *))before
+{
+  self = [super init];
+  if (!self) return nil;
+  _transport = transport;
+  _before = [before copy];
+  return self;
+}
+
+- (void)startExchange:(ODataExchange *)exchange
+{
+  _before(exchange.request);
+  [_transport startExchange:exchange];
+}
+
+@end
+
 @interface FCLPersistentContainerTests : FCLTestCase
 @end
 
@@ -101,6 +128,41 @@ static NSAttributeDescription *FCLRecordNameOfNotes(NSManagedObjectModel *model)
   XCTAssertEqualObjects([notes.firstObject valueForKey:@"body"], @"Body");
   XCTAssertEqualObjects([notes.firstObject valueForKeyPath:@"folder.name"], @"Shopping");
   XCTAssertEqual([[[notes.firstObject valueForKey:@"folder"] valueForKey:@"notes"] count], (NSUInteger)1);
+}
+
+// A store's first sync reads the service whole and takes what it has that
+// the service does not name for deleted there. What the app saves while
+// that read is under way is neither: it stays, and is sent (ODataSync
+// 0.7.15; before it, the note was deleted).
+- (void)testWhatIsSavedWhileAStoreIsFirstReadIsKept
+{
+  __block FCLPersistentCloudKitContainer *device = nil;
+  __block BOOL saved = NO;
+  __weak FCLPersistentContainerTests *weak = self;
+  self.cloud.transport = [[FCLTestWatchedTransport alloc] initWithTransport:self.service before:^(NSURLRequest *request) {
+    // As the device first asks for the notes.
+    if (saved || !device || ![request.HTTPMethod isEqual:@"GET"] || ![request.URL.lastPathComponent hasPrefix:@"Note"]) return;
+    saved = YES;
+    NSManagedObjectContext *context = [device newBackgroundContext];
+    [context performBlockAndWait:^{
+      [weak noteTitled:@"Saved meanwhile" inFolderNamed:nil context:context];
+      [weak save:context];
+    }];
+  }];
+  FCLPersistentCloudKitContainer *other = [self device];
+  [self noteTitled:@"Another device's" inFolderNamed:nil context:other.viewContext];
+  [self save:other.viewContext];
+  [self sync:other];
+
+  self.leavesFirstSyncToTheTest = YES;
+  device = [self device];
+  [self sync:device];
+  XCTAssertTrue(saved, @"the first sync asked for the notes");
+  XCTAssertEqualObjects([self titlesOn:device], (@[ @"Another device's", @"Saved meanwhile" ]));
+  [self sync:device];
+  [self sync:other];
+  XCTAssertEqualObjects([self titlesOn:device], (@[ @"Another device's", @"Saved meanwhile" ]));
+  XCTAssertEqualObjects([self titlesOn:other], (@[ @"Another device's", @"Saved meanwhile" ]), @"and sent");
 }
 
 - (void)testAChangeAndADeletionComeToo

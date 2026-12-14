@@ -35,6 +35,16 @@ NS_ASSUME_NONNULL_BEGIN
 //                a plain path is a folder too. The tenant registry
 //                (tenants.sqlite) and the SQLite tenants' stores
 //                (tenants/<name>/) are in it as well
+//   StoreKind, StoreLocation, StoreSchema  the databases and the registry
+//                in a database server instead (FCLStorage.h): postgresql
+//                or mysql, its connection URL, and what the names of the
+//                schemas made start with (<schema>_private, _public,
+//                _tenants). Where FreeCoreData's SQL stores are (Linux);
+//                a server that has none of them does not start.
+//                StoreURL is then only where the tenants kept in files
+//                with no folder of their own go, and may be left out
+//   StorePasswordEnvironment  the environment variable that has the
+//                connection's password, in place of one in StoreLocation
 //   TenantClaim  the claim of a signed-in user that says which tenant they
 //                belong to: a tenant's users are those whose claim is, or
 //                holds, the tenant's group. Default: groups
@@ -56,17 +66,20 @@ NS_ASSUME_NONNULL_BEGIN
 @interface FCLServerConfiguration : HSConfiguration
 @property (nonatomic, readonly, nullable) NSURL *modelURL;
 @property (nonatomic, readonly, nullable) NSURL *storeFolderURL;
+// Where the server's own databases and its list of tenants are kept: what
+// StoreKind, StoreLocation and StoreSchema say, the password the
+// environment has in its place; with no StoreKind, StoreURL's folder.
+// And what is wrong with those settings, in words; nil: nothing.
+@property (nonatomic, readonly) FCLStorage *storage;
+@property (nonatomic, readonly, copy, nullable) NSString *storageProblem;
 // With a slash at its end, as requests are written against it.
 @property (nonatomic, readonly) NSURL *serviceRoot;
-// Where a database is: its name under the service root, its file in the
-// store's folder.
+// Where a database is asked for: its name under the service root.
 - (NSURL *)serviceRootForDatabaseScope:(FCLDatabaseScope)scope;
-- (nullable NSURL *)storeURLForDatabaseScope:(FCLDatabaseScope)scope;
 // Whether the settings name a way to find out who is asking.
 @property (nonatomic, readonly) BOOL asksWhoIsAsking;
-// The tenants: where the registry is, a tenant's service root, the claim
-// its users carry, and who administers them.
-@property (nonatomic, readonly, nullable) NSURL *tenantRegistryURL;
+// The tenants: a tenant's service root, the claim its users carry, and
+// who administers them.
 - (NSURL *)serviceRootOfTenantNamed:(NSString *)name scope:(FCLDatabaseScope)scope;
 @property (nonatomic, readonly, copy) NSString *tenantClaim;
 @property (nonatomic, readonly, copy) NSSet<NSString *> *administrators;

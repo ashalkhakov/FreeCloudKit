@@ -25,6 +25,7 @@ fcl-serve_OBJC_FILES = \
 	FCLServerStore.m \
 	FCLServerModel.m \
 	FCLOwnedSetHandler.m \
+	FCLStorage.m \
 	FCLTenant.m \
 	FCLServerTenant.m \
 	FCLTenantRegistry.m \

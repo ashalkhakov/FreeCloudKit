@@ -332,6 +332,99 @@ static NSString * const FCLTestAdministrator = @"root";
   }
 }
 
+#pragma mark The server's own storage
+
+- (void)testSettingsThatNameNoStorageStopTheServerSayingWhy
+{
+  NSString *folder = self.stores.path;
+  NSString *why = [self whyServerDoesNotStartWithArguments:@[]];
+  XCTAssertTrue([why containsString:@"no -StoreURL"], @"%@", why);
+  why = [self whyServerDoesNotStartWithArguments:@[ @"-StoreURL", folder, @"-StoreKind", @"oracle" ]];
+  XCTAssertTrue([why containsString:@"StoreKind is one of sqlite, postgresql, mysql"], @"%@", why);
+  why = [self whyServerDoesNotStartWithArguments:@[ @"-StoreURL", folder, @"-StoreSchema", @"notes" ]];
+  XCTAssertTrue([why containsString:@"go with -StoreKind postgresql or mysql"], @"%@", why);
+  why = [self whyServerDoesNotStartWithArguments:@[ @"-StoreKind", @"postgresql", @"-StoreLocation", @"somewhere" ]];
+  XCTAssertTrue([why containsString:@"is a connection URL"], @"%@", why);
+  why = [self whyServerDoesNotStartWithArguments:@[ @"-StoreKind", @"mysql", @"-StoreLocation", @"mysql://notes@db.example.org/notes",
+                                                    @"-StorePasswordEnvironment", @"FCL_TEST_NO_SUCH_VARIABLE" ]];
+#if defined(__APPLE__)
+  // Apple's Core Data has files alone.
+  XCTAssertTrue([why containsString:@"cannot open mysql stores"], @"%@", why);
+#else
+  XCTAssertTrue([why containsString:@"FCL_TEST_NO_SUCH_VARIABLE, which the environment does not have"], @"%@", why);
+#endif
+  // Nothing was made on the way.
+  XCTAssertFalse([[NSFileManager defaultManager] fileExistsAtPath:[folder stringByAppendingPathComponent:@"tenants.sqlite"]]);
+}
+
+// The server's own two databases and its list of tenants in a database
+// server, with no folder at all: users sync through it, tenants are kept
+// in it, and all of it is there when the server is started again.
+- (void)testTheServersOwnDatabasesAndItsTenantsAreKeptInADatabaseServer
+{
+  NSArray<NSArray<NSString *> *> *servers = [self databaseServers];
+  self.keepsNoFolder = YES;
+  for (NSArray<NSString *> *each in servers) {
+    NSString *name = each[0], *kind = each[1], *url = each[2];
+    // The password from the environment, as a service's unit gives it.
+    self.serverEnvironment = @{ @"FCL_TEST_STORE_PASSWORD": [NSURLComponents componentsWithString:url].password ?: @"" };
+    NSArray *arguments = @[ @"-TrustedUserHeader", @"X-Forwarded-User", @"-Administrators", FCLTestAdministrator, @"-StoreKind", kind,
+                            @"-StoreLocation", [self URL:url withPassword:nil], @"-StoreSchema", [self schemaNamed:@"own"],
+                            @"-StorePasswordEnvironment", @"FCL_TEST_STORE_PASSWORD" ];
+    NSTask *server = [self startServerWithModelURL:[self modelURLOfVersion:2] arguments:arguments];
+    if (!server) return;
+    NSString *ann = [@"ann-" stringByAppendingString:name], *art = [@"art-" stringByAppendingString:name];
+    FCLPersistentCloudKitContainer *phone = [self deviceOfUser:ann];
+    FCLPersistentCloudKitContainer *laptop = [self deviceOfUser:ann];
+    FCLPersistentCloudKitContainer *other = [self deviceOfUser:art];
+    [self noteTitled:@"Milk" on:phone];
+    [self sync:phone];
+    [self sync:laptop];
+    [self sync:other];
+    XCTAssertEqualObjects([self titlesOn:laptop], @[ @"Milk" ], @"%@", name);
+    XCTAssertEqualObjects([self titlesOn:other], @[], @"%@", name);
+    XCTAssertEqual(phone.syncEngine.issues.count, (NSUInteger)0, @"%@: %@", name, phone.syncEngine.issues);
+    XCTAssertEqual([self get:@"../ready" asUser:nil].status, (NSInteger)200, @"%@", name);
+
+    // A tenant in the same database server, under names of its own; and
+    // one that would be kept in the server's files, which has none.
+    NSString *tenant = [name stringByAppendingString:@"-own"], *group = [tenant stringByAppendingString:@"-staff"];
+    FCLTestAnswer *added = [self administratorSends:@"POST" to:@"Tenants"
+                                               body:(@{ @"Name": tenant, @"Group": group, @"StoreKind": kind, @"StoreLocation": url,
+                                                        @"StoreSchema": [self schemaNamed:@"ten"] })];
+    XCTAssertEqual(added.status, (NSInteger)201, @"%@: %@", name, added.message);
+    FCLTestAnswer *check = [self administratorSends:@"POST" to:@"CheckTenant" body:(@{ @"Name": tenant })];
+    XCTAssertEqualObjects([[check.JSON objectForKey:@"value"] objectForKey:@"Ready"], @YES, @"%@: %@", name, check.JSON);
+    NSString *filed = [name stringByAppendingString:@"-filed"];
+    [self addTenant:filed group:group];
+    check = [self administratorSends:@"POST" to:@"CheckTenant" body:(@{ @"Name": filed })];
+    XCTAssertEqualObjects([[check.JSON objectForKey:@"value"] objectForKey:@"Ready"], @NO, @"%@: %@", name, check.JSON);
+    XCTAssertTrue([[[check.JSON objectForKey:@"value"] objectForKey:@"Private"] containsString:@"the server keeps none"], @"%@: %@", name, check.JSON);
+    FCLPersistentCloudKitContainer *theirs = [self deviceOfUser:ann groups:group tenant:tenant];
+    [self noteTitled:@"The tenant's" on:theirs];
+    [self sync:theirs];
+
+    // Started again: nothing was kept in the process, or in a file.
+    for (FCLPersistentCloudKitContainer *device in [self.made copy]) [self forget:device];
+    [self.made removeAllObjects];
+    [self stopServer:server];
+    XCTAssertEqualObjects([[NSFileManager defaultManager] contentsOfDirectoryAtPath:self.stores.path error:NULL] ?: @[], @[], @"%@", name);
+    server = [self startServerWithModelURL:[self modelURLOfVersion:2] arguments:arguments];
+    if (!server) return;
+    FCLPersistentCloudKitContainer *again = [self deviceOfUser:ann];
+    FCLPersistentCloudKitContainer *theirsAgain = [self deviceOfUser:ann groups:group tenant:tenant];
+    [self sync:again];
+    [self sync:theirsAgain];
+    XCTAssertEqualObjects([self titlesOn:again], @[ @"Milk" ], @"%@", name);
+    XCTAssertEqualObjects([self titlesOn:theirsAgain], @[ @"The tenant's" ], @"%@", name);
+    NSArray *names = [[[self administratorSends:@"GET" to:@"Tenants?$orderby=Name" body:nil].JSON objectForKey:@"value"] valueForKey:@"Name"];
+    XCTAssertEqualObjects(names, (@[ filed, tenant ]), @"%@", name);
+    for (FCLPersistentCloudKitContainer *device in [self.made copy]) [self forget:device];
+    [self.made removeAllObjects];
+    [self stopServer:server];
+  }
+}
+
 #pragma mark Database servers
 
 // The database servers the environment names, as the workflows and

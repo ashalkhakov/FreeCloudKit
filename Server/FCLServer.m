@@ -30,7 +30,8 @@ static NSError *FCLServerError(NSString *message)
 {
   return [[super knownSettings] arrayByAddingObjectsFromArray:@[ @"Model", @"StoreURL", @"ServiceRoot", @"AllowAnonymous",
                                                                  @"AllowAnonymousMetadata", @"MaxPageSize", @"MaxPageBytes", @"TenantClaim",
-                                                                 @"Administrators", @"DefaultDatabases" ]];
+                                                                 @"Administrators", @"DefaultDatabases", @"StoreKind", @"StoreLocation", @"StoreSchema",
+                                                                 @"StorePasswordEnvironment" ]];
 }
 
 - (NSURL *)modelURL
@@ -58,19 +59,47 @@ static NSError *FCLServerError(NSString *message)
   return [NSURL URLWithString:[self.serviceRoot.absoluteString stringByAppendingFormat:@"%@/", [FCLServerDatabase nameOfScope:scope]]];
 }
 
-- (NSURL *)storeURLForDatabaseScope:(FCLDatabaseScope)scope
+- (NSString *)text:(NSString *)name
 {
-  return [self.storeFolderURL URLByAppendingPathComponent:[[FCLServerDatabase nameOfScope:scope] stringByAppendingPathExtension:@"sqlite"]];
+  id said = [self setting:name];
+  return [said isKindOfClass:[NSString class]] && [said length] ? said : nil;
+}
+
+- (FCLStorage *)storage
+{
+  NSString *kind = [self text:@"StoreKind"].lowercaseString;
+  if (!kind || [kind isEqualToString:FCLStorageSQLite]) {
+    return [[FCLStorage alloc] initWithKind:FCLStorageSQLite location:self.storeFolderURL.path schema:nil];
+  }
+  FCLStorage *said = [[FCLStorage alloc] initWithKind:kind location:[self text:@"StoreLocation"] schema:[self text:@"StoreSchema"]];
+  // The password, kept off the command line and out of the settings file.
+  NSString *variable = [self text:@"StorePasswordEnvironment"];
+  NSString *password = variable ? [[NSProcessInfo processInfo].environment objectForKey:variable] : nil;
+  return [said storageWithPassword:password];
+}
+
+- (NSString *)storageProblem
+{
+  FCLStorage *storage = self.storage;
+  if ([storage.kind isEqualToString:FCLStorageSQLite]) {
+    if ([self text:@"StoreLocation"] || [self text:@"StoreSchema"]) {
+      return @"-StoreLocation and -StoreSchema go with -StoreKind postgresql or mysql: files are kept in -StoreURL's folder";
+    }
+    return storage.location ? nil : @"no -StoreURL: give the folder the databases' stores are kept in (or -StoreKind and -StoreLocation, for a database server)";
+  }
+  NSString *problem = [storage problem];
+  if (problem) return problem;
+  NSString *variable = [self text:@"StorePasswordEnvironment"];
+  NSString *password = variable ? [[NSProcessInfo processInfo].environment objectForKey:variable] : nil;
+  if (variable && !password.length) {
+    return [NSString stringWithFormat:@"-StorePasswordEnvironment names %@, which the environment does not have", variable];
+  }
+  return nil;
 }
 
 - (BOOL)asksWhoIsAsking
 {
   return [self setting:@"TrustedUserHeader"] || [self setting:@"JWTIssuer"] || [self setting:@"IntrospectionEndpoint"];
-}
-
-- (NSURL *)tenantRegistryURL
-{
-  return [self.storeFolderURL URLByAppendingPathComponent:@"tenants.sqlite"];
 }
 
 - (NSURL *)serviceRootOfTenantNamed:(NSString *)name scope:(FCLDatabaseScope)scope
@@ -172,10 +201,12 @@ static NSError *FCLServerError(NSString *message)
     if (error) *error = FCLServerError(@"no -Model: give the app's compiled model (.momd, .mom), or a -Config that names it");
     return NO;
   }
-  if (!configuration.storeFolderURL) {
-    if (error) *error = FCLServerError(@"no -StoreURL: give the folder the databases' stores are kept in");
+  NSString *problem = configuration.storageProblem;
+  if (problem) {
+    if (error) *error = FCLServerError(problem);
     return NO;
   }
+  FCLStorage *storage = configuration.storage;
   if (!configuration.serviceRoot) {
     if (error) *error = FCLServerError([NSString stringWithFormat:@"-ServiceRoot %@ is no URL", [configuration setting:@"ServiceRoot"]]);
     return NO;
@@ -183,7 +214,7 @@ static NSError *FCLServerError(NSString *message)
   NSMutableArray *databases = [NSMutableArray array];
   for (NSNumber *each in configuration.servesDefaultDatabases ? @[ @(FCLDatabaseScopePrivate), @(FCLDatabaseScopePublic) ] : @[]) {
     FCLDatabaseScope scope = each.integerValue;
-    FCLServerStore *store = [[FCLServerStore alloc] initWithURL:[configuration storeURLForDatabaseScope:scope] modelURL:modelURL scope:scope];
+    FCLServerStore *store = [storage storeOfScope:scope modelURL:modelURL];
     FCLServerDatabase *database = [self databaseWithScope:scope store:store serviceRoot:[configuration serviceRootForDatabaseScope:scope]
                                                 anonymous:YES error:error];
     if (!database) return NO;
@@ -191,7 +222,7 @@ static NSError *FCLServerError(NSString *message)
   }
   _databases = databases;
 
-  FCLTenantRegistry *tenants = [FCLTenantRegistry registryAtURL:configuration.tenantRegistryURL error:error];
+  FCLTenantRegistry *tenants = [FCLTenantRegistry registryInStorage:storage error:error];
   if (!tenants) return NO;
   tenants.maker = self;
   _tenants = tenants;
@@ -219,10 +250,16 @@ static NSError *FCLServerError(NSString *message)
 
 #pragma mark The tenants' databases
 
-- (FCLServerStore *)storeOfTenantNamed:(NSString *)name scope:(FCLDatabaseScope)scope storage:(FCLTenantStorage *)storage
+- (FCLServerStore *)storeOfTenantNamed:(NSString *)name scope:(FCLDatabaseScope)scope storage:(FCLStorage *)storage error:(NSError **)error
 {
   FCLServerConfiguration *configuration = [self settings];
-  return [storage storeOfTenantNamed:name scope:scope modelURL:configuration.modelURL folder:configuration.storeFolderURL];
+  FCLStorage *own = [storage storageOfTenantNamed:name inFolder:configuration.storeFolderURL];
+  FCLServerStore *store = [own storeOfScope:scope modelURL:configuration.modelURL];
+  if (!store && error) {
+    *error = FCLServerError(@"this tenant is kept in the server's files, and the server keeps none (no -StoreURL): "
+                            @"move the tenant to storage of its own, or start the server with a -StoreURL");
+  }
+  return store;
 }
 
 - (FCLServerDatabase *)databaseOfTenantNamed:(NSString *)name scope:(FCLDatabaseScope)scope store:(FCLServerStore *)store error:(NSError **)error

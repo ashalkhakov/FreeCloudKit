@@ -65,6 +65,14 @@ NS_ASSUME_NONNULL_BEGIN
 // Whether a coordinator here can open stores of that type: registered
 // already, or registered by its library (lib<type>), loaded now.
 + (BOOL)canOpenType:(NSString *)type;
+
+// A coordinator of that model with the store of that type, URL and schema
+// in it, the schema made and brought to the model as it is opened.
+// options: what the store is opened with besides. nil, with the error,
+// when the type cannot be opened here or the store does not open.
++ (nullable NSPersistentStoreCoordinator *)coordinatorOfModel:(NSManagedObjectModel *)model type:(NSString *)type URL:(NSURL *)url
+                                                        schema:(nullable NSString *)schema options:(NSDictionary *)options
+                                                         error:(NSError **)error;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -248,14 +248,53 @@ static NSString * const FCLSQLStoreMigrateSchemaOption = @"CDSQLStoreMigrateSche
 #endif
 }
 
-// The connection URL without its password.
-- (NSString *)place
+// The connection URL without its password, and the schema.
+static NSString *FCLSQLStorePlace(NSURL *url, NSString *schema)
 {
-  NSURLComponents *parts = [NSURLComponents componentsWithURL:self.URL resolvingAgainstBaseURL:NO];
+  NSURLComponents *parts = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
   parts.password = nil;
   parts.query = nil;
   NSString *shown = parts.string ?: @"a database";
-  return _schema.length ? [NSString stringWithFormat:@"%@ (%@)", shown, _schema] : shown;
+  return schema.length ? [NSString stringWithFormat:@"%@ (%@)", shown, schema] : shown;
+}
+
+- (NSString *)place
+{
+  return FCLSQLStorePlace(self.URL, _schema);
+}
+
++ (NSPersistentStoreCoordinator *)coordinatorOfModel:(NSManagedObjectModel *)model type:(NSString *)type URL:(NSURL *)url schema:(NSString *)schema
+                                             options:(NSDictionary *)given error:(NSError **)error
+{
+  if (![FCLServerSQLStore canOpenType:type]) {
+    if (error) {
+      *error = FCLServerStoreError(NSPersistentStoreInvalidTypeError,
+                                   [NSString stringWithFormat:@"this server cannot open %@ stores: FreeCoreData's lib%@ is not installed", type, type]);
+    }
+    return nil;
+  }
+  NSMutableDictionary *options = [given mutableCopy];
+  options[FCLSQLStoreMigrateSchemaOption] = @YES;
+  options[NSIgnorePersistentStoreVersioningOption] = @YES;
+  if (schema.length) options[FCLSQLStoreSchemaNameOption] = schema;
+  NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+  NSError *failure = nil;
+  BOOL added = NO;
+  // What the store raises, an error like any other.
+  @try {
+    added = url && [coordinator addPersistentStoreWithType:type configuration:nil URL:url options:options error:&failure] != nil;
+  } @catch (NSException *exception) {
+    failure = FCLServerStoreError(NSPersistentStoreOpenError, exception.reason ?: exception.name);
+  }
+  if (!added) {
+    if (error) {
+      *error = FCLServerStoreError(NSPersistentStoreOpenError,
+                                   [NSString stringWithFormat:@"the store at %@ does not open: %@", FCLSQLStorePlace(url, schema),
+                                                              failure.localizedDescription ?: @"no connection URL"]);
+    }
+    return nil;
+  }
+  return coordinator;
 }
 
 // The store's own, done as it is opened.
@@ -273,34 +312,7 @@ static NSString * const FCLSQLStoreMigrateSchemaOption = @"CDSQLStoreMigrateSche
 {
   NSManagedObjectModel *model = [self model:error];
   if (!model) return nil;
-  if (![FCLServerSQLStore canOpenType:_type]) {
-    if (error) {
-      *error = FCLServerStoreError(NSPersistentStoreInvalidTypeError,
-                                   [NSString stringWithFormat:@"this server cannot open %@ stores: FreeCoreData's lib%@ is not installed", _type, _type]);
-    }
-    return nil;
-  }
-  NSMutableDictionary *options = [[FCLServerStore options] mutableCopy];
-  options[FCLSQLStoreMigrateSchemaOption] = @YES;
-  options[NSIgnorePersistentStoreVersioningOption] = @YES;
-  if (_schema.length) options[FCLSQLStoreSchemaNameOption] = _schema;
-  NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
-  NSError *failure = nil;
-  BOOL added = NO;
-  // What the store raises, an error like any other.
-  @try {
-    added = [coordinator addPersistentStoreWithType:_type configuration:nil URL:self.URL options:options error:&failure] != nil;
-  } @catch (NSException *exception) {
-    failure = FCLServerStoreError(NSPersistentStoreOpenError, exception.reason ?: exception.name);
-  }
-  if (!added) {
-    if (error) {
-      *error = FCLServerStoreError(NSPersistentStoreOpenError,
-                                   [NSString stringWithFormat:@"the store at %@ does not open: %@", self.place, failure.localizedDescription]);
-    }
-    return nil;
-  }
-  return coordinator;
+  return [FCLServerSQLStore coordinatorOfModel:model type:_type URL:self.URL schema:_schema options:[FCLServerStore options] error:error];
 }
 
 @end

@@ -22,7 +22,7 @@ whose a row of the private database is.
 | `Source/FreeCloudKit/include/FreeCloudKit/` | the public headers: the `FCL…` classes, `FCLAppleNames.h` (Apple's names for them), `CloudKit.h` (Apple's CloudKit where there is one, then both) |
 | `Source/FreeCloudKit/include/CloudKit/CloudKit.h` | `<CloudKit/CloudKit.h>` for GNUstep, installed there only |
 | `Source/FreeCloudKit/` | the implementation; `FCLInternal.h` is what its files share |
-| `Server/` | `fcl-serve`: the application, its settings, a database, its store, the sets' handlers; `FCLServerModel` is what a model needs to be served. The tenants: a tenant and its storage (`FCLTenant`), the registry, a tenant as it is served, the handler that routes to it, the admin API, a move |
+| `Server/` | `fcl-serve`: the application, its settings, a database, its store, the sets' handlers; `FCLServerModel` is what a model needs to be served. `FCLStorage` is where databases are kept, the server's own and a tenant's. The tenants: a tenant (`FCLTenant`), the registry, a tenant as it is served, the handler that routes to it, the admin API, a move |
 | `Apps/Admin/` | FreeCloudKitAdmin, the desktop app over the admin API (`FCA…`): macOS and GNUstep, its windows and menus in XIBs |
 | `Tests/` | devices syncing, and a database's records read and saved (`FCLDatabaseTests`), through a service in the process, and through `fcl-serve` on a loopback port (`FCLServerTests` and `FCLTenantTests`, on `FCLServerTestCase`, with `Notes.xcdatamodeld`, a model of two versions); `admin-check.sh` drives FreeCloudKitAdmin against a server |
 
@@ -38,7 +38,7 @@ vectors): what it writes is, to the sync, a change made at the service.
 
 | Role | Here |
 |---|---|
-| **Information holder** knows facts and answers questions about them | `FCLRecord`, `FCLRecordID`, `FCLRecordZoneID`, `FCLReference`, `FCLRecordZone`, `FCLQuery`, `FCLQueryCursor`, `FCLAnswer` (what a service answered one request), `FCLRecordType` (how a type's records are rows), `FCLPersistentCloudKitContainerOptions`, `FCLPersistentCloudKitContainerEvent`; a model, an entity and an object about the cloud (the `FCLModel` categories); a store about whose rows it holds (`NSPersistentStore (FCLStoreAccount)`). Server: `FCLServerConfiguration` (the settings: where the model, the stores and each database are); a model and an entity about being served (`FCLServerModel`); a request about whose rows it asks for (`ODataRequest (FCLOwner)`); `FCLTenant` (a tenant: its name, its group, where it is kept) and `FCLTenantStorage` (one storage: its kind, its place, whether a tenant can have it). App: `FCATenant` |
+| **Information holder** knows facts and answers questions about them | `FCLRecord`, `FCLRecordID`, `FCLRecordZoneID`, `FCLReference`, `FCLRecordZone`, `FCLQuery`, `FCLQueryCursor`, `FCLAnswer` (what a service answered one request), `FCLRecordType` (how a type's records are rows), `FCLPersistentCloudKitContainerOptions`, `FCLPersistentCloudKitContainerEvent`; a model, an entity and an object about the cloud (the `FCLModel` categories); a store about whose rows it holds (`NSPersistentStore (FCLStoreAccount)`). Server: `FCLServerConfiguration` (the settings: where the model, the stores and each database are); a model and an entity about being served (`FCLServerModel`); a request about whose rows it asks for (`ODataRequest (FCLOwner)`); `FCLTenant` (a tenant: its name, its group, where it is kept) and `FCLStorage` (one storage, the server's own or a tenant's: its kind, its place, what is wrong with it). App: `FCATenant` |
 | **Structurer** keeps objects and the links between them | `FCLContainer`'s registry (one container for an identifier) and its databases (one for a scope); `FCLRecordSchema` (a database's record types and zones); `FCLRecordSearch` (which ID is looked for where, and which record each was); a coordinator about one of its stores emptied (`NSPersistentStoreCoordinator (FCLStoreAccount)`). Server: `FCLTenantRegistry` (the tenants, and each as it is served now); `FCLServerTenant` (a tenant's two databases, opened when asked for) |
 | **Service provider** does one kind of work on request | `FCLStoreMigration` (a store brought to the container's model), `NSError (FCLError)` and `NSError (FCLRecordErrors)` (an error in CloudKit's terms). Server: `FCLServerStore` and `FCLServerSQLStore` (a database's store opened, brought to the model first); `FCLTenantMove` (one database copied from a store to another). App: `FCAStore` (the admin API as a Core Data store, saved and reverted), `FCAUpdater` |
 | **Coordinator** passes events between others | `FCLPersistentCloudKitContainer` (the stack, its stores, their mirrors). Server: `FCLServer` (the settings' databases, the registry and the admin API made, and handed to HTTPServerKit as modules). App: `FCAAppController` (one server at a time: the panel, then its tenants' window) |
@@ -123,8 +123,12 @@ At the server:
   nothing of owners itself.
 - **Which version a store is of, whether it has to be migrated, and
   opening it** is `FCLServerStore`'s. A database asks it for a coordinator.
-- **Where things are** (the model, the stores' folder, the service root,
-  each database's root and file under them) is `FCLServerConfiguration`'s.
+- **Where things are** (the model, the stores' folder, the server's own
+  storage as the settings say it, the service root and each database's
+  root under it) is `FCLServerConfiguration`'s. **How a storage keeps a
+  database** (a file in a folder, a schema in a database server) is
+  `FCLStorage`'s, the same for the server's own and for a tenant's: the
+  application asks a storage for a store and names no file or schema.
 - **The application** (`FCLServer`) coordinates: it reads the settings,
   makes a store and a database for each scope, passes the settings that
   are the service's on, and hands the databases to HTTPServerKit. Who is
@@ -134,8 +138,9 @@ At the server:
   change by a plain write, that no other tenant has its name) is the
   tenant's own (`FCLTenant`'s validation), so it holds whoever writes the
   row. **What a storage is** (its kinds, its problem in words, the store
-  of a tenant's database in it, whether it is the same as another) is
-  `FCLTenantStorage`'s. The admin API adds nothing to either: it serves
+  of a database in it, the storage a tenant with no folder of its own
+  has in the server's, whether it is the same as another) is
+  `FCLStorage`'s. The admin API adds nothing to either: it serves
   the rows.
 - **Whether a user is a tenant's** is the served tenant's
   (`-[FCLServerTenant admits:byClaim:]`); the handler asks, and answers
@@ -321,7 +326,9 @@ In the admin app:
 - **Knows:** its configuration; its databases, the private one then the
   public one.
 - **Does:** makes each database from the settings before the modules are
-  made (a store that does not open stops the server from starting); gives
+  made, its store asked of the server's own storage (settings that name
+  no storage it can open, or a store that does not open, stop the server
+  from starting); gives
   each service the settings that are its own (`AllowAnonymous`,
   `AllowAnonymousMetadata`, the page limits); warns when no sign-in is set;
   adds the databases as modules.
@@ -331,9 +338,11 @@ In the admin app:
 
 ### Server settings (`FCLServerConfiguration`, an `HSConfiguration`)
 - **Knows:** its environment prefix (`FCL_`) and settings' names; the
-  model's URL; the stores' folder; the container's service root; each
-  database's root under it and file in the folder; whether a sign-in is
-  set.
+  model's URL; the stores' folder; the server's own storage (`StoreKind`,
+  `StoreLocation`, `StoreSchema`, the password from the environment; with
+  none of them the folder) and what is wrong with those settings; the
+  container's service root and each database's root under it; whether a
+  sign-in is set.
 
 ### Server database (`FCLServerDatabase`)
 - **Knows:** its scope and name (private, public); its `ODataService` and
@@ -375,23 +384,29 @@ In the admin app:
   public database.
 - **Request knows:** whose rows it asks for.
 
-### Tenant and its storage (`FCLTenant`, a row of the registry; `FCLTenantStorage`, a value)
+### Storage (`FCLStorage`, a value: the server's own, or a tenant's)
+- **Knows:** the kinds there are, and which this build can open; its
+  kind, location and schema; its problem, in words for the administrator;
+  its location without the secret; whether it is another's.
+- **Makes:** the store of a database of a scope kept in it
+  (`FCLServerStore` for a file, `FCLServerSQLStore` for a schema); a
+  store of another model beside them, opened (the registry's); the
+  storage a tenant kept in files with no folder of its own has, in the
+  server's folder; itself with a password.
+
+### Tenant (`FCLTenant`, a row of the registry)
 - **Tenant knows:** its name, display name, group, whether it is enabled,
   when it was made; its storage (kind, location, schema), the connection's
   password kept apart from the location, in an attribute no request reads.
 - **Tenant decides:** whether it can be saved (name, group, storage, one
   of a name); that its name never changes, and its storage only in a
   context that moves tenants (`fcl_movesTenants`), except a password.
-- **Storage knows:** the kinds there are, and which this build can open;
-  its problem, in words for the administrator; its location without the
-  secret; whether it is another's.
-- **Storage makes:** the store of a tenant's database of a scope
-  (`FCLServerStore` for files, `FCLServerSQLStore` for a schema).
 - **Model makes:** the registry's model (`+fcl_tenantRegistryModel`).
 
 ### Tenant registry (`FCLTenantRegistry`)
-- **Knows:** the registry's store (`tenants.sqlite`, the server's alone to
-  read) and coordinator; each tenant as it is served now, by name; which
+- **Knows:** the registry's coordinator, its store opened in the
+  server's own storage (`tenants.sqlite`, the server's alone to read, or
+  the schema `<schema>_tenants`); each tenant as it is served now, by name; which
   are being moved; how many there are.
 - **Does:** finds a served tenant by name, made from its row and kept
   until any row is saved; moves a tenant to other storage (it closed, its
@@ -430,7 +445,8 @@ In the admin app:
 ### SQL store (`FCLServerSQLStore`, an `FCLServerStore`)
 - **Knows:** its type (FreeCoreData's PostgreSQL or MySQL store), URL and
   schema; whether this build can open the type.
-- **Does:** opens the store in its schema, brought to the model in place.
+- **Does:** opens the store in its schema, brought to the model in place;
+  and, for its class, a store of any model so (the registry's).
 
 ### Set of a database (`FCLSetHandler`, an `ODataSyncSetHandler`; `FCLOwnedSetHandler` is one)
 - **Decides:** that a delta link is of the store it was made in.
@@ -552,6 +568,6 @@ name unless it knows they were made here and not sent. Two things follow:
 - Every mirrored object enters the store through a save with history. A
   store from before the cloud is rewritten so (`FCLStoreMigration`).
 - A save between the engine's look at history and the end of a whole read
-  is not protected (ODataSync 0.7.13; [container.md](container.md#known-issues)). The fix
-  is ODataSync's, and is in ODataKit 0.7.15: its sweep looks again at
-  history before deleting.
+  is protected by ODataSync itself, from 0.7.15 on: its sweep looks again
+  at history before deleting
+  (`testWhatIsSavedWhileAStoreIsFirstReadIsKept`).

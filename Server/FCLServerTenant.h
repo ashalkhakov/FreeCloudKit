@@ -17,8 +17,10 @@ NS_ASSUME_NONNULL_BEGIN
 // Who makes a tenant's database of a store: the server, with its settings
 // (FCLServer.h).
 @protocol FCLTenantDatabaseMaking <NSObject>
-// The store of one database of the tenant, by its storage.
-- (FCLServerStore *)storeOfTenantNamed:(NSString *)name scope:(FCLDatabaseScope)scope storage:(FCLTenantStorage *)storage;
+// The store of one database of the tenant, by its storage. nil, with the
+// error, for a tenant kept in the server's files when it keeps none.
+- (nullable FCLServerStore *)storeOfTenantNamed:(NSString *)name scope:(FCLDatabaseScope)scope storage:(FCLStorage *)storage
+                                          error:(NSError **)error;
 // The database over that store, served under the tenant's service root.
 // nil, with the error, when the store does not open.
 - (nullable FCLServerDatabase *)databaseOfTenantNamed:(NSString *)name scope:(FCLDatabaseScope)scope store:(FCLServerStore *)store
@@ -26,13 +28,13 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface FCLServerTenant : NSObject
-- (instancetype)initWithName:(NSString *)name group:(NSString *)group enabled:(BOOL)enabled storage:(FCLTenantStorage *)storage
+- (instancetype)initWithName:(NSString *)name group:(NSString *)group enabled:(BOOL)enabled storage:(FCLStorage *)storage
                        maker:(id<FCLTenantDatabaseMaking>)maker NS_DESIGNATED_INITIALIZER;
 - (instancetype)init FCL_UNAVAILABLE;
 @property (nonatomic, readonly, copy) NSString *name;
 @property (nonatomic, readonly, copy) NSString *group;
 @property (nonatomic, readonly, getter=isEnabled) BOOL enabled;
-@property (nonatomic, readonly) FCLTenantStorage *storage;
+@property (nonatomic, readonly) FCLStorage *storage;
 // Whether someone belongs to it: their claim of that name is its group, or
 // a list that has it. No one (nil) belongs to none.
 - (BOOL)admits:(nullable HSPrincipal *)principal byClaim:(NSString *)claim;

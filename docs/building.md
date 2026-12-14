@@ -28,7 +28,7 @@ the repository root:
 ```
 
 On Linux the quickest start is ODataKit's SDK image,
-`ghcr.io/ashalkhakov/odatakit-sdk:0.7.13`, which has the whole stack
+`ghcr.io/ashalkhakov/odatakit-sdk:0.7.15`, which has the whole stack
 installed.
 
 ## GNUstep
@@ -79,7 +79,7 @@ installed.
 
 ## Tests
 
-`make check` runs 53 XCTest cases:
+`make check` runs 56 XCTest cases:
 
 - devices syncing with each other through a service running inside the test
   process;
@@ -89,7 +89,7 @@ installed.
 - tenants: added through the admin API, used only by their group, kept
   apart, moved to other storage.
 
-Four of the tenant tests need database servers, and run on GNUstep when
+Five of the tenant tests need database servers, and run on GNUstep when
 the environment names them (they say so and pass when it does not):
 
 ```sh

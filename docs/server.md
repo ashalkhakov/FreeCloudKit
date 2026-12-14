@@ -27,6 +27,8 @@ From the property list `-Config` names, the environment (`FCL_PORT`,
 |---|---|
 | `Model` | the app's compiled model: a `.momd` (its current version is served; the others are what an older store may be of) or a `.mom` |
 | `StoreURL` | a folder: each database's store is a SQLite file in it (`private.sqlite`, `public.sqlite`), made when first needed |
+| `StoreKind`, `StoreLocation`, `StoreSchema` | the server's data in a database server instead of files: `postgresql` or `mysql`, its connection URL, and a prefix for the names made there ([The server's data in a database server](#the-servers-data-in-a-database-server)). GNUstep only |
+| `StorePasswordEnvironment` | the environment variable that has the connection's password, so that it is not in `StoreLocation` |
 | `ServiceRoot` | the container's service root, as the apps are told it: the public URL the server is reached at. Default `http://127.0.0.1:<Port>/` |
 | `Port`, `Localhost` | default 8080, on loopback only (`Localhost NO`: every address) |
 | `TrustedUserHeader`, `ProxySecretHeader`, `ProxySecretEnvironment` | who is asking, from a header a proxy sets once it has signed them in |
@@ -192,9 +194,10 @@ experimental there. They are in the GNUstep build only (`libpq` and
 keeps tenants in SQLite files and refuses the other kinds.
 
 A connection URL's password is taken out of the URL when the tenant is
-saved. The server keeps it in its list of tenants, `tenants.sqlite` in
-`StoreURL` (a file only the server's user can read), and no answer of the
-admin API has it again. To change it, write the same URL with the new
+saved. The server keeps it in its list of tenants (`tenants.sqlite` in
+`StoreURL`, a file only the server's user can read; or the `_tenants`
+schema of the server's own database server), and no answer of the admin
+API has it again. To change it, write the same URL with the new
 password.
 
 When the app's model gains a version, a tenant in SQLite files is brought
@@ -291,12 +294,54 @@ proxy asks.
 
 ## The stores, and a new version of the model
 
-Each database's store is a SQLite file with persistent history (delta
-links are read from it): do not delete its history, and back up the folder
-as a whole (`*.sqlite`, `-wal`, `-shm`, and the hidden `_SUPPORT` folders
-of large values). The folder has the list of tenants in it too
-(`tenants.sqlite`), and the tenants kept in the server's own files
-(`tenants/`).
+With `StoreURL` alone, each database's store is a SQLite file with
+persistent history (delta links are read from it): do not delete its
+history, and back up the folder as a whole (`*.sqlite`, `-wal`, `-shm`,
+and the hidden `_SUPPORT` folders of large values). The folder has the
+list of tenants in it too (`tenants.sqlite`), and the tenants kept in the
+server's own files (`tenants/`).
+
+### The server's data in a database server
+
+On GNUstep the server can keep everything of its own in PostgreSQL, MySQL
+or MariaDB instead: the private and the public database at the service
+root, and the list of tenants.
+
+```sh
+FCL_STORE_PASSWORD=… fcl-serve -Model Notes.momd \
+  -StoreKind postgresql -StoreLocation postgresql://notes@db.example.org/notes \
+  -StoreSchema notes -StorePasswordEnvironment FCL_STORE_PASSWORD \
+  -ServiceRoot https://cloud.example.org/notes/ -TrustedUserHeader X-Forwarded-User
+```
+
+| Setting | What |
+|---|---|
+| `StoreKind` | `sqlite` (the default: files in `StoreURL`), `postgresql`, or `mysql` (MySQL and MariaDB) |
+| `StoreLocation` | the connection URL: `postgresql://user:password@host/database`, `mysql://user:password@host/database` |
+| `StoreSchema` | what the names made there start with. Default `fcl`; for `mysql`, the URL's database name |
+| `StorePasswordEnvironment` | the environment variable the password is read from, in place of one in the URL (which a process list shows) |
+
+The server makes three PostgreSQL schemas in the URL's database, or three
+MySQL databases: `<schema>_private`, `<schema>_public` and
+`<schema>_tenants`. The user it connects as has to be allowed to make
+them. They are the same stores a tenant's are
+([Where a tenant is kept](#where-a-tenant-is-kept)), with the same
+limits. Back them up with the database server's own tools.
+
+`StoreURL` can be left out then, and the server writes no file at all. A
+tenant of kind `sqlite` with no folder of its own would be kept in
+`StoreURL`: with none, that tenant does not open (`CheckTenant` says why),
+so give such a tenant a folder, or keep it in a database server too.
+
+A server that cannot open the kind does not start, and says why: a wrong
+connection URL, a missing password, or a build that has no SQL stores (the
+macOS build, which keeps files only).
+
+To take a server that has files to a database server, there is no tool
+yet for its own two databases: tenants are moved with
+[`MoveTenant`](#moving-a-tenant).
+
+### History, and a new version of the model
 
 A device's place in a database's changes is a place in that store's
 history. When a store is replaced by another (a backup restored, a tenant
@@ -310,7 +355,8 @@ is opened: its model is looked for among the versions, each made ready the
 same way, and the store carried over whole (`NSMigrationManager`, an
 inferred mapping), its history and its rows' owners with it. The store
 before is kept beside it as `private.sqlite.old` (and `public.sqlite.old`)
-until the next time. A store of a model that is no version of the compiled
+until the next time. A store in a database server is changed in place
+instead, as a tenant's is. A store of a model that is no version of the compiled
 model stops the server from starting, with the store left as it was.
 
 ## A server of one's own
@@ -344,9 +390,10 @@ decided as for a device: by who asks (Who sees what, above).
 
 - A permissions file for the public database (ODataKit's `Permissions`):
   everyone let in may change everything in it.
-- The server's own two databases (the ones at the service root) in
-  anything but SQLite files. A tenant's can be in PostgreSQL, MySQL or
-  MariaDB ([Tenants](#tenants)).
+- A database server on macOS: that build keeps SQLite files only, for the
+  server's own databases and for tenants.
+- A tool that moves the server's own two databases from files to a
+  database server. A tenant's are moved with `MoveTenant`.
 - A limit on how many tenants' stores are open at once: each stays open
   once it has been asked for.
 - A web interface for the admin API (there is the desktop app), and a way

@@ -68,7 +68,7 @@
 {
   NSString *location = [storeLocation isKindOfClass:[NSString class]] ? storeLocation : nil;
   NSString *schema = [storeSchema isKindOfClass:[NSString class]] ? storeSchema : nil;
-  FCLTenantStorage *storage = [[FCLTenantStorage alloc] initWithKind:storeKind location:location schema:schema];
+  FCLStorage *storage = [[FCLStorage alloc] initWithKind:storeKind location:location schema:schema];
   NSUInteger rows = 0;
   NSError *error = nil;
   if (![_registry moveTenantNamed:name toStorage:storage rows:&rows error:&error]) {

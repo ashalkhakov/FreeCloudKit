@@ -146,7 +146,9 @@ Apple's container: [the Core Data sync guide](docs/container.md).
 - **Server**: one private database per signed-in user and one public
   database; users identified by a reverse proxy's header, a JWT or token
   introspection; a store made with an older version of the model is
-  migrated at startup; health and readiness endpoints.
+  migrated at startup; health and readiness endpoints. Its data is kept
+  in SQLite files, or (on GNUstep) all of it in PostgreSQL, MySQL or
+  MariaDB ([settings](docs/server.md#the-servers-data-in-a-database-server)).
 - **Tenants**: several client organisations on one server, each with a
   private and a public database of its own, used only by the users of its
   group. Each is kept in SQLite files, or (on GNUstep) in PostgreSQL, MySQL
@@ -158,10 +160,10 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   be fetched as a record.
 - **Next to Apple's CloudKit on macOS**: the classes are named `FCL…`, and
   Apple's names are `#define`s you can leave out, so one app can link both.
-- **Checked**: 53 tests on every push, on Linux (x86_64 and aarch64) and
-  macOS, including two users syncing through a real `fcl-serve`, tenants
-  in PostgreSQL, MySQL and MariaDB servers (Linux), and FreeCloudKitAdmin
-  driven against a real server.
+- **Checked**: 56 tests on every push, on Linux (x86_64 and aarch64) and
+  macOS, including two users syncing through a real `fcl-serve`, the
+  server and its tenants kept in PostgreSQL, MySQL and MariaDB servers
+  (Linux), and FreeCloudKitAdmin driven against a real server.
 
 ## Limitations
 
@@ -177,14 +179,10 @@ Apple's container: [the Core Data sync guide](docs/container.md).
 - **One SQLite store per container syncs**, and the container works on its
   own copy of your model, with three attributes added to each synced
   entity.
-- **An object saved during a store's very first sync can be deleted by
-  that sync.** This is a bug in ODataSync 0.7.13, the release pinned here;
-  ODataKit 0.7.15 fixes it. Until the pin moves, wait for the first import
-  event before letting the user edit.
-- **Server**: the public database has no per-user permissions. The
-  server's own two databases are SQLite files; only a tenant's can be in a
-  database server, and only on GNUstep, where FreeCoreData's PostgreSQL
-  and MySQL stores are marked experimental. FreeCloudKitAdmin signs in with
+- **Server**: the public database has no per-user permissions. A database
+  server (PostgreSQL, MySQL, MariaDB) can be used on GNUstep only, where
+  FreeCoreData's SQL stores are marked experimental; the macOS build keeps
+  SQLite files. FreeCloudKitAdmin signs in with
   OpenID Connect, or without a sign-in on the server's own machine; it
   cannot sign in through a proxy. There is no web interface.
 - **No release yet**: build from source, or take the artifacts of a CI run.

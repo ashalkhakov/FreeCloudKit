@@ -20,11 +20,12 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @interface FCLTenantRegistry : NSObject
-// The registry kept in that file, made when there is none. nil, with the
-// error, when it does not open.
-+ (nullable instancetype)registryAtURL:(NSURL *)url error:(NSError **)error;
+// The registry kept in the server's own storage (FCLStorage.h: the file
+// tenants.sqlite, or the schema <schema>_tenants), made when there is
+// none. nil, with the error, when it does not open.
++ (nullable instancetype)registryInStorage:(FCLStorage *)storage error:(NSError **)error;
 - (instancetype)init FCL_UNAVAILABLE;
-@property (nonatomic, readonly) NSURL *URL;
+
 @property (nonatomic, readonly) NSPersistentStoreCoordinator *coordinator;
 // Who makes the tenants' databases: the server.
 @property (nonatomic, weak, nullable) id<FCLTenantDatabaseMaking> maker;
@@ -39,7 +40,7 @@ NS_ASSUME_NONNULL_BEGIN
 // rows: how many were copied. NO, with the error, and the tenant where it
 // was, when there is no such tenant, the storage is not one it can have or
 // is the one it has, the destination holds data, or a copy fails.
-- (BOOL)moveTenantNamed:(NSString *)name toStorage:(FCLTenantStorage *)storage rows:(nullable NSUInteger *)rows error:(NSError **)error;
+- (BOOL)moveTenantNamed:(NSString *)name toStorage:(FCLStorage *)storage rows:(nullable NSUInteger *)rows error:(NSError **)error;
 @end
 
 NS_ASSUME_NONNULL_END

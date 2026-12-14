@@ -148,13 +148,3 @@ iCloud account changes.
 
 Not implemented: `CKShare`, and
 `NSPersistentCloudKitContainerEventRequest` (fetching past events).
-
-## Known issues
-
-- **An object saved during a store's first sync can be deleted by that
-  sync.** This is a bug in ODataSync 0.7.13, the release this repository
-  pins. The first sync downloads everything and deletes local objects the
-  server does not have; an object saved while that download is running can
-  be mistaken for one. ODataKit 0.7.15 fixes it. Until this repository pins
-  that release, wait for the first import event before letting the user
-  edit. The tests do.
