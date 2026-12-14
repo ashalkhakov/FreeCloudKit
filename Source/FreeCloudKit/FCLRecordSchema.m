@@ -32,7 +32,7 @@ static NSString * const FCLCoreDataEntityField = @"CD_entityName";
     case NSBooleanAttributeType: return [value isKindOfClass:[NSNumber class]];
     case NSStringAttributeType: return [value isKindOfClass:[NSString class]];
     case NSDateAttributeType: return [value isKindOfClass:[NSDate class]];
-    case NSBinaryDataAttributeType: return [value isKindOfClass:[NSData class]];
+    case NSBinaryDataAttributeType: return [value isKindOfClass:[self fcl_holdsAsset] ? [FCLAsset class] : [NSData class]];
     default: return YES;
   }
 }
@@ -239,7 +239,9 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
     if ([each isEqualToString:FCLModifiedAttribute] || [each isEqualToString:FCLVersionsAttribute]) continue;
     // A field is called what a model's attribute of it is: the service's
     // own spelling of the property (Title for title) is the wire's.
-    fields[[prefix stringByAppendingString:each]] = attribute;
+    // (A file, as Core Data names one at CloudKit: CD_photo_ckAsset.)
+    BOOL file = prefix.length && [attribute fcl_holdsAsset];
+    fields[file ? [NSString stringWithFormat:@"%@%@_ckAsset", prefix, each] : [prefix stringByAppendingString:each]] = attribute;
   }
   NSDictionary<NSString *, NSRelationshipDescription *> *relationships = entity.relationshipsByName;
   for (NSString *each in relationships) {
@@ -520,6 +522,8 @@ static NSDate *FCLDateOfStamp(id stamp)
       NSAttributeDescription *attribute = (NSAttributeDescription *)property;
       id json = row[[_mapper propertyForAttribute:attribute]];
       id value = json && json != [NSNull null] ? [values coreDataValueForJSON:json attribute:attribute] : nil;
+      // A file's contents, in a file.
+      if ([value isKindOfClass:[NSData class]] && [attribute fcl_holdsAsset]) value = [FCLAsset fcl_assetOfData:value];
       if (value && value != [NSNull null]) [record fcl_takeValue:value forKey:field];
       continue;
     }
@@ -575,6 +579,8 @@ static NSDate *FCLDateOfStamp(id stamp)
         if (error) *error = [NSError fcl_errorOfInvalidArguments:@"The field %@ of a %@ cannot hold a %@.", field, _name, NSStringFromClass([value class])];
         return nil;
       }
+      // A file is sent as what it has in it.
+      if ([value isKindOfClass:[FCLAsset class]] && !(value = [(FCLAsset *)value fcl_data:error])) return nil;
       body[[_mapper propertyForAttribute:attribute]] = value ? [values JSONForCoreDataValue:value attribute:attribute] : [NSNull null];
       continue;
     }

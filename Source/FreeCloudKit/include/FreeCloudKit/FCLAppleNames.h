@@ -46,6 +46,8 @@
 #define CKRecordZoneCapabilitySharing FCLRecordZoneCapabilitySharing
 #define CKRecordZoneCapabilityZoneWideSharing FCLRecordZoneCapabilityZoneWideSharing
 #define CKReference FCLReference
+#define CKAsset FCLAsset
+#define CKRecordKeyValueSetting FCLRecordKeyValueSetting
 #define CKReferenceAction FCLReferenceAction
 #define CKReferenceActionNone FCLReferenceActionNone
 #define CKReferenceActionDeleteSelf FCLReferenceActionDeleteSelf

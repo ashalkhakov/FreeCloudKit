@@ -1002,6 +1002,122 @@
 
 #pragma mark Zones, and records kept
 
+// Some bytes, every value among them, in a file of a folder of its own.
+- (NSURL *)fileOf:(NSUInteger)length bytes:(NSData **)bytes
+{
+  NSMutableData *data = [NSMutableData dataWithLength:length];
+  unsigned char *each = data.mutableBytes;
+  for (NSUInteger i = 0; i < length; i++) each[i] = (unsigned char)((i * 31 + length) & 0xff);
+  NSURL *folder = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:[NSUUID UUID].UUIDString isDirectory:YES];
+  XCTAssertTrue([[NSFileManager defaultManager] createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:NULL]);
+  NSURL *file = [folder URLByAppendingPathComponent:@"photo.bin"];
+  XCTAssertTrue([data writeToURL:file atomically:YES]);
+  if (bytes) *bytes = data;
+  return file;
+}
+
+// A Binary attribute the model keeps outside its store is a file to
+// CloudKit (CKAsset): saved from one, read into one. Any other is data.
+- (void)testAFileIsAFieldOfARecord
+{
+  NSData *bytes = nil, *other = nil;
+  NSURL *file = [self fileOf:300 * 1024 bytes:&bytes];
+  NSData *small = [bytes subdataWithRange:NSMakeRange(0, 64)];
+  FCLRecord *note = [self noteTitled:@"With a photo"];
+  note[@"photo"] = [[FCLAsset alloc] initWithFileURL:file];
+  note[@"thumbnail"] = small;
+  XCTAssertNil(([self save:@[ note ]]));
+
+  FCLRecord *read = [self recordNamed:note.recordID.recordName];
+  FCLAsset *photo = read[@"photo"];
+  XCTAssertTrue([photo isKindOfClass:[FCLAsset class]], @"%@", photo);
+  XCTAssertNotEqualObjects(photo.fileURL, file, @"a file of the library's own");
+  XCTAssertEqualObjects([NSData dataWithContentsOfURL:photo.fileURL], bytes);
+  XCTAssertEqualObjects(read[@"thumbnail"], small);
+  XCTAssertEqualObjects([self atService:@"Note" values:@"photo"], @[ bytes ], @"the attribute has the file's contents");
+
+  // As Core Data names it at CloudKit.
+  FCLRecordZoneID *mirror = [[FCLRecordZoneID alloc] initWithZoneName:FCLCoreDataZoneName ownerName:FCLCurrentUserDefaultName];
+  FCLRecordID *mirrored = [[FCLRecordID alloc] initWithRecordName:note.recordID.recordName zoneID:mirror];
+  NSError *error = nil;
+  FCLRecord *asCoreData = [self fetch:@[ mirrored ] error:&error][mirrored];
+  XCTAssertNotNil(asCoreData, @"%@", error);
+  FCLAsset *mirroredPhoto = asCoreData[@"CD_photo_ckAsset"];
+  XCTAssertTrue([mirroredPhoto isKindOfClass:[FCLAsset class]], @"%@", [asCoreData allKeys]);
+  XCTAssertEqualObjects([NSData dataWithContentsOfURL:mirroredPhoto.fileURL], bytes);
+  XCTAssertNil(asCoreData[@"CD_photo"]);
+  XCTAssertEqualObjects(asCoreData[@"CD_thumbnail"], small);
+
+  // Fields not asked for are not read: a file's contents stay there.
+  FCLQuery *all = [[FCLQuery alloc] initWithRecordType:@"Note" predicate:[NSPredicate predicateWithValue:YES]];
+  FCLRecord *titled = [self recordsOf:all limit:0 desiredKeys:@[ @"title" ] pages:NULL].firstObject;
+  XCTAssertEqualObjects(titled[@"title"], @"With a photo");
+  XCTAssertNil(titled[@"photo"]);
+  XCTAssertNotNil([self recordsOf:all limit:0 desiredKeys:nil pages:NULL].firstObject[@"photo"]);
+
+  // Another file; then none.
+  NSURL *otherFile = [self fileOf:5000 bytes:&other];
+  read[@"photo"] = [[FCLAsset alloc] initWithFileURL:otherFile];
+  XCTAssertNil(([self save:@[ read ]]));
+  photo = [self recordNamed:note.recordID.recordName][@"photo"];
+  XCTAssertEqualObjects([NSData dataWithContentsOfURL:photo.fileURL], other);
+  read[@"photo"] = nil;
+  XCTAssertNil(([self save:@[ read ]]));
+  read = [self recordNamed:note.recordID.recordName];
+  XCTAssertNil(read[@"photo"]);
+  XCTAssertEqualObjects(read[@"thumbnail"], small, @"what was not changed is as it was");
+
+  // What a field cannot hold, and a file that is not there.
+  FCLRecord *wrong = [self noteTitled:@"Wrong"];
+  wrong[@"photo"] = small;
+  XCTAssertEqual([self errorOf:wrong.recordID in:([self save:@[ wrong ]])].code, (NSInteger)FCLErrorInvalidArguments);
+  wrong = [self noteTitled:@"Wrong"];
+  wrong[@"thumbnail"] = [[FCLAsset alloc] initWithFileURL:file];
+  XCTAssertEqual([self errorOf:wrong.recordID in:([self save:@[ wrong ]])].code, (NSInteger)FCLErrorInvalidArguments);
+  wrong = [self noteTitled:@"Wrong"];
+  wrong[@"photo"] = [[FCLAsset alloc] initWithFileURL:[file URLByAppendingPathExtension:@"gone"]];
+  XCTAssertEqual([self errorOf:wrong.recordID in:([self save:@[ wrong ]])].code, (NSInteger)FCLErrorAssetFileNotFound);
+  XCTAssertEqualObjects([self atService:@"Note" values:@"title"], @[ @"With a photo" ]);
+
+  // A record archives with its file's place.
+  note[@"photo"] = [[FCLAsset alloc] initWithFileURL:file];
+  NSData *archived = [NSKeyedArchiver archivedDataWithRootObject:note requiringSecureCoding:YES error:&error];
+  XCTAssertNotNil(archived, @"%@", error);
+  FCLRecord *kept = [NSKeyedUnarchiver unarchivedObjectOfClass:[FCLRecord class] fromData:archived error:&error];
+  XCTAssertEqualObjects([(FCLAsset *)kept[@"photo"] fileURL].path, file.path, @"%@", error);
+
+  // A device's object has the contents as data, and gives them as a file.
+  read[@"photo"] = [[FCLAsset alloc] initWithFileURL:file];
+  XCTAssertNil(([self save:@[ read ]]));
+  FCLPersistentCloudKitContainer *device = [self device];
+  [self sync:device];
+  NSManagedObject *object = [device.viewContext executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Note"] error:&error].firstObject;
+  XCTAssertEqualObjects([object valueForKey:@"photo"], bytes, @"%@", error);
+  FCLAsset *ofDevice = [device recordForManagedObjectID:object.objectID][@"CD_photo_ckAsset"];
+  XCTAssertEqualObjects([NSData dataWithContentsOfURL:ofDevice.fileURL], bytes);
+  [object setValue:other forKey:@"photo"];
+  XCTAssertTrue([device.viewContext save:&error], @"%@", error);
+  [self sync:device];
+  photo = [self recordNamed:note.recordID.recordName][@"photo"];
+  XCTAssertEqualObjects([NSData dataWithContentsOfURL:photo.fileURL], other);
+}
+
+// CloudKit's encrypted fields are fields like any other here.
+- (void)testEncryptedValuesAreTheRecordsFields
+{
+  FCLRecord *note = [self noteTitled:@"Diary"];
+  note.encryptedValues[@"body"] = @"Nobody reads this";
+  XCTAssertEqualObjects(note[@"body"], @"Nobody reads this");
+  XCTAssertTrue([[note.encryptedValues changedKeys] containsObject:@"body"]);
+  XCTAssertNil(([self save:@[ note ]]));
+  FCLRecord *read = [self recordNamed:note.recordID.recordName];
+  XCTAssertEqualObjects([read.encryptedValues objectForKey:@"body"], @"Nobody reads this");
+  XCTAssertTrue([[read.encryptedValues allKeys] containsObject:@"title"]);
+  [read.encryptedValues setObject:nil forKey:@"body"];
+  XCTAssertNil(([self save:@[ read ]]));
+  XCTAssertNil([self recordNamed:note.recordID.recordName][@"body"]);
+}
+
 - (void)testTheZonesAreTheTwoWaysRecordsAreNamed
 {
   __block NSArray<FCLRecordZone *> *zones = nil;

@@ -35,7 +35,8 @@ query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"title" asce
 | `CKFetchRecordsOperation` | `recordIDs`, `desiredKeys`, per-record and completion blocks |
 | `CKModifyRecordsOperation` | `savePolicy`, `atomic`, per-record save and delete blocks, completion block |
 | `CKQueryOperation` | `resultsLimit`, `desiredKeys`, `zoneID`, cursors |
-| `CKRecord`, `CKRecordID`, `CKRecordZoneID`, `CKReference` | `NSSecureCoding`, `encodeSystemFieldsWithCoder:`, `changedKeys`, `initWithRecordType:zoneID:` |
+| `CKRecord`, `CKRecordID`, `CKRecordZoneID`, `CKReference` | `NSSecureCoding`, `encodeSystemFieldsWithCoder:`, `changedKeys`, `initWithRecordType:zoneID:`, `encryptedValues` |
+| `CKAsset` | A file as a field's value, see [Assets](#assets) |
 | `CKQuery`, `CKQueryCursor` | Both support `NSSecureCoding` |
 | `CKFetchRecordZoneChangesOperation`, `CKFetchDatabaseChangesOperation`, `CKServerChangeToken` | What changed since a token, see [Fetching changes](#fetching-changes) |
 | `CKRecordZone`, `CKModifyRecordZonesOperation`, `CKFetchRecordZonesOperation`, `saveRecordZone:`, `deleteRecordZoneWithID:`, `fetchAllRecordZonesWithCompletionHandler:`, `fetchRecordZoneWithID:` | Two zones every database has, and in the private database the zones the user creates, see [Zones](#zones) |
@@ -53,6 +54,7 @@ is one row.
 | Record name | The row's key. A new record gets a UUID unless you give it a `CKRecordID` |
 | Field (`title`) | An attribute, by its Core Data name |
 | `CKReference` field (`folder`) | A to-one relationship |
+| `CKAsset` field (`photo`) | A Binary attribute with Allows External Storage |
 | `recordChangeTag` | The row's version (its ETag) |
 | `creationDate`, `modificationDate` | When the row was made and last changed, by the server's clock |
 | `creatorUserRecordID`, `lastModifiedUserRecordID` | Who made it and who changed it last. The record name is the user's sign-in subject |
@@ -69,9 +71,9 @@ query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"modificatio
 `-[CKContainer fetchUserRecordIDWithCompletionHandler:]` gives the
 signed-in user's record ID, the one to compare with.
 
-A field holds a string, a number, a date or data. Set a to-one field to a
-`CKReference` or a `CKRecordID`; it reads back as a `CKReference`. Setting a
-field to nil clears it.
+A field holds a string, a number, a date, data or a file (`CKAsset`). Set
+a to-one field to a `CKReference` or a `CKRecordID`; it reads back as a
+`CKReference`. Setting a field to nil clears it.
 
 Record types and fields come from the server's model. Saving a record
 whose type the server does not have fails with `CKErrorUnknownItem`; a
@@ -96,6 +98,35 @@ the result.
 A private database also has the zones its user created
 ([Zones](#zones)). A zone the database does not have fails with
 `CKErrorZoneNotFound`.
+
+### Assets
+
+A Binary attribute with **Allows External Storage** checked in the model
+is an asset field: its value is a `CKAsset`. A Binary attribute without
+it is an `NSData` field.
+
+```objc
+note[@"photo"] = [[CKAsset alloc] initWithFileURL:jpegURL];
+[database saveRecord:note completionHandler:^(CKRecord *saved, NSError *error) { ... }];
+
+[database fetchRecordWithID:note.recordID completionHandler:^(CKRecord *record, NSError *error) {
+  CKAsset *photo = record[@"photo"];
+  [NSFileManager.defaultManager copyItemAtURL:photo.fileURL toURL:myCopy error:NULL];
+}];
+```
+
+- A fetched asset's `fileURL` points to a temporary file. The file is
+  deleted when the `CKAsset` object is released, so copy or move it while
+  you still hold the record.
+- To skip downloading a file, leave its field out of `desiredKeys`.
+- A file is sent inside the save request. The total size of a record's
+  files is limited by the server's `MaxBodySize` (64 MiB by default, which
+  allows about 45 MiB of files); a larger save fails with
+  `CKErrorLimitExceeded`.
+- A file that cannot be read fails with `CKErrorAssetFileNotFound`.
+- In the Core Data zone the field is named `CD_photo_ckAsset`, as Apple's
+  container names it.
+- A synced device has the same contents as the attribute's `NSData`.
 
 ## Saving
 
@@ -235,8 +266,14 @@ changes.recordZoneFetchCompletionBlock = ^(CKRecordZoneID *zoneID, CKServerChang
   record type the first time you save one. Here every type must be an
   entity of the server's model.
 - **Fields are attributes and to-one relationships only.** There are no
-  list fields, `CKAsset`s or locations. To read a to-many relationship,
-  query the other side: the records whose reference points at this one.
+  list fields or locations. To read a to-many relationship, query the
+  other side: the records whose reference points at this one.
+- **An asset travels inside the record's request**, not as a separate
+  upload, and is read whole into memory on the way. See
+  [Assets](#assets) for the size limit.
+- **`encryptedValues` is not encrypted.** It reads and sets the record's
+  ordinary fields under the same names, so source that uses it compiles
+  and runs, but the server stores those values like any others.
 - **A user's record ID is named after the sign-in's subject**, for your own
   records too. CloudKit names the current user `__defaultOwner__`
   (`CKCurrentUserDefaultName`) in `creatorUserRecordID`; here compare with
@@ -296,4 +333,4 @@ changes.recordZoneFetchCompletionBlock = ^(CKRecordZoneID *zoneID, CKServerChang
   If a device changed the same object, the later change wins.
 
 Not implemented: subscriptions and notifications (`CKQuerySubscription`),
-`CKAsset`, `CKShare` and the shared database, and user discovery.
+`CKShare` and the shared database, and user discovery.

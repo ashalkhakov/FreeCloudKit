@@ -66,6 +66,10 @@ FCL_EXPORT NSString * const FCLZoneAttribute;               // @"fclZone"
 FCL_EXPORT NSString * const FCLZoneEntityName;              // @"FCLRecordZone"
 FCL_EXPORT NSString * const FCLZoneNameAttribute;           // @"name"
 FCL_EXPORT NSString * const FCLZoneHeader;                  // @"FCL-Zone"
+// The annotation a service's $metadata has on a Binary property that is a
+// file (CKAsset): what a model made ready for the cloud says of each
+// Binary attribute kept outside its store.
+FCL_EXPORT NSString * const FCLAssetAnnotation;             // @"FreeCloudKit.Asset"
 
 @interface NSManagedObjectModel (FCLModel)
 // A model of the receiver's entities that is its caller's own, and can be
@@ -92,6 +96,14 @@ FCL_EXPORT NSString * const FCLZoneHeader;                  // @"FCL-Zone"
 - (nullable NSAttributeDescription *)fcl_recordNameAttribute;
 // Its records' type at CloudKit, as Core Data names it: CD_<name>.
 - (NSString *)fcl_recordType;
+@end
+
+@interface NSAttributeDescription (FCLModel)
+// Whether its value is a file, an asset to CloudKit: a Binary attribute
+// annotated so (FCLAssetAnnotation). A model made ready for the cloud
+// annotates those it keeps outside its store; a model made of a service's
+// $metadata has the annotation from there.
+- (BOOL)fcl_holdsAsset;
 @end
 
 @interface NSString (FCLRecordZoneName)

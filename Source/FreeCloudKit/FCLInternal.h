@@ -26,6 +26,14 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable NSString *)fcl_recordNameNamedBy:(nullable id)value;
 @end
 
+@interface FCLAsset ()
+// An asset of what the service sent of one: in a file of the library's
+// own, which goes when the asset does. nil when the file cannot be made.
++ (nullable FCLAsset *)fcl_assetOfData:(NSData *)data;
+// What its file has; nil, and CKErrorAssetFileNotFound.
+- (nullable NSData *)fcl_data:(NSError **)error;
+@end
+
 @interface FCLRecord ()
 // A persistent container's: the object's version vector.
 - (void)fcl_setRecordChangeTag:(nullable NSString *)tag;

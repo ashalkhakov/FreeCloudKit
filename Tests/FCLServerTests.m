@@ -472,6 +472,61 @@
   XCTAssertEqualObjects(told, @[ @"Bread" ]);
 }
 
+// A file saved with a record, over the network: the server says which
+// property is one, keeps it as the attribute's data, and a device has it.
+- (void)testAFileSavedWithARecordIsTheDevicesData
+{
+  NSTask *server = [self startServerWithModelURL:[self modelURLOfVersion:2]];
+  if (!server) return;
+  FCLTestAnswer *metadata = [self get:@"private/$metadata" asUser:@"alice"];
+  NSString *said = [[NSString alloc] initWithData:metadata.data ?: [NSData data] encoding:NSUTF8StringEncoding];
+  XCTAssertTrue([said containsString:FCLAssetAnnotation], @"the photo is said to be a file");
+  NSMutableData *bytes = [NSMutableData dataWithLength:200 * 1024];
+  unsigned char *each = bytes.mutableBytes;
+  for (NSUInteger i = 0; i < bytes.length; i++) each[i] = (unsigned char)((i * 7) & 0xff);
+  NSURL *file = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:[NSUUID UUID].UUIDString];
+  XCTAssertTrue([bytes writeToURL:file atomically:YES]);
+
+  FCLDatabase *hers = [self cloudOfUser:@"alice"].privateCloudDatabase;
+  FCLRecord *note = [[FCLRecord alloc] initWithRecordType:@"Note"];
+  note[@"title"] = @"Holiday";
+  note[@"photo"] = [[FCLAsset alloc] initWithFileURL:file];
+  note[@"thumbnail"] = [bytes subdataWithRange:NSMakeRange(0, 16)];
+  XCTAssertNil([self save:note in:hers]);
+  FCLRecord *read = [self recordWithID:note.recordID in:hers];
+  FCLAsset *photo = read[@"photo"];
+  XCTAssertTrue([photo isKindOfClass:[FCLAsset class]], @"%@", photo);
+  XCTAssertEqualObjects([NSData dataWithContentsOfURL:photo.fileURL], bytes);
+  XCTAssertEqualObjects(read[@"thumbnail"], [bytes subdataWithRange:NSMakeRange(0, 16)]);
+  XCTAssertNil([self recordWithID:note.recordID in:[self cloudOfUser:@"bob"].privateCloudDatabase]);
+
+  // Her device has the contents; what it changes of them is the record's file.
+  FCLPersistentCloudKitContainer *phone = [self deviceOfUser:@"alice"];
+  XCTAssertEqualObjects([self titlesOn:phone], (@[ @"Holiday" ]));
+  NSError *error = nil;
+  NSManagedObject *object = [phone.viewContext executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Note"] error:&error].firstObject;
+  XCTAssertEqualObjects([object valueForKey:@"photo"], bytes, @"%@", error);
+  NSData *smaller = [bytes subdataWithRange:NSMakeRange(0, 70 * 1024)];
+  [object setValue:smaller forKey:@"photo"];
+  XCTAssertTrue([phone.viewContext save:&error], @"%@", error);
+  [self sync:phone];
+  photo = [self recordWithID:note.recordID in:hers][@"photo"];
+  XCTAssertEqualObjects([NSData dataWithContentsOfURL:photo.fileURL], smaller);
+
+  // A server that takes smaller requests than the file says so.
+  [self stopServer:server];
+  NSArray *small = @[ @"-TrustedUserHeader", @"X-Forwarded-User", @"-MaxBodySize", @"100000" ];
+  if (![self startServerWithModelURL:[self modelURLOfVersion:2] arguments:small]) return;
+  hers = [self cloudOfUser:@"alice" named:@"later"].privateCloudDatabase;
+  FCLRecord *large = [[FCLRecord alloc] initWithRecordType:@"Note"];
+  large[@"photo"] = [[FCLAsset alloc] initWithFileURL:file];
+  XCTAssertEqual([self save:large in:hers].code, (NSInteger)FCLErrorLimitExceeded);
+  FCLRecord *little = [[FCLRecord alloc] initWithRecordType:@"Note"];
+  little[@"title"] = @"Little";
+  XCTAssertNil([self save:little in:hers]);
+  [[NSFileManager defaultManager] removeItemAtURL:file error:NULL];
+}
+
 // CloudKit's rule for a public database: everyone reads and adds, and a
 // record is changed and deleted by the one who made it.
 - (void)testAPublicRecordIsItsMakersToChangeAndDelete

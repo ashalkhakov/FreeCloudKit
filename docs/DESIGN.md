@@ -252,6 +252,10 @@ In the admin app:
 - **Model does:** makes itself ready for the cloud; gives an editable copy.
 - **Entity knows:** its root; whether it is mirrored; whether it only
   comes down; its record name attribute; its record type and fields.
+- **Attribute knows:** whether its value is a file (a Binary attribute
+  annotated `FreeCloudKit.Asset`: a model made ready for the cloud
+  annotates those it keeps outside its store, and a model made of a
+  service's `$metadata` has the annotation from there).
 - **Object knows:** its record name, record ID and record.
 - **Object does:** names itself.
 
@@ -267,6 +271,11 @@ In the admin app:
   type of the record it names, when the library knows it.
 - **Record ID decides:** which record a value names.
 - **Reference knows:** the record ID it refers to, and its action.
+- **Asset knows** (`FCLAsset`, CloudKit's `CKAsset`): its file, and
+  whether the file is the library's own (made of what the service sent),
+  which then goes when the asset does.
+- **Asset does:** gives what its file has (`CKErrorAssetFileNotFound`
+  when it cannot be read); its class makes one of data, in a file.
 - **Zone knows:** its ID and what it can do (atomic saves, changes told
   from a token on).
 
@@ -303,7 +312,8 @@ In the admin app:
   to-ones by their names, with the zone's prefix; not the key, nor what
   the sync keeps of a row); what the service keeps of each row (dates,
   maker, changer, zone), which are the record's own and no fields.
-- **Decides:** whether a field can hold a value; what of a record a save
+- **Decides:** whether a field can hold a value (a file's attribute an
+  asset, sent as what the file has in it and read into a file); what of a record a save
   sends, and under which condition, by the save policy (`If-Match` its
   ETag, `If-None-Match: *` for one not known to be there); how a query's
   predicate and sort descriptors are the entity's, a record's dates and

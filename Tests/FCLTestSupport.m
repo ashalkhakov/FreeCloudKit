@@ -62,8 +62,12 @@ NSManagedObjectModel *FCLTestModel(void)
   coverOf.inverseRelationship = cover;
 
   folder.properties = @[ FCLTestAttribute(@"name", NSStringAttributeType), notes, cover ];
+  // A note's photo is a file (kept outside the store), its thumbnail data.
+  NSAttributeDescription *photo = FCLTestAttribute(@"photo", NSBinaryDataAttributeType);
+  photo.allowsExternalBinaryDataStorage = YES;
   note.properties = @[ FCLTestAttribute(@"title", NSStringAttributeType), FCLTestAttribute(@"body", NSStringAttributeType),
-                       FCLTestAttribute(@"pinned", NSBooleanAttributeType), inFolder, coverOf ];
+                       FCLTestAttribute(@"pinned", NSBooleanAttributeType), photo, FCLTestAttribute(@"thumbnail", NSBinaryDataAttributeType),
+                       inFolder, coverOf ];
   setting.properties = @[ FCLTestAttribute(@"name", NSStringAttributeType), FCLTestAttribute(@"value", NSStringAttributeType) ];
 
   NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];

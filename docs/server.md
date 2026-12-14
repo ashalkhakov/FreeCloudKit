@@ -121,7 +121,11 @@ it is in (`fclZone`). The server writes them; a request can read, filter
 and sort by them (`$orderby=FclModificationDate desc`) and cannot set
 them. An app reads them as a record's `creationDate`, `modificationDate`,
 `creatorUserRecordID` and `lastModifiedUserRecordID`
-([records.md](records.md)). A device's own Core Data model has none of
+([records.md](records.md)). A Binary attribute with Allows External
+Storage is marked in `$metadata` with the annotation
+`FreeCloudKit.Asset`, which is how an app's `CKDatabase` knows to give it
+as a `CKAsset`; on the wire it is an `Edm.Binary` property like any
+other. A device's own Core Data model has none of
 them. Each database also answers `CurrentUser()`, a function: the subject
 of whoever asks.
 

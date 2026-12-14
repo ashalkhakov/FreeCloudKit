@@ -265,6 +265,12 @@
   XCTAssertEqualObjects(failure.userInfo[CKPartialErrorsByItemIDKey], zoneErrors);
   XCTAssertEqual(zoneErrors[trips.zoneID].code, CKErrorServerRejectedRequest);
   XCTAssertEqual(zoneErrors[gone].code, CKErrorZoneNotFound);
+  // A file as a field's value, and CloudKit's encrypted fields.
+  CKAsset *file = [[CKAsset alloc] initWithFileURL:[NSURL fileURLWithPath:@"/tmp/photo.jpg"]];
+  XCTAssertEqualObjects(file.fileURL.lastPathComponent, @"photo.jpg");
+  id<CKRecordKeyValueSetting> encrypted = note.encryptedValues;
+  encrypted[@"body"] = @"Secret";
+  XCTAssertEqualObjects(note[@"body"], @"Secret");
   CKRecord *inAZone = [[CKRecord alloc] initWithRecordType:@"Note" zoneID:trips.zoneID];
   XCTAssertEqualObjects(inAZone.recordID.zoneID, trips.zoneID);
 }

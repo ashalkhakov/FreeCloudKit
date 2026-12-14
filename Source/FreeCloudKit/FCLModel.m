@@ -17,6 +17,7 @@ NSString * const FCLZoneAttribute = @"fclZone";
 NSString * const FCLZoneEntityName = @"FCLRecordZone";
 NSString * const FCLZoneNameAttribute = @"name";
 NSString * const FCLZoneHeader = @"FCL-Zone";
+NSString * const FCLAssetAnnotation = @"FreeCloudKit.Asset";
 
 // An optional String attribute of that name, to add to an entity.
 static NSAttributeDescription *FCLStringAttribute(NSString *name)
@@ -27,6 +28,11 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
   attribute.optional = YES;
   return attribute;
 }
+
+@interface NSAttributeDescription (FCLAssets)
+// Annotated as holding a file.
+- (void)fcl_noteHoldsAsset;
+@end
 
 @implementation NSManagedObjectModel (FCLModel)
 
@@ -66,6 +72,15 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
     if (!userInfo[ODataSyncConflictsKey]) userInfo[ODataSyncConflictsKey] = @"lastwriter";
     entity.properties = properties;
     entity.userInfo = userInfo;
+  }
+  // What is kept outside the store is a file: said so to whoever reads
+  // the service's $metadata.
+  for (NSEntityDescription *entity in entities) {
+    for (NSAttributeDescription *attribute in entity.attributesByName.allValues) {
+      if (attribute.entity != entity || attribute.attributeType != NSBinaryDataAttributeType) continue;
+      if (!attribute.allowsExternalBinaryDataStorage || attribute.isTransient || [attribute fcl_holdsAsset]) continue;
+      [attribute fcl_noteHoldsAsset];
+    }
   }
 }
 
@@ -222,7 +237,13 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
   for (NSString *name in entity.attributesByName) {
     NSAttributeDescription *attribute = entity.attributesByName[name];
     if (attribute.isTransient || [name isEqualToString:key] || [name isEqual:versions] || [name isEqual:modified]) continue;
-    record[[@"CD_" stringByAppendingString:name]] = [self valueForKey:name];
+    id value = [self valueForKey:name];
+    // A file, as Core Data names one at CloudKit.
+    if ([attribute fcl_holdsAsset]) {
+      if ([value isKindOfClass:[NSData class]]) record[[NSString stringWithFormat:@"CD_%@_ckAsset", name]] = [FCLAsset fcl_assetOfData:value];
+      continue;
+    }
+    record[[@"CD_" stringByAppendingString:name]] = value;
   }
   for (NSString *name in entity.relationshipsByName) {
     NSRelationshipDescription *relationship = entity.relationshipsByName[name];
@@ -231,6 +252,37 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
   }
   if (versions) [record fcl_setRecordChangeTag:[self valueForKey:versions]];
   return record;
+}
+
+@end
+
+@implementation NSAttributeDescription (FCLModel)
+
+// Its annotations, as its userInfo has them: a dictionary, or JSON text
+// of one (a model made of $metadata).
+- (NSDictionary *)fcl_annotations
+{
+  id annotations = self.userInfo[ODataUserInfoAnnotations];
+  if ([annotations isKindOfClass:[NSString class]]) {
+    annotations = [NSJSONSerialization JSONObjectWithData:[annotations dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+  }
+  return [annotations isKindOfClass:[NSDictionary class]] ? annotations : @{};
+}
+
+- (BOOL)fcl_holdsAsset
+{
+  if (self.attributeType != NSBinaryDataAttributeType) return NO;
+  id said = [self fcl_annotations][FCLAssetAnnotation];
+  return [said respondsToSelector:@selector(boolValue)] && [said boolValue];
+}
+
+- (void)fcl_noteHoldsAsset
+{
+  NSMutableDictionary *annotations = [[self fcl_annotations] mutableCopy];
+  annotations[FCLAssetAnnotation] = @YES;
+  NSMutableDictionary *userInfo = [NSMutableDictionary dictionaryWithDictionary:self.userInfo ?: @{}];
+  userInfo[ODataUserInfoAnnotations] = annotations;
+  self.userInfo = userInfo;
 }
 
 @end

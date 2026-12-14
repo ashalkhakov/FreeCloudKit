@@ -151,7 +151,7 @@ NSString * const FCLCoreDataZoneName = @"com.apple.coredata.cloudkit.zone";
 static NSSet<Class> *FCLFieldClasses(void)
 {
   return [NSSet setWithObjects:[NSDictionary class], [NSArray class], [NSString class], [NSNumber class], [NSDate class], [NSData class],
-                               [FCLReference class], [FCLRecordID class], nil];
+                               [FCLReference class], [FCLRecordID class], [FCLAsset class], nil];
 }
 
 @implementation FCLRecord {
@@ -244,6 +244,11 @@ static NSSet<Class> *FCLFieldClasses(void)
   copy->_creator = [_creator copy];
   copy->_modifier = [_modifier copy];
   return copy;
+}
+
+- (id<FCLRecordKeyValueSetting>)encryptedValues
+{
+  return self;
 }
 
 - (FCLRecordID *)creatorUserRecordID
@@ -403,6 +408,75 @@ static NSSet<Class> *FCLFieldClasses(void)
 - (NSString *)description
 {
   return [NSString stringWithFormat:@"<%@ %@>", NSStringFromClass([self class]), _recordID.recordName];
+}
+
+@end
+
+#pragma mark -
+
+@implementation FCLAsset {
+  // The file is the library's own, made of what the service sent: it
+  // goes when the asset does.
+  BOOL _ownsFile;
+}
+
+- (instancetype)initWithFileURL:(NSURL *)fileURL
+{
+  self = [super init];
+  if (!self) return nil;
+  _fileURL = [fileURL copy];
+  return self;
+}
+
++ (BOOL)supportsSecureCoding
+{
+  return YES;
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder
+{
+  self = [super init];
+  if (!self) return nil;
+  // (As text: gnustep-base's NSURL does not archive securely.)
+  NSString *address = [coder decodeObjectOfClass:[NSString class] forKey:@"fileURL"];
+  _fileURL = address.length ? [NSURL URLWithString:address] : nil;
+  return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder
+{
+  if (_fileURL) [coder encodeObject:_fileURL.absoluteString forKey:@"fileURL"];
+}
+
+- (void)dealloc
+{
+  if (_ownsFile && _fileURL) [[NSFileManager defaultManager] removeItemAtURL:_fileURL error:NULL];
+}
+
+- (NSString *)description
+{
+  return [NSString stringWithFormat:@"<%@ %@>", NSStringFromClass([self class]), _fileURL.path];
+}
+
++ (FCLAsset *)fcl_assetOfData:(NSData *)data
+{
+  NSURL *folder = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:@"FreeCloudKit-assets" isDirectory:YES];
+  if (![[NSFileManager defaultManager] createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:NULL]) return nil;
+  NSURL *file = [folder URLByAppendingPathComponent:[NSUUID UUID].UUIDString];
+  if (![data writeToURL:file atomically:NO]) return nil;
+  FCLAsset *asset = [[FCLAsset alloc] initWithFileURL:file];
+  asset->_ownsFile = YES;
+  return asset;
+}
+
+- (NSData *)fcl_data:(NSError **)error
+{
+  NSData *data = _fileURL.isFileURL ? [NSData dataWithContentsOfURL:_fileURL options:NSDataReadingMappedIfSafe error:NULL] : nil;
+  if (!data && error) {
+    *error = [NSError fcl_errorWithCode:FCLErrorAssetFileNotFound
+                                message:[NSString stringWithFormat:@"The asset's file %@ cannot be read.", _fileURL.path ?: @"(none)"]];
+  }
+  return data;
 }
 
 @end

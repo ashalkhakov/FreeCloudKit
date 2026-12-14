@@ -19,7 +19,10 @@
 // vector: one to read. To change the row in the database, fetch it there.
 //
 // A field's value is what the attribute holds: a string, a number, a
-// date, data, an array of those (a collection); never NSNull.
+// date, data, an array of those (a collection); never NSNull. A Binary
+// attribute the app's model keeps outside its store (Allows External
+// Storage) is a file: its field's value is an asset (CKAsset), in both
+// namings (CD_photo_ckAsset as Core Data names it).
 
 #pragma once
 #import <FreeCloudKit/FCLDefines.h>
@@ -56,11 +59,21 @@ FCL_EXPORT NSString * const FCLCoreDataZoneName;         // @"com.apple.coredata
 typedef NSString *FCLRecordTypeName;
 typedef NSString *FCLRecordFieldKey;
 
+// CloudKit's CKRecordKeyValueSetting: fields read and set by name.
+@protocol FCLRecordKeyValueSetting <NSObject>
+- (nullable id)objectForKey:(NSString *)key;
+- (void)setObject:(nullable id)object forKey:(NSString *)key;
+- (nullable id)objectForKeyedSubscript:(NSString *)key;
+- (void)setObject:(nullable id)object forKeyedSubscript:(NSString *)key;
+- (NSArray<NSString *> *)allKeys;
+- (NSArray<NSString *> *)changedKeys;
+@end
+
 // A record archives whole (its fields too); -encodeSystemFieldsWithCoder:
 // archives what the database knows it by and none of its fields, for an
 // app that keeps its own copy of the fields: read back (-initWithCoder:),
 // it is a record of no fields that saves as the one it was.
-@interface FCLRecord : NSObject <NSCopying, NSSecureCoding>
+@interface FCLRecord : NSObject <NSCopying, NSSecureCoding, FCLRecordKeyValueSetting>
 // A record of a name of its own (a UUID), in the default zone.
 - (instancetype)initWithRecordType:(NSString *)recordType;
 // The same, in that zone.
@@ -98,6 +111,28 @@ typedef NSString *FCLRecordFieldKey;
 - (nullable id)objectForKeyedSubscript:(NSString *)key;
 - (void)setObject:(nullable id)object forKeyedSubscript:(NSString *)key;
 - (void)encodeSystemFieldsWithCoder:(NSCoder *)coder;
+// CloudKit's fields encrypted on the device. Here they are the record's
+// fields, the same ones, read and set under the same names: the service
+// has them as it has any field, and nothing is encrypted end to end.
+@property (nonatomic, readonly) id<FCLRecordKeyValueSetting> encryptedValues;
+@end
+
+// CloudKit's CKAsset: a file as a field's value.
+//
+// Saved, the file's contents are sent with the record, in the same
+// request (so a record's assets together are bounded by the largest
+// request the server takes: fcl-serve's MaxBodySize, 64 MiB by default;
+// CKErrorLimitExceeded past it); CKErrorAssetFileNotFound for a file that
+// cannot be read. Read, an asset's file is one the library made in the
+// temporary folder, there while the asset object is: an app that keeps
+// the file copies or moves it before it lets go of the record. An
+// operation's desiredKeys that leave an asset's field out leave its
+// contents at the service.
+@interface FCLAsset : NSObject <NSSecureCoding>
+- (instancetype)initWithFileURL:(NSURL *)fileURL NS_DESIGNATED_INITIALIZER;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
+- (instancetype)init FCL_UNAVAILABLE;
+@property (nonatomic, readonly, copy, nullable) NSURL *fileURL;
 @end
 
 // CloudKit's CKReferenceAction, value for value. What happens to a record

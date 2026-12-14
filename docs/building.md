@@ -79,7 +79,7 @@ installed.
 
 ## Tests
 
-`make check` runs 69 XCTest cases:
+`make check` runs 72 XCTest cases:
 
 - devices syncing with each other through a service running inside the test
   process;
