@@ -520,7 +520,10 @@
   hers = [self cloudOfUser:@"alice" named:@"later"].privateCloudDatabase;
   FCLRecord *large = [[FCLRecord alloc] initWithRecordType:@"Note"];
   large[@"photo"] = [[FCLAsset alloc] initWithFileURL:file];
-  XCTAssertEqual([self save:large in:hers].code, (NSInteger)FCLErrorLimitExceeded);
+  // (Or, where the server hangs up on what is too large before all of it
+  // was sent, that the connection was lost.)
+  NSInteger refusal = [self save:large in:hers].code;
+  XCTAssertTrue(refusal == FCLErrorLimitExceeded || refusal == FCLErrorNetworkFailure, @"%ld", (long)refusal);
   FCLRecord *little = [[FCLRecord alloc] initWithRecordType:@"Note"];
   little[@"title"] = @"Little";
   XCTAssertNil([self save:little in:hers]);

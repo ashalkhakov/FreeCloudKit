@@ -122,7 +122,8 @@ note[@"photo"] = [[CKAsset alloc] initWithFileURL:jpegURL];
 - A file is sent inside the save request. The total size of a record's
   files is limited by the server's `MaxBodySize` (64 MiB by default, which
   allows about 45 MiB of files); a larger save fails with
-  `CKErrorLimitExceeded`.
+  `CKErrorLimitExceeded`, or with `CKErrorNetworkFailure` when the server
+  closes the connection before the upload has finished.
 - A file that cannot be read fails with `CKErrorAssetFileNotFound`.
 - In the Core Data zone the field is named `CD_photo_ckAsset`, as Apple's
   container names it.
