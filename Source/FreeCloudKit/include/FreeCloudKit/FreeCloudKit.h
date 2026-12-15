@@ -21,6 +21,8 @@
 #import <FreeCloudKit/FCLNotification.h>
 #import <FreeCloudKit/FCLNotifications.h>
 #import <FreeCloudKit/FCLPushMessage.h>
+#import <FreeCloudKit/FCLSyncEngine.h>
+#import <FreeCloudKit/FCLSyncEngineEvent.h>
 #import <FreeCloudKit/FCLModel.h>
 #import <FreeCloudKit/FCLPersistentCloudKitContainer.h>
 #import <FreeCloudKit/FCLPersistentCloudKitContainerEventRequest.h>

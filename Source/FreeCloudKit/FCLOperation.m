@@ -5,6 +5,56 @@
 
 const NSUInteger FCLQueryOperationMaximumResults = 0;
 
+@implementation FCLOperationGroup
+
+- (instancetype)init
+{
+  self = [super init];
+  if (!self) return nil;
+  _operationGroupID = [NSUUID UUID].UUIDString;
+  return self;
+}
+
+- (id)copyWithZone:(NSZone *)zone
+{
+  FCLOperationGroup *copy = [[FCLOperationGroup alloc] init];
+  copy->_operationGroupID = _operationGroupID;
+  copy.name = self.name;
+  copy.quantity = self.quantity;
+  copy.expectedSendSize = self.expectedSendSize;
+  copy.expectedReceiveSize = self.expectedReceiveSize;
+  return copy;
+}
+
++ (BOOL)supportsSecureCoding
+{
+  return YES;
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder
+{
+  self = [super init];
+  if (!self) return nil;
+  _operationGroupID = [[coder decodeObjectOfClass:[NSString class] forKey:@"id"] copy];
+  if (![_operationGroupID isKindOfClass:[NSString class]]) return nil;
+  _name = [[coder decodeObjectOfClass:[NSString class] forKey:@"name"] copy];
+  _quantity = (NSUInteger)[coder decodeIntegerForKey:@"quantity"];
+  _expectedSendSize = (FCLOperationGroupTransferSize)[coder decodeIntegerForKey:@"send"];
+  _expectedReceiveSize = (FCLOperationGroupTransferSize)[coder decodeIntegerForKey:@"receive"];
+  return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder
+{
+  [coder encodeObject:_operationGroupID forKey:@"id"];
+  [coder encodeObject:self.name forKey:@"name"];
+  [coder encodeInteger:(NSInteger)self.quantity forKey:@"quantity"];
+  [coder encodeInteger:self.expectedSendSize forKey:@"send"];
+  [coder encodeInteger:self.expectedReceiveSize forKey:@"receive"];
+}
+
+@end
+
 @implementation FCLOperation
 
 - (FCLContainer *)container:(NSError **)error

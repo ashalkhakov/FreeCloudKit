@@ -100,6 +100,22 @@ static FCLErrorCode FCLCodeOfStatus(NSInteger status)
                          userInfo:@{ NSLocalizedDescriptionKey: @"Some of the operation's zones failed.", FCLPartialErrorsByItemIDKey: [errors copy] }];
 }
 
+- (BOOL)fcl_passes
+{
+  if (![self.domain isEqualToString:FCLErrorDomain]) return NO;
+  switch (self.code) {
+    case FCLErrorNotAuthenticated:
+    case FCLErrorAccountTemporarilyUnavailable:
+    case FCLErrorNetworkFailure:
+    case FCLErrorNetworkUnavailable:
+    case FCLErrorRequestRateLimited:
+    case FCLErrorServiceUnavailable:
+    case FCLErrorServerResponseLost:
+    case FCLErrorZoneBusy: return YES;
+    default: return NO;
+  }
+}
+
 - (NSError *)fcl_errorOfItem:(id<NSCopying>)itemID
 {
   NSDictionary *each = self.userInfo[FCLPartialErrorsByItemIDKey];

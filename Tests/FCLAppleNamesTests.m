@@ -63,6 +63,36 @@
 
 @end
 
+// An app's delegate of a sync engine, in CloudKit's names.
+@interface FCLAppleNamesSyncer : NSObject <CKSyncEngineDelegate>
+@property (strong) CKRecord *note;
+@property (strong) CKSyncEngineStateSerialization *state;
+@property NSUInteger saved;
+@property NSUInteger fetched;
+@end
+
+@implementation FCLAppleNamesSyncer
+
+- (void)syncEngine:(CKSyncEngine *)syncEngine handleEvent:(CKSyncEngineEvent *)event
+{
+  switch (event.type) {
+    case CKSyncEngineEventTypeStateUpdate: self.state = event.stateUpdateEvent.stateSerialization; break;
+    case CKSyncEngineEventTypeSentRecordZoneChanges: self.saved += event.sentRecordZoneChangesEvent.savedRecords.count; break;
+    case CKSyncEngineEventTypeFetchedRecordZoneChanges: self.fetched += event.fetchedRecordZoneChangesEvent.modifications.count; break;
+    default: break;
+  }
+}
+
+- (CKSyncEngineRecordZoneChangeBatch *)syncEngine:(CKSyncEngine *)syncEngine nextRecordZoneChangeBatchForContext:(CKSyncEngineSendChangesContext *)context
+{
+  return [[CKSyncEngineRecordZoneChangeBatch alloc] initWithPendingChanges:syncEngine.state.pendingRecordZoneChanges
+                                                            recordProvider:^CKRecord *(CKRecordID *recordID) {
+    return [recordID isEqual:self.note.recordID] ? self.note : nil;
+  }];
+}
+
+@end
+
 @interface FCLAppleNamesTests : FCLTestCase
 @end
 
@@ -364,6 +394,40 @@
   CKQueryNotification *query = (CKQueryNotification *)notification;
   XCTAssertEqual(query.queryNotificationReason, CKQueryNotificationReasonRecordCreated);
   XCTAssertEqualObjects(query.recordID.recordName, @"n1");
+}
+
+// CKSyncEngine, as source written for CloudKit uses it.
+- (void)testASyncEngineIsWrittenAsForCloudKit
+{
+  CKDatabase *database = self.cloud.privateCloudDatabase;
+  FCLAppleNamesSyncer *syncer = [[FCLAppleNamesSyncer alloc] init];
+  CKSyncEngineConfiguration *configuration = [[CKSyncEngineConfiguration alloc] initWithDatabase:database stateSerialization:nil delegate:syncer];
+  configuration.automaticallySync = NO;
+  CKSyncEngine *engine = [[CKSyncEngine alloc] initWithConfiguration:configuration];
+  syncer.note = [[CKRecord alloc] initWithRecordType:@"Note"];
+  syncer.note[@"title"] = @"Milk";
+  [engine.state addPendingRecordZoneChanges:@[ [[CKSyncEnginePendingRecordZoneChange alloc]
+      initWithRecordID:syncer.note.recordID type:CKSyncEnginePendingRecordZoneChangeTypeSaveRecord] ]];
+  __block NSUInteger done = 0;
+  __block NSError *failure = nil;
+  CKSyncEngineSendChangesOptions *options = [[CKSyncEngineSendChangesOptions alloc] initWithScope:nil];
+  options.operationGroup.name = @"notes";
+  options.operationGroup.expectedSendSize = CKOperationGroupTransferSizeKilobytes;
+  [engine sendChangesWithOptions:options completionHandler:^(NSError *error) {
+    failure = error;
+    done++;
+  }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return done == 1; }]);
+  XCTAssertNil(failure);
+  XCTAssertEqual(syncer.saved, (NSUInteger)1);
+  XCTAssertNotNil(syncer.state);
+  [engine fetchChangesWithCompletionHandler:^(NSError *error) {
+    failure = error;
+    done++;
+  }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return done == 2; }]);
+  XCTAssertNil(failure);
+  XCTAssertEqual(syncer.fetched, (NSUInteger)1);
 }
 
 // Sharing, as source written for CloudKit asks for it: here of a service

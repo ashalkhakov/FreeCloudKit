@@ -68,6 +68,10 @@ FreeCloudKit_OBJC_FILES = \
 	Source/FreeCloudKit/FCLPushListener.m \
 	Source/FreeCloudKit/FCLPushMessage.m \
 	Source/FreeCloudKit/gnustep/FCLPushSystem.m \
+	Source/FreeCloudKit/FCLSyncEngineValues.m \
+	Source/FreeCloudKit/FCLSyncEngineState.m \
+	Source/FreeCloudKit/FCLSyncEngineEvent.m \
+	Source/FreeCloudKit/FCLSyncEngine.m \
 	Source/FreeCloudKit/FCLContainer.m \
 	Source/FreeCloudKit/FCLModel.m \
 	Source/FreeCloudKit/FCLStoreMigration.m \
@@ -101,6 +105,8 @@ FreeCloudKit_HEADER_FILES = \
 	FCLNotification.h \
 	FCLNotifications.h \
 	FCLPushMessage.h \
+	FCLSyncEngine.h \
+	FCLSyncEngineEvent.h \
 	FCLModel.h \
 	FCLPersistentCloudKitContainer.h \
 	FCLPersistentCloudKitContainerEventRequest.h \

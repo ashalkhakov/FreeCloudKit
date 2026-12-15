@@ -118,7 +118,6 @@ static const NSUInteger FCLBatchSize = 100;
 @end
 
 @implementation FCLDatabase {
-  __weak FCLContainer *_container;
   NSOperationQueue *_queue;
   FCLRecordSchema *_schema;
   // What the service says of its users' shares (its Sharing()), and whose

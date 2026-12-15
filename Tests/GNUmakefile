@@ -37,6 +37,7 @@ FreeCloudKitTests_OBJC_FILES = \
 	FCLStoreSharingTests.m \
 	FCLZoneTests.m \
 	FCLNotificationTests.m \
+	FCLSyncEngineTests.m \
 	FCLTenantTests.m
 
 # The headers as an app finds them installed: <FreeCloudKit/...>.

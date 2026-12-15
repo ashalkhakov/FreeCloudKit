@@ -26,7 +26,7 @@ whose a row of the private database is.
 | `Source/FreeCloudKit/apple/`, `gnustep/` | what each system does its own way: the arithmetic of push messages' encryption (`FCLPushSystem.h`), by the Security framework and CommonCrypto, or by GnuTLS and Nettle |
 | `Server/` | `fcl-serve`: the application, its settings, a database, its store, the sets' handlers; `FCLServerModel` is what a model needs to be served. `FCLStorage` is where databases are kept, the server's own and a tenant's. The tenants: a tenant (`FCLTenant`), the registry, a tenant as it is served, the handler that routes to it, the admin API, a move. Notifications: a subscription as the server asks it, a database's watch, the hub, a user's board, the senders |
 | `Apps/Admin/` | FreeCloudKitAdmin, the desktop app over the admin API (`FCA…`): macOS and GNUstep, its windows and menus in XIBs |
-| `Tests/` | devices syncing, and a database's records read and saved (`FCLDatabaseTests`), through a service in the process, and through `fcl-serve` on a loopback port (`FCLServerTests`, `FCLZoneTests`, `FCLNotificationTests` and `FCLTenantTests`, on `FCLServerTestCase`, with `Notes.xcdatamodeld`, a model of two versions, and `Places.xcdatamodeld`, whose lists and locations a database can search); `admin-check.sh` drives FreeCloudKitAdmin against a server |
+| `Tests/` | devices syncing, and a database's records read and saved (`FCLDatabaseTests`), through a service in the process, and through `fcl-serve` on a loopback port (`FCLServerTests`, `FCLZoneTests`, `FCLNotificationTests`, `FCLSyncEngineTests` and `FCLTenantTests`, on `FCLServerTestCase`, with `Notes.xcdatamodeld`, a model of two versions, and `Places.xcdatamodeld`, whose lists and locations a database can search); `admin-check.sh` drives FreeCloudKitAdmin against a server |
 
 The classes are named `FCL…` on every platform, and Apple's names are
 `#define`s, so that the library can be linked beside Apple's CloudKit.
@@ -564,13 +564,49 @@ In the admin app:
 - **Makes:** the transport that says which device each request is from.
 
 ### Push listener (`FCLPushListener`)
-- **Knows:** who listens (stores' mirrors, held weakly; whether the app
-  receives notifications); how far the service has told.
+- **Knows:** who listens (stores' mirrors and sync engines, held weakly;
+  whether the app receives notifications); how far the service has told.
 - **Decides:** when to ask: while anyone listens, again at once after an
   answer, later and later after a failure, not at all where there is no
   such function until the account changes.
-- **Does:** tells the mirrors which database changed (all, when it may
+- **Does:** tells them which database changed (all, when it may
   have missed something), and the container of each notification.
+
+### Sync engine (`FCLSyncEngine`, CloudKit's `CKSyncEngine`)
+A coordinator: it has a queue, and what is done on it is one fetch or one
+send after the other.
+- **Knows:** its database, its delegate (weakly), its state; what is due
+  and when; the operation under way.
+- **Decides:** when to sync and when to try again; whether whose state it
+  is still holds (asked of the container before each operation, so that
+  nothing of one user's goes as another's); which failure stops a send.
+- **Does:** runs the change, zone and modify operations, and tells the
+  delegate each event, the state after it.
+- **Collaborates with:** its state, the container (the account, the push
+  listener), the database's operations, `FCLChangesSent`.
+
+### Sync engine's state (`FCLSyncEngineState`, `FCLSyncEngineStateSerialization`)
+- **Knows:** what is pending (`FCLPendingChanges`, one change of each
+  record and zone, in order), the place in the database's changes and in
+  each zone's, the zones not fetched yet, the records sent to a zone
+  never read, whose it all is, the subscription.
+- **Decides:** which change stays after a send (one added again since),
+  what is forgotten when the user is another, whether there is news to
+  keep.
+- **Does:** becomes a serialization and comes from one; tells its owner,
+  the engine, that it changed. From any thread.
+
+### Changes sent (`FCLChangesSent`, private to the engine)
+- **Knows:** what became of each item of one send.
+- **Decides:** which are settled and which go again, and whether more is
+  to be sent now.
+
+### Sync engine's values (`FCLSyncEngineFetchChangesScope`, `FCLSyncEngineSendChangesScope`, the options, contexts, pending changes, events; `FCLSyncEngineRecordZoneChangeBatch`)
+- **A scope decides** whether a zone, a record or a change is in it.
+- **A batch's class makes** one of pending changes (`FCLBatchFilling`): how
+  many, how large, and in which order. A record knows its size and whom it
+  refers to.
+- **An event knows** what happened, and nothing else.
 
 ### Push key and message (`FCLPushKey`, `FCLPushMessage`)
 - **Key knows:** its private and public halves and its secret. **Does:**
@@ -1072,6 +1108,24 @@ On the database's queue (four operations at a time):
 5. The per-record blocks are called in the order the app gave, then the
    completion block.
 
+## How a sync engine syncs
+
+1. Due (made, told of a change, a change added, a minute gone by) or
+   asked: on the engine's queue. First whose the state is: the account the
+   container names is the one it was, or the service is asked who the user
+   is. Another user, or nobody: told, the state forgotten.
+2. **Fetch**: the database's changes since its token, told as zones; they
+   are unfetched from then on. Then each of those in the options' scope,
+   asked of the delegate anew before each: pages of its changes, each told
+   and then its token kept. A token the service does not follow is
+   dropped, and the zone or database read from the start.
+3. **Send**: the pending zones in the scope, in one operation; then batch
+   after batch of the delegate's, until it has none. What is settled is
+   taken out of the state before the delegate is told, so what it adds as
+   it hears stays; so does what was added since the batch was asked for.
+4. The state is told after each event that changed it. What is kept with
+   it is thus never ahead of what the app was told.
+
 ## How a notification goes
 
 1. A request changes rows. The set's handler notes on the request's
@@ -1085,7 +1139,7 @@ On the database's queue (four operations at a time):
 4. The hub puts them on the users' boards. A board answers the requests
    that wait, but for the device the change came from. With push services
    set up, the hub reads the user's devices and has each one's sender send.
-5. On the device the listener tells the mirrors of that database, which
+5. On the device the listener tells that database's mirrors and sync engines, which
    sync, and the container, which posts each notification on the main
    thread. A push service's notification comes to the app by its own way.
 

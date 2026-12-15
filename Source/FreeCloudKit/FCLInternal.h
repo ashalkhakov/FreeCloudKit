@@ -95,6 +95,8 @@ NS_ASSUME_NONNULL_BEGIN
 // It is at the service as another record of the same row is known to be:
 // that one's version, dates and users.
 - (void)fcl_isAtServiceAs:(FCLRecord *)other;
+// About how many bytes it has, the files of its assets among them.
+- (unsigned long long)fcl_size;
 // The names its fields name records by: those of the records it refers
 // to are among them.
 - (NSSet<NSString *> *)fcl_namesReferredTo;
@@ -110,6 +112,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable NSError *)fcl_errorOfItems:(NSDictionary<FCLRecordID *, NSError *> *)errors;
 // The same of an operation's zones.
 + (nullable NSError *)fcl_errorOfZones:(NSDictionary<FCLRecordZoneID *, NSError *> *)errors;
+// Whether what it says passes by itself (no network, a service that is
+// busy or was not heard to the end, nobody signed in): the same, asked
+// again later, may be done.
+@property (nonatomic, readonly) BOOL fcl_passes;
 // One item's own error of an operation's (a record's by its ID, a zone's
 // by its): its own where the operation's says each one's, else the
 // operation's.
@@ -225,6 +231,7 @@ extern NSString * const FCLAccountOfNoOne;
 
 @interface FCLDatabase ()
 - (instancetype)initWithContainer:(FCLContainer *)container scope:(FCLDatabaseScope)scope;
+@property (nonatomic, readonly, weak) FCLContainer *container;
 // Its record types: the service's $metadata, read the first time (on the
 // calling thread), and again when the database is another service's.
 // nil, and why: no service (CKErrorNotAuthenticated; CKErrorBadDatabase

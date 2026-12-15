@@ -181,15 +181,15 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   be fetched as a record.
 - **Next to Apple's CloudKit on macOS**: the classes are named `FCL…`, and
   Apple's names are `#define`s you can leave out, so one app can link both.
-- **Checked**: 113 tests on every push, on Linux (x86_64 and aarch64) and
+- **Checked**: 129 tests on every push, on Linux (x86_64 and aarch64) and
   macOS, including two users syncing through a real `fcl-serve`, the
   server and its tenants kept in PostgreSQL, MySQL and MariaDB servers
   (Linux), and FreeCloudKitAdmin driven against a real server.
 
 ## Limitations
 
-- **Not implemented**: `CKSyncEngine`. There is no system sharing panel
-  (`UICloudSharingController`): the app shows its own.
+- **There is no system sharing panel** (`UICloudSharingController`): the
+  app shows its own.
 - **Apple's push service is not tried end to end.** It is tested against a
   local stand-in, not with a real APNs key and device.
 - **A server tells only of changes it saved itself.** Several `fcl-serve`

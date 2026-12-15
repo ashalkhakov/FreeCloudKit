@@ -353,6 +353,26 @@ static NSArray<NSString *> *FCLNamesReferredToBy(id value)
   return names;
 }
 
+static unsigned long long FCLSizeOf(id value)
+{
+  if ([value isKindOfClass:[NSData class]]) return [value length];
+  if ([value isKindOfClass:[NSString class]]) return [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+  if ([value isKindOfClass:[FCLAsset class]]) {
+    NSString *path = [value fileURL].path;
+    return path ? [[[NSFileManager defaultManager] attributesOfItemAtPath:path error:NULL] fileSize] : 0;
+  }
+  unsigned long long size = 16;
+  if ([value isKindOfClass:[NSArray class]]) for (id each in value) size += FCLSizeOf(each);
+  return size;
+}
+
+- (unsigned long long)fcl_size
+{
+  unsigned long long size = 256;
+  for (NSString *key in [self allKeys]) size += key.length + FCLSizeOf(self[key]);
+  return size;
+}
+
 - (NSSet<NSString *> *)fcl_namesReferredTo
 {
   NSMutableSet<NSString *> *names = [NSMutableSet set];

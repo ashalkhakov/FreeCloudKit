@@ -43,6 +43,7 @@ query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"title" asce
 | `CKRecordZone`, `CKModifyRecordZonesOperation`, `CKFetchRecordZonesOperation`, `saveRecordZone:`, `deleteRecordZoneWithID:`, `fetchAllRecordZonesWithCompletionHandler:`, `fetchRecordZoneWithID:` | Two zones every database has, and in the private database the zones the user creates, see [Zones](#zones) |
 | `CKQuerySubscription`, `CKRecordZoneSubscription`, `CKDatabaseSubscription`, `CKNotificationInfo`, `CKNotification`, `CKModifySubscriptionsOperation`, `CKFetchSubscriptionsOperation` | See [Notifications](notifications.md) |
 | `CKShare`, `CKShareParticipant`, `CKShareMetadata`, `CKRecord` `parent` and `share`, `CKFetchShareMetadataOperation`, `CKAcceptSharesOperation`, `CKFetchShareParticipantsOperation` | See [Sharing](#sharing) |
+| `CKSyncEngine` and its configuration, state, events, options and batches; `CKOperationGroup` | Keeps an app's own store of records in step, see [The sync engine](#the-sync-engine). An operation's group is kept with it and not sent |
 | `CKUserIdentity`, `CKUserIdentityLookupInfo`, `CKDiscoverUserIdentitiesOperation`, `CKDiscoverAllUserIdentitiesOperation` | Users are found by an exact e-mail address or record ID. Nobody can list users: discovering all finds no one |
 
 Completion blocks run on a background queue, as CloudKit's do.
@@ -396,6 +397,81 @@ changes.recordZoneFetchCompletionBlock = ^(CKRecordZoneID *zoneID, CKServerChang
 - A token belongs to one zone of one database (or to the database, for
   `CKFetchDatabaseChangesOperation`). Using it elsewhere fails with
   `CKErrorInvalidArguments`.
+
+## The sync engine
+
+`CKSyncEngine` is for an app that keeps its records itself, in files or in
+a database of its own. (An app that keeps them in Core Data uses
+`NSPersistentCloudKitContainer`.) The engine decides when to sync, keeps
+the change tokens, and tries again what failed. The app's delegate gives it
+the records to send and stores what it fetched:
+
+```objc
+CKSyncEngineConfiguration *configuration =
+    [[CKSyncEngineConfiguration alloc] initWithDatabase:container.privateCloudDatabase
+                                     stateSerialization:savedState   // nil the first time
+                                               delegate:self];
+self.engine = [[CKSyncEngine alloc] initWithConfiguration:configuration];
+
+// A record changed here:
+[self.engine.state addPendingRecordZoneChanges:@[ [[CKSyncEnginePendingRecordZoneChange alloc]
+    initWithRecordID:recordID type:CKSyncEnginePendingRecordZoneChangeTypeSaveRecord] ]];
+
+- (void)syncEngine:(CKSyncEngine *)engine handleEvent:(CKSyncEngineEvent *)event {
+  switch (event.type) {
+    case CKSyncEngineEventTypeStateUpdate: /* save event.stateUpdateEvent.stateSerialization */ break;
+    case CKSyncEngineEventTypeFetchedRecordZoneChanges: /* store the records, remove the deleted ones */ break;
+    case CKSyncEngineEventTypeSentRecordZoneChanges: /* keep the saved records' system fields, settle the failures */ break;
+    default: break;
+  }
+}
+
+- (CKSyncEngineRecordZoneChangeBatch *)syncEngine:(CKSyncEngine *)engine
+              nextRecordZoneChangeBatchForContext:(CKSyncEngineSendChangesContext *)context {
+  NSMutableArray *changes = [NSMutableArray array];
+  for (CKSyncEnginePendingRecordZoneChange *change in engine.state.pendingRecordZoneChanges) {
+    if ([context.options.scope containsPendingRecordZoneChange:change]) [changes addObject:change];
+  }
+  return [[CKSyncEngineRecordZoneChangeBatch alloc] initWithPendingChanges:changes
+                                                            recordProvider:^CKRecord *(CKRecordID *recordID) { ... }];
+}
+```
+
+- **When it syncs**: when it is created, about a second after you add a
+  change, as soon as the server reports a change by another device, and
+  once a minute in any case. With `automaticallySync = NO` it syncs only
+  when you call `fetchChanges…` or `sendChanges…`. Then fetch before you
+  send for the first time.
+- **What fails and is tried again**: no network, a busy server, a sign-in
+  that is refused. Those changes stay pending. Any other failure is
+  reported in the sent event and the change is no longer pending: settle it
+  and add it again. For `CKErrorServerRecordChanged` the error has the
+  server's record.
+- **The account**: the first sync reports a sign-in. After a sign-out or a
+  switch to another user the engine has dropped its tokens and every
+  pending change, and your app should delete its local copy. A sign-in the
+  server refuses for a while is not a sign-out.
+- **The state** must be saved each time the engine reports it, after the
+  changes reported before it. An app that is stopped at any moment then
+  continues where it was.
+- **Notifications**: an engine that syncs by itself saves a
+  `CKDatabaseSubscription` with `shouldSendContentAvailable`, unless the
+  user has one, so that a push service can wake the app
+  ([Notifications](notifications.md)).
+
+What differs from Apple's:
+
+- The default zone is synced like any other zone. Leave it out with a
+  scope, or ignore its records. A public database can be synced too.
+- A record the engine saved is reported once more by the next fetch, with
+  the same change tag.
+- A batch made from pending changes has at most 100 records (Apple's 250),
+  and a record in it comes after the pending ones it refers to.
+- In a batch with `atomicByZone`, records refused only because of another
+  one (`CKErrorBatchRequestFailed`) stay pending and go without it.
+- When a change token has expired, the engine reads the zone again from the
+  start. Records deleted in the meantime are then not reported.
+- A zone deletion's reason is always `CKSyncEngineZoneDeletionReasonDeleted`.
 
 ## Differences from CloudKit
 
