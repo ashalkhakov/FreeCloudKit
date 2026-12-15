@@ -5,21 +5,43 @@
 
 // Where a store's metadata says its account.
 static NSString * const FCLMetadataAccount = @"FCLAccount";
+static NSString * const FCLMetadataUser = @"FCLUser";
 
 @implementation NSPersistentStore (FCLStoreAccount)
 
+- (NSString *)fcl_textInMetadata:(NSString *)key
+{
+  id text = [self.persistentStoreCoordinator metadataForPersistentStore:self][key];
+  return [text isKindOfClass:[NSString class]] ? text : nil;
+}
+
+- (void)fcl_setText:(NSString *)text inMetadata:(NSString *)key
+{
+  NSPersistentStoreCoordinator *coordinator = self.persistentStoreCoordinator;
+  NSMutableDictionary *metadata = [[coordinator metadataForPersistentStore:self] mutableCopy] ?: [NSMutableDictionary dictionary];
+  metadata[key] = [text copy];
+  [coordinator setMetadata:metadata forPersistentStore:self];
+}
+
 - (NSString *)fcl_account
 {
-  id account = [self.persistentStoreCoordinator metadataForPersistentStore:self][FCLMetadataAccount];
-  return [account isKindOfClass:[NSString class]] ? account : nil;
+  return [self fcl_textInMetadata:FCLMetadataAccount];
 }
 
 - (void)fcl_setAccount:(NSString *)account
 {
-  NSPersistentStoreCoordinator *coordinator = self.persistentStoreCoordinator;
-  NSMutableDictionary *metadata = [[coordinator metadataForPersistentStore:self] mutableCopy] ?: [NSMutableDictionary dictionary];
-  metadata[FCLMetadataAccount] = [account copy];
-  [coordinator setMetadata:metadata forPersistentStore:self];
+  [self fcl_setText:nil inMetadata:FCLMetadataUser];
+  [self fcl_setText:account inMetadata:FCLMetadataAccount];
+}
+
+- (NSString *)fcl_userName
+{
+  return [self fcl_textInMetadata:FCLMetadataUser];
+}
+
+- (void)fcl_setUserName:(NSString *)name
+{
+  [self fcl_setText:name inMetadata:FCLMetadataUser];
 }
 
 - (BOOL)fcl_isOfAnotherAccountThan:(NSString *)account

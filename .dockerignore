@@ -1,0 +1,7 @@
+.git
+build
+.deps
+.deps-build
+**/.DS_Store
+**/obj
+**/*.app

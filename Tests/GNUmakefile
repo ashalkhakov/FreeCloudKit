@@ -30,10 +30,19 @@ FreeCloudKitTests_OBJC_FILES = \
 	FCLPersistentContainerTests.m \
 	FCLAppleNamesTests.m \
 	FCLDatabaseTests.m \
-	FCLServerTests.m
+	FCLServerTestCase.m \
+	FCLServerTests.m \
+	FCLStoresTests.m \
+	FCLSharingTests.m \
+	FCLStoreSharingTests.m \
+	FCLZoneTests.m \
+	FCLNotificationTests.m \
+	FCLSyncEngineTests.m \
+	FCLTenantTests.m
 
 # The headers as an app finds them installed: <FreeCloudKit/...>.
-FreeCloudKitTests_INCLUDE_DIRS = -I../Source/FreeCloudKit/include -I.
+# (and <CoreLocation/CoreLocation.h>, which is FreeCloudKit's here).
+FreeCloudKitTests_INCLUDE_DIRS = -I../Source/FreeCloudKit/include -I../Source/FreeCloudKit/gnustep -I.
 FreeCloudKitTests_LIB_DIRS = -L../obj
 FreeCloudKitTests_OBJC_LIBS += -lFreeCloudKit -lODataSync -lODataService -lHTTPServerKit -lODataIncrementalStore -lOTelKit -lODataKit \
 	-lXCTest -lCoreData
@@ -49,14 +58,16 @@ ADDITIONAL_OBJCFLAGS += -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 \
 XCTEST ?= xctest
 MOMC ?= momc
 
-# The server tests' model, compiled as an app's is (both its versions), and
-# the tool they start.
+# The server tests' models, compiled as an app's are (both versions of
+# each), and the tool they start. Places is found beside Notes.
 FCL_TEST_MODEL = $(CURDIR)/obj/Notes.momd
 FCL_SERVE = $(CURDIR)/../Server/obj/fcl-serve$(EXEEXT)
 
 .PHONY: run-tests test-model
 test-model:
-	mkdir -p obj && rm -rf obj/Notes.momd && $(MOMC) Notes.xcdatamodeld obj/Notes.momd
+	mkdir -p obj && rm -rf obj/Notes.momd obj/Places.momd
+	$(MOMC) Notes.xcdatamodeld obj/Notes.momd
+	$(MOMC) Places.xcdatamodeld obj/Places.momd
 
 run-tests: all $(BUNDLE_NAME).bundle test-model
 	LD_LIBRARY_PATH="$(CURDIR)/../obj$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" \

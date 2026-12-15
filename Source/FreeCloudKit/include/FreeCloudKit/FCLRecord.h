@@ -19,10 +19,23 @@
 // vector: one to read. To change the row in the database, fetch it there.
 //
 // A field's value is what the attribute holds: a string, a number, a
-// date, data, an array of those (a collection); never NSNull.
+// date, data, an array of those (a collection); never NSNull. A Binary
+// attribute the app's model keeps outside its store (Allows External
+// Storage) is a file: its field's value is an asset (CKAsset), in both
+// namings (CD_photo_ckAsset as Core Data names it).
+
+//
+// A Transformable attribute whose userInfo says OData.type =
+// Collection(Edm.String) (or of Int64, Double, Boolean, DateTimeOffset,
+// Binary, GeographyPoint) is a list: its field's value is an NSArray of
+// such values. One that says Edm.GeographyPoint is a place: a CLLocation
+// (FCLLocation.h). A to-many relationship is a list of references to the
+// related records, in the entities' own naming (Core Data's has no field
+// of a to-many: the other side's to-one says it).
 
 #pragma once
 #import <FreeCloudKit/FCLDefines.h>
+#import <FreeCloudKit/FCLLocation.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -30,6 +43,8 @@ FCL_EXPORT NSString * const FCLRecordZoneDefaultName;    // @"_defaultZone"     
 FCL_EXPORT NSString * const FCLCurrentUserDefaultName;   // @"__defaultOwner__"   (CKCurrentUserDefaultName)
 // The zone a container's records are in.
 FCL_EXPORT NSString * const FCLCoreDataZoneName;         // @"com.apple.coredata.cloudkit.zone"
+// What the name of each zone it shares objects in begins with, a UUID after it.
+FCL_EXPORT NSString * const FCLCoreDataShareZonePrefix;  // @"com.apple.coredata.cloudkit.share."
 
 @class FCLRecord, FCLReference;
 
@@ -51,13 +66,30 @@ FCL_EXPORT NSString * const FCLCoreDataZoneName;         // @"com.apple.coredata
 @property (nonatomic, readonly, copy) FCLRecordZoneID *zoneID;
 @end
 
+// CloudKit's CKRecordType and CKRecordFieldKey: the name of a record
+// type, and of a field.
+typedef NSString *FCLRecordTypeName;
+typedef NSString *FCLRecordFieldKey;
+
+// CloudKit's CKRecordKeyValueSetting: fields read and set by name.
+@protocol FCLRecordKeyValueSetting <NSObject>
+- (nullable id)objectForKey:(NSString *)key;
+- (void)setObject:(nullable id)object forKey:(NSString *)key;
+- (nullable id)objectForKeyedSubscript:(NSString *)key;
+- (void)setObject:(nullable id)object forKeyedSubscript:(NSString *)key;
+- (NSArray<NSString *> *)allKeys;
+- (NSArray<NSString *> *)changedKeys;
+@end
+
 // A record archives whole (its fields too); -encodeSystemFieldsWithCoder:
 // archives what the database knows it by and none of its fields, for an
 // app that keeps its own copy of the fields: read back (-initWithCoder:),
 // it is a record of no fields that saves as the one it was.
-@interface FCLRecord : NSObject <NSCopying, NSSecureCoding>
+@interface FCLRecord : NSObject <NSCopying, NSSecureCoding, FCLRecordKeyValueSetting>
 // A record of a name of its own (a UUID), in the default zone.
 - (instancetype)initWithRecordType:(NSString *)recordType;
+// The same, in that zone.
+- (instancetype)initWithRecordType:(NSString *)recordType zoneID:(FCLRecordZoneID *)zoneID;
 - (instancetype)initWithRecordType:(NSString *)recordType recordID:(FCLRecordID *)recordID NS_DESIGNATED_INITIALIZER;
 - (nullable instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
 - (instancetype)init FCL_UNAVAILABLE;
@@ -68,11 +100,31 @@ FCL_EXPORT NSString * const FCLCoreDataZoneName;         // @"com.apple.coredata
 // vector (ODataSync.versions) for one a persistent container answered.
 // nil for a record not saved yet.
 @property (nonatomic, readonly, copy, nullable) NSString *recordChangeTag;
-// When the row was last changed, by the stamp the sync keeps of it
-// (ODataSync.modified). nil for a record not saved yet, or of a type
-// that keeps none. When it was made is not kept: nil.
+// When the row was made and last changed, by the service's clock, and
+// who did: what the service keeps of each row (FCLModel.h; fcl-serve
+// does). nil for a record not saved yet. Of a service that keeps none of
+// it, the modification date is the stamp the sync keeps of the row
+// (ODataSync.modified) and the others are nil.
+//
+// A user's record ID is named as the service names the user (the
+// sign-in's subject), the same for the user's own records as for
+// another's: what -[FCLContainer fetchUserRecordIDWithCompletionHandler:]
+// answers. CloudKit names the user's own __defaultOwner__ here; compare
+// with the fetched ID, which holds with both.
 @property (nonatomic, readonly, copy, nullable) NSDate *modificationDate;
 @property (nonatomic, readonly, copy, nullable) NSDate *creationDate;
+@property (nonatomic, readonly, copy, nullable) FCLRecordID *creatorUserRecordID;
+@property (nonatomic, readonly, copy, nullable) FCLRecordID *lastModifiedUserRecordID;
+// The record this one is under, in a private or a shared database: it is
+// shared when that one is, and so are those under it. In the same zone,
+// and there when this one is saved, or saved with it. nil: none. (A
+// record whose parent is deleted has none from then on.)
+@property (nonatomic, copy, nullable) FCLReference *parent;
+- (void)setParentReferenceFromRecord:(nullable FCLRecord *)parentRecord;
+- (void)setParentReferenceFromRecordID:(nullable FCLRecordID *)parentRecordID;
+// The share it is in: its own (FCLShare.h), or that of the record it is
+// under. nil: it is in none, or its whole zone is shared.
+@property (nonatomic, readonly, copy, nullable) FCLReference *share;
 - (nullable id)objectForKey:(NSString *)key;
 - (void)setObject:(nullable id)object forKey:(NSString *)key;
 - (NSArray<NSString *> *)allKeys;
@@ -81,6 +133,28 @@ FCL_EXPORT NSString * const FCLCoreDataZoneName;         // @"com.apple.coredata
 - (nullable id)objectForKeyedSubscript:(NSString *)key;
 - (void)setObject:(nullable id)object forKeyedSubscript:(NSString *)key;
 - (void)encodeSystemFieldsWithCoder:(NSCoder *)coder;
+// CloudKit's fields encrypted on the device. Here they are the record's
+// fields, the same ones, read and set under the same names: the service
+// has them as it has any field, and nothing is encrypted end to end.
+@property (nonatomic, readonly) id<FCLRecordKeyValueSetting> encryptedValues;
+@end
+
+// CloudKit's CKAsset: a file as a field's value.
+//
+// Saved, the file's contents are sent with the record, in the same
+// request (so a record's assets together are bounded by the largest
+// request the server takes: fcl-serve's MaxBodySize, 64 MiB by default;
+// CKErrorLimitExceeded past it); CKErrorAssetFileNotFound for a file that
+// cannot be read. Read, an asset's file is one the library made in the
+// temporary folder, there while the asset object is: an app that keeps
+// the file copies or moves it before it lets go of the record. An
+// operation's desiredKeys that leave an asset's field out leave its
+// contents at the service.
+@interface FCLAsset : NSObject <NSSecureCoding>
+- (instancetype)initWithFileURL:(NSURL *)fileURL NS_DESIGNATED_INITIALIZER;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
+- (instancetype)init FCL_UNAVAILABLE;
+@property (nonatomic, readonly, copy, nullable) NSURL *fileURL;
 @end
 
 // CloudKit's CKReferenceAction, value for value. What happens to a record

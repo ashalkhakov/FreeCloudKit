@@ -9,6 +9,18 @@
         <attribute name="body" optional="YES" attributeType="String"/>
         <attribute name="pinned" optional="YES" attributeType="Boolean" usesScalarValueType="YES"/>
         <attribute name="tag" optional="YES" attributeType="String"/>
+        <attribute name="photo" optional="YES" attributeType="Binary" allowsExternalBinaryDataStorage="YES"/>
+        <attribute name="thumbnail" optional="YES" attributeType="Binary"/>
+        <attribute name="tags" optional="YES" attributeType="Transformable" valueTransformerName="NSSecureUnarchiveFromData">
+            <userInfo>
+                <entry key="OData.type" value="Collection(Edm.String)"/>
+            </userInfo>
+        </attribute>
+        <attribute name="place" optional="YES" attributeType="Transformable" valueTransformerName="ODataGeographyPointTransformer">
+            <userInfo>
+                <entry key="OData.type" value="Edm.GeographyPoint"/>
+            </userInfo>
+        </attribute>
         <relationship name="folder" optional="YES" maxCount="1" deletionRule="Nullify" destinationEntity="Folder" inverseName="notes" inverseEntity="Folder"/>
     </entity>
 </model>

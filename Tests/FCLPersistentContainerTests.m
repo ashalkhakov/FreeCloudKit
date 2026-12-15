@@ -61,6 +61,63 @@ static NSAttributeDescription *FCLRecordNameOfNotes(NSManagedObjectModel *model)
 
 @end
 
+// The service as a transport that tells a block of each request first.
+@interface FCLTestWatchedTransport : NSObject <ODataTransport>
+- (instancetype)initWithTransport:(id<ODataTransport>)transport before:(void (^)(NSURLRequest *request))before;
+@end
+
+@implementation FCLTestWatchedTransport {
+  id<ODataTransport> _transport;
+  void (^_before)(NSURLRequest *);
+}
+
+- (instancetype)initWithTransport:(id<ODataTransport>)transport before:(void (^)(NSURLRequest *))before
+{
+  self = [super init];
+  if (!self) return nil;
+  _transport = transport;
+  _before = [before copy];
+  return self;
+}
+
+- (void)startExchange:(ODataExchange *)exchange
+{
+  _before(exchange.request);
+  [_transport startExchange:exchange];
+}
+
+@end
+
+// The service, reached or not.
+@interface FCLTestBreakingTransport : NSObject <ODataTransport>
+- (instancetype)initWithTransport:(id<ODataTransport>)transport;
+@property (atomic) BOOL broken;
+@end
+
+@implementation FCLTestBreakingTransport {
+  id<ODataTransport> _transport;
+}
+
+- (instancetype)initWithTransport:(id<ODataTransport>)transport
+{
+  self = [super init];
+  if (!self) return nil;
+  _transport = transport;
+  return self;
+}
+
+- (void)startExchange:(ODataExchange *)exchange
+{
+  if (!self.broken) {
+    [_transport startExchange:exchange];
+    return;
+  }
+  exchange.error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNotConnectedToInternet userInfo:nil];
+  [exchange finish];
+}
+
+@end
+
 @interface FCLPersistentContainerTests : FCLTestCase
 @end
 
@@ -101,6 +158,41 @@ static NSAttributeDescription *FCLRecordNameOfNotes(NSManagedObjectModel *model)
   XCTAssertEqualObjects([notes.firstObject valueForKey:@"body"], @"Body");
   XCTAssertEqualObjects([notes.firstObject valueForKeyPath:@"folder.name"], @"Shopping");
   XCTAssertEqual([[[notes.firstObject valueForKey:@"folder"] valueForKey:@"notes"] count], (NSUInteger)1);
+}
+
+// A store's first sync reads the service whole and takes what it has that
+// the service does not name for deleted there. What the app saves while
+// that read is under way is neither: it stays, and is sent (ODataSync
+// 0.7.15; before it, the note was deleted).
+- (void)testWhatIsSavedWhileAStoreIsFirstReadIsKept
+{
+  __block FCLPersistentCloudKitContainer *device = nil;
+  __block BOOL saved = NO;
+  __weak FCLPersistentContainerTests *weak = self;
+  self.cloud.transport = [[FCLTestWatchedTransport alloc] initWithTransport:self.service before:^(NSURLRequest *request) {
+    // As the device first asks for the notes.
+    if (saved || !device || ![request.HTTPMethod isEqual:@"GET"] || ![request.URL.lastPathComponent hasPrefix:@"Note"]) return;
+    saved = YES;
+    NSManagedObjectContext *context = [device newBackgroundContext];
+    [context performBlockAndWait:^{
+      [weak noteTitled:@"Saved meanwhile" inFolderNamed:nil context:context];
+      [weak save:context];
+    }];
+  }];
+  FCLPersistentCloudKitContainer *other = [self device];
+  [self noteTitled:@"Another device's" inFolderNamed:nil context:other.viewContext];
+  [self save:other.viewContext];
+  [self sync:other];
+
+  self.leavesFirstSyncToTheTest = YES;
+  device = [self device];
+  [self sync:device];
+  XCTAssertTrue(saved, @"the first sync asked for the notes");
+  XCTAssertEqualObjects([self titlesOn:device], (@[ @"Another device's", @"Saved meanwhile" ]));
+  [self sync:device];
+  [self sync:other];
+  XCTAssertEqualObjects([self titlesOn:device], (@[ @"Another device's", @"Saved meanwhile" ]));
+  XCTAssertEqualObjects([self titlesOn:other], (@[ @"Another device's", @"Saved meanwhile" ]), @"and sent");
 }
 
 - (void)testAChangeAndADeletionComeToo
@@ -290,6 +382,32 @@ static NSAttributeDescription *FCLRecordNameOfNotes(NSManagedObjectModel *model)
   XCTAssertEqualObjects([self titlesOn:other], @[ @"From before" ]);
 }
 
+// The public database is everyone's to read, and nobody's to add to who is
+// not signed in.
+- (void)testNobodyChangesPublicRecordsSignedOut
+{
+  NSString *service = [self.cloud serviceRootForDatabaseScope:FCLDatabaseScopePrivate].absoluteString;
+  FCLTestSecrets *secrets = [[FCLTestSecrets alloc] init];
+  [secrets setSecrets:@{ @"kind": @(ODataSignInPassword), @"user": @"alice", @"password": @"secret" } forAccount:service];
+  self.cloud.secrets = secrets;
+  XCTAssertEqualObjects(self.cloud.accountName, @"alice");
+  self.leavesFirstSyncToTheTest = YES;
+  FCLPersistentCloudKitContainerOptions *options = [[FCLPersistentCloudKitContainerOptions alloc] initWithContainerIdentifier:self.containerIdentifier];
+  options.databaseScope = FCLDatabaseScopePublic;
+  FCLPersistentCloudKitContainer *shown = [self deviceWithModel:FCLTestModel() storeURL:[self temporaryURLNamed:@"public.sqlite"] options:options];
+  FCLPersistentCloudKitContainer *own = [self device];
+  NSManagedObject *note = [self noteTitled:@"Milk" inFolderNamed:nil context:shown.viewContext];
+  [self save:shown.viewContext];
+  NSPersistentStore *store = shown.persistentStoreCoordinator.persistentStores.firstObject;
+  XCTAssertTrue([shown canModifyManagedObjectsInStore:store]);
+  XCTAssertTrue([shown canUpdateRecordForManagedObjectWithID:note.objectID]);
+  [self.cloud signOut];
+  XCTAssertFalse([shown canModifyManagedObjectsInStore:store]);
+  XCTAssertFalse([shown canUpdateRecordForManagedObjectWithID:note.objectID]);
+  XCTAssertFalse([shown canDeleteRecordForManagedObjectWithID:note.objectID]);
+  XCTAssertTrue([own canModifyManagedObjectsInStore:own.persistentStoreCoordinator.persistentStores.firstObject], @"the private one, always");
+}
+
 - (void)testAStoreIsEmptiedWhenItsUserSignsOut
 {
   // Signed in with a password, as the secrets kept say.
@@ -354,6 +472,79 @@ static NSAttributeDescription *FCLRecordNameOfNotes(NSManagedObjectModel *model)
   [self sync:one];
   XCTAssertEqual([told endedOfType:FCLPersistentCloudKitContainerEventTypeImport].count, (NSUInteger)1);
   XCTAssertEqual([told endedOfType:FCLPersistentCloudKitContainerEventTypeExport].count, (NSUInteger)0);
+}
+
+// What a request for events answers, asked through a context of the device's.
+- (id)eventsOn:(FCLPersistentCloudKitContainer *)device asked:(FCLPersistentCloudKitContainerEventRequest *)request
+{
+  NSManagedObjectContext *context = [device newBackgroundContext];
+  __block id result = nil;
+  [context performBlockAndWait:^{
+    NSError *error = nil;
+    FCLPersistentCloudKitContainerEventResult *answer = (FCLPersistentCloudKitContainerEventResult *)[context executeRequest:request error:&error];
+    XCTAssertTrue([answer isKindOfClass:[FCLPersistentCloudKitContainerEventResult class]], @"%@", error);
+    XCTAssertEqual(answer.resultType, request.resultType);
+    result = answer.result;
+  }];
+  return result;
+}
+
+- (void)testPastEventsAreAskedFor
+{
+  NSURL *storeURL = [self temporaryURLNamed:@"events.sqlite"];
+  NSArray<FCLPersistentCloudKitContainerEvent *> *before = nil;
+  FCLTestBreakingTransport *network = [[FCLTestBreakingTransport alloc] initWithTransport:self.service];
+  self.cloud.transport = network;
+  @autoreleasepool {
+    FCLPersistentCloudKitContainer *first = [self deviceWithStoreURL:storeURL identifier:self.containerIdentifier];
+    FCLTestEvents *told = [[FCLTestEvents alloc] initWithContainer:first];
+    [self noteTitled:@"Milk" inFolderNamed:nil context:first.viewContext];
+    [self save:first.viewContext];
+    [self sync:first];
+    network.broken = YES;
+    XCTAssertFalse([first syncAndWait:NULL]);
+    network.broken = NO;
+    before = [self eventsOn:first asked:[FCLPersistentCloudKitContainerEventRequest fetchEventsAfterEvent:nil]];
+    XCTAssertEqual(before.firstObject.type, FCLPersistentCloudKitContainerEventTypeSetup);
+    // Those told while it was listened are the last of them.
+    NSArray *ended = [told.events filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"endDate != nil"]];
+    XCTAssertGreaterThan(before.count, ended.count);
+    XCTAssertEqualObjects([[before subarrayWithRange:NSMakeRange(before.count - ended.count, ended.count)] valueForKey:@"identifier"],
+                          [ended valueForKey:@"identifier"]);
+    [self forget:first];
+  }
+
+  // Kept with the store, for the app's next run.
+  self.leavesFirstSyncToTheTest = YES;
+  FCLPersistentCloudKitContainer *again = [self deviceWithStoreURL:storeURL identifier:self.containerIdentifier];
+  NSArray<FCLPersistentCloudKitContainerEvent *> *events = [self eventsOn:again asked:[FCLPersistentCloudKitContainerEventRequest fetchEventsAfterEvent:nil]];
+  XCTAssertGreaterThanOrEqual(events.count, before.count);
+  events = [events subarrayWithRange:NSMakeRange(0, MIN(before.count, events.count))];
+  for (NSString *key in @[ @"identifier", @"type", @"storeIdentifier", @"startDate", @"endDate", @"succeeded" ]) {
+    XCTAssertEqualObjects([events valueForKey:key], [before valueForKey:key], @"%@", key);
+  }
+
+  // Those that failed, the last one; and why.
+  NSFetchRequest *fetch = [FCLPersistentCloudKitContainerEventRequest fetchRequestForEvents];
+  fetch.predicate = [NSPredicate predicateWithFormat:@"succeeded == NO AND endDate != nil AND startDate <= %@", before.lastObject.startDate];
+  fetch.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"startDate" ascending:NO] ];
+  fetch.fetchLimit = 1;
+  NSArray<FCLPersistentCloudKitContainerEvent *> *failed =
+      [self eventsOn:again asked:[FCLPersistentCloudKitContainerEventRequest fetchEventsMatchingFetchRequest:fetch]];
+  XCTAssertEqual(failed.count, (NSUInteger)1);
+  XCTAssertEqualObjects(failed.firstObject.error.domain, before.lastObject.error.domain);
+  XCTAssertEqual(failed.firstObject.error.code, before.lastObject.error.code);
+  XCTAssertTrue(failed.firstObject.error.localizedDescription.length > 0);
+
+  // Counted; after one; and of a store that is none of the container's.
+  FCLPersistentCloudKitContainerEventRequest *request = [FCLPersistentCloudKitContainerEventRequest fetchEventsMatchingFetchRequest:fetch];
+  request.resultType = FCLPersistentCloudKitContainerEventResultTypeCountEvents;
+  XCTAssertEqualObjects([self eventsOn:again asked:request], @[ @1 ]);
+  request = [FCLPersistentCloudKitContainerEventRequest fetchEventsAfterEvent:before[0]];
+  XCTAssertFalse([[[self eventsOn:again asked:request] valueForKey:@"identifier"] containsObject:before[0].identifier]);
+  request = [FCLPersistentCloudKitContainerEventRequest fetchEventsAfterDate:[NSDate distantPast]];
+  request.affectedStores = self.server.persistentStores;
+  XCTAssertEqualObjects([self eventsOn:again asked:request], @[]);
 }
 
 - (void)testWithNoServiceTheStoreWorksOnTheDeviceAlone
@@ -541,6 +732,47 @@ static NSAttributeDescription *FCLRecordNameOfNotes(NSManagedObjectModel *model)
   XCTAssertEqualObjects([notes.lastObject valueForKey:@"body"], @"Body");
   XCTAssertEqualObjects([notes.lastObject valueForKeyPath:@"folder.name"], @"Shopping");
   [one syncAndWait:NULL];
+}
+
+// One a container made before it kept what the service says of each row.
+- (void)testAMirroredStoreOfBeforeIsBroughtToThisOne
+{
+  NSURL *storeURL = [self temporaryURLNamed:@"earlier.sqlite"];
+  @autoreleasepool {
+    NSManagedObjectModel *model = FCLTestModel();
+    [model fcl_prepareForCloudKitInConfiguration:nil];
+    [ODataSyncEngine addBookkeepingToModel:model configuration:nil];
+    NSPersistentStoreCoordinator *earlier = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+    NSError *error = nil;
+    NSPersistentStore *store = [earlier addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:storeURL
+                                                           options:@{ NSPersistentHistoryTrackingKey: @YES } error:&error];
+    XCTAssertNotNil(store, @"%@", error);
+    ODataSyncEngine *engine = [[ODataSyncEngine alloc] initWithCoordinator:earlier];
+    NSManagedObjectContext *context = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSPrivateQueueConcurrencyType];
+    context.persistentStoreCoordinator = earlier;
+    [context performBlockAndWait:^{
+      [[self noteTitled:@"Milk" inFolderNamed:nil context:context] fcl_nameRecord];
+      [self save:context];
+    }];
+    (void)engine;   // what stamps the save, as a container's does
+    XCTAssertTrue([earlier removePersistentStore:store error:&error], @"%@", error);
+  }
+  FCLPersistentCloudKitContainer *now = [[FCLPersistentCloudKitContainer alloc] initWithName:@"Notes" managedObjectModel:FCLTestModel()];
+  NSPersistentStoreDescription *description = [NSPersistentStoreDescription persistentStoreDescriptionWithURL:storeURL];
+  description.fclCloudKitContainerOptions = [[FCLPersistentCloudKitContainerOptions alloc] initWithContainerIdentifier:self.containerIdentifier];
+  now.persistentStoreDescriptions = @[ description ];
+  now.modelURLs = @[ [self compiledTestModel] ];
+  now.importInterval = 0;
+  now.exportDelay = 3600;
+  __block NSError *failure = nil;
+  [now loadPersistentStoresWithCompletionHandler:^(NSPersistentStoreDescription *loaded, NSError *error) {
+    failure = error;
+  }];
+  XCTAssertNil(failure, @"%@", failure);
+  [self sync:now];
+  XCTAssertEqualObjects([self titlesOn:now], @[ @"Milk" ]);
+  XCTAssertEqualObjects([self titlesOn:[self device]], @[ @"Milk" ], @"what had not been sent is");
+  [now syncAndWait:NULL];
 }
 
 - (void)testAMirroredStoreIsOpenedAgainAsItIs

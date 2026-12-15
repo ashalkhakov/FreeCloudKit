@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #import "FCLInternal.h"
+#import "FCLDevice.h"
+#import "FCLPushListener.h"
 #import <ODataIncrementalStore/ODataClient.h>
 
 NSNotificationName const FCLAccountChangedNotification = @"CKAccountChanged";
@@ -78,6 +80,9 @@ static NSURL *FCLServiceRootOf(id said)
   NSMutableArray *_asking;
   // Its databases, each made when first asked for.
   NSMutableDictionary<NSNumber *, FCLDatabase *> *_databases;
+  FCLDevice *_device;
+  NSOperationQueue *_operations;
+  FCLPushListener *_listener;
 }
 
 #pragma mark CloudKit's
@@ -139,6 +144,18 @@ static NSURL *FCLServiceRootOf(id said)
     [_asking addObject:[completionHandler copy]];
   }
   if (ask) [signIn learn];
+}
+
+- (void)fetchUserRecordIDWithCompletionHandler:(void (^)(FCLRecordID *, NSError *))completionHandler
+{
+  // Who the private database takes the user for; with none, the public one.
+  FCLDatabaseScope scope = [self serviceRootForDatabaseScope:FCLDatabaseScopePrivate] ? FCLDatabaseScopePrivate : FCLDatabaseScopePublic;
+  FCLDatabase *database = [self databaseWithDatabaseScope:scope];
+  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    NSError *error = nil;
+    FCLRecordID *user = [database userRecordID:&error];
+    completionHandler(user, user ? nil : error);
+  });
 }
 
 // Those who asked for the status, answered.
@@ -241,6 +258,39 @@ static NSURL *FCLServiceRootOf(id said)
 {
   @synchronized (self) {
     _transport = transport;
+  }
+}
+
+- (FCLDevice *)device
+{
+  @synchronized (self) {
+    if (!_device) _device = [[FCLDevice alloc] initWithContainer:self];
+    return _device;
+  }
+}
+
+- (NSOperationQueue *)queueOfOperations
+{
+  @synchronized (self) {
+    if (!_operations) {
+      _operations = [[NSOperationQueue alloc] init];
+      _operations.name = @"FreeCloudKit.container";
+      _operations.maxConcurrentOperationCount = 4;
+    }
+    return _operations;
+  }
+}
+
+- (id<ODataTransport>)transportOfRequests
+{
+  return [self.device transportOver:self.transport];
+}
+
+- (FCLPushListener *)listener
+{
+  @synchronized (self) {
+    if (!_listener) _listener = [[FCLPushListener alloc] initWithContainer:self];
+    return _listener;
   }
 }
 
@@ -375,7 +425,7 @@ static NSURL *FCLServiceRootOf(id said)
   ODataConfiguration *configuration = [self configurationForDatabaseScope:scope];
   if (!configuration) return nil;
   ODataClient *client = [[ODataClient alloc] initWithConfiguration:configuration];
-  client.transport = self.transport;
+  client.transport = self.transportOfRequests;
   return client;
 }
 
@@ -397,6 +447,11 @@ static NSURL *FCLServiceRootOf(id said)
 // Told on the main thread, as CloudKit tells it.
 - (void)accountDidChange
 {
+  FCLPushListener *listener;
+  @synchronized (self) {
+    listener = _listener;
+  }
+  [listener accountDidChange];
   if ([NSThread isMainThread]) {
     [[NSNotificationCenter defaultCenter] postNotificationName:FCLAccountChangedNotification object:self];
   } else {

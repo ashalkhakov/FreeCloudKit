@@ -4,11 +4,19 @@ name: Build
 # check, make install; Makefile.apple on macOS) by gnustep-release-actions'
 # workflows, the same as every repository's. Every push builds and tests it
 # and uploads what it installs: on Linux the library, its headers and
-# fcl-serve as an archive for what builds on them (x86_64, aarch64); on
-# macOS the library as an XCFramework. A v* tag (or a run started by hand
-# with one) also releases them, attached to the tag's release (a
-# pre-release when the tag has a '-'). What it builds on is in
-# .github/pins.env.
+# fcl-serve as an archive for what builds on them (x86_64, aarch64), and
+# FreeCloudKitAdmin, the tenants' desktop app, as an AppImage with fcl-serve
+# in it (x86_64; .github/release/appimage.conf); on Windows the same archive
+# and FreeCloudKitAdmin's installer (.github/release/windows.conf); on macOS
+# the library as an XCFramework, iOS's slices in it, and FreeCloudKitAdmin as
+# a zip; and the server in a Docker image (amd64, arm64;
+# Docker/server.Dockerfile), tried with SQLite, PostgreSQL, MySQL and a
+# Keycloak's sign-in. A v* tag (or a run started by hand with one) also
+# releases them, attached to the tag's release (a pre-release when the tag
+# has a '-'), and publishes the image as
+# ghcr.io/<owner>/freecloudkit-server: the Mac app signed, notarized and
+# given its Sparkle appcast, with the secrets of this repository's
+# `production` environment. What it builds on is in .github/pins.env.
 on:
   push:
     branches: ['**']
@@ -36,11 +44,40 @@ jobs:
     with:
       tag: ${{ inputs.tag }}
       library: true
-      # FreeCoreData's SQLite store, which a mirrored store and the server's are
-      extra-packages: libsqlite3-dev
+      # FreeCoreData's stores: SQLite, which a mirrored store and the
+      # server's are, and PostgreSQL and MySQL, which a tenant's can be;
+      # GnuTLS (and Nettle with it), which push messages are encrypted with
+      extra-packages: libsqlite3-dev libpq-dev libmariadb-dev libgnutls28-dev
+      # The servers the tenants' tests keep stores in (POSTGRES_URL,
+      # MYSQL_URL, MARIADB_URL)
+      databases: postgres mysql mariadb
+
+  windows:
+    uses: ashalkhakov/gnustep-release-actions/.github/workflows/windows.yml@v1.10.0
+    with:
+      tag: ${{ inputs.tag }}
+      library: true
+      # The same stores' clients; dlopen, which the server loads them with
+      # (GnuTLS is among the stack's own)
+      extra-packages: sqlite3 postgresql libmariadbclient dlfcn
+      databases: postgres mysql mariadb
+    secrets: inherit
 
   macos:
     uses: ashalkhakov/gnustep-release-actions/.github/workflows/macos.yml@v1.10.0
     with:
       tag: ${{ inputs.tag }}
       library: true
+      apps: FreeCloudKitAdmin=FreeCloudKitAdmin
+    secrets: inherit
+
+  docker:
+    uses: ashalkhakov/gnustep-release-actions/.github/workflows/docker.yml@v1.10.0
+    with:
+      tag: ${{ inputs.tag }}
+      dockerfile: Docker/server.Dockerfile
+      images: =freecloudkit-server
+      description: "fcl-serve, the server FreeCloudKit's apps sync with: CloudKit's databases on a server of your own"
+    permissions:
+      contents: read
+      packages: write

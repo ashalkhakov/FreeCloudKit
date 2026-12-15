@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>FreeCloudKitAdmin</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.ashalkhakov.FreeCloudKitAdmin</string>
+	<key>CFBundleName</key>
+	<string>FreeCloudKitAdmin</string>
+	<key>CFBundleDisplayName</key>
+	<string>FreeCloudKitAdmin</string>
+	<key>CFBundleIconFile</key>
+	<string>FreeCloudKitAdmin</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<!-- Both stamped from the release's tag (gnustep-release-actions'
+	     scripts/stamp-version.sh): there is no Xcode project to fill them. -->
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.developer-tools</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 FreeCloudKit contributors. LGPL-2.1-or-later.</string>
+	<key>NSMainNibFile</key>
+	<string>MainMenu</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<!-- Sparkle (FCAUpdater-Apple.m): the newest release's appcast, and the
+	     key its updates are signed with. -->
+	<key>SUFeedURL</key>
+	<string>https://github.com/ashalkhakov/FreeCloudKit/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>9cBO16YcwJZy7uzpT8tSbD/UnYF9HNTekubfnW8WlUE=</string>
+</dict>
+</plist>

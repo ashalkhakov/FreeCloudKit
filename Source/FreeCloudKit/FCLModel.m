@@ -2,13 +2,37 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #import "FCLInternal.h"
+#import "FCLStoreZones.h"
 #import <objc/runtime.h>
 #import <ODataKit/ODataExpression.h>
 #import <ODataKit/ODataSchema.h>
+#import <ODataKit/ODataValue.h>
+#import <ODataKit/ODataGeographyPoint.h>
 
 NSString * const FCLRecordNameAttribute = @"fclRecordName";
 NSString * const FCLVersionsAttribute = @"fclVersions";
 NSString * const FCLModifiedAttribute = @"fclModified";
+NSString * const FCLCreationDateAttribute = @"fclCreationDate";
+NSString * const FCLModificationDateAttribute = @"fclModificationDate";
+NSString * const FCLCreatorAttribute = @"fclCreator";
+NSString * const FCLModifierAttribute = @"fclModifier";
+NSString * const FCLZoneAttribute = @"fclZone";
+NSString * const FCLOwnerAttribute = @"fclOwner";
+NSString * const FCLShareAttribute = @"fclShare";
+NSString * const FCLZoneEntityName = @"FCLRecordZone";
+NSString * const FCLZoneNameAttribute = @"name";
+NSString * const FCLZoneHeader = @"FCL-Zone";
+NSString * const FCLZonesOfCoreData = @"com.apple.coredata.cloudkit.*";
+NSString * const FCLNewRowZoneHeader = @"FCL-New-Row-Zone";
+NSString * const FCLNewRowZoneOwnerHeader = @"FCL-New-Row-Zone-Owner";
+NSString * const FCLZoneOwnerHeader = @"FCL-Zone-Owner";
+NSString * const FCLParentTypeAttribute = @"fclParentType";
+NSString * const FCLParentNameAttribute = @"fclParentName";
+NSString * const FCLSubscriptionEntityName = @"FCLSubscription";
+NSString * const FCLPushDeviceEntityName = @"FCLPushDevice";
+NSString * const FCLShareEntityName = @"FCLShare";
+NSString * const FCLDeviceHeader = @"FCL-Device";
+NSString * const FCLAssetAnnotation = @"FreeCloudKit.Asset";
 
 // An optional String attribute of that name, to add to an entity.
 static NSAttributeDescription *FCLStringAttribute(NSString *name)
@@ -19,6 +43,17 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
   attribute.optional = YES;
   return attribute;
 }
+
+// What a service says of each row that a device keeps too.
+static NSArray<NSString *> *FCLRowFacts(void)
+{
+  return @[ FCLCreationDateAttribute, FCLModificationDateAttribute, FCLCreatorAttribute, FCLModifierAttribute, FCLZoneAttribute, FCLOwnerAttribute ];
+}
+
+@interface NSAttributeDescription (FCLAssets)
+// Annotated as holding a file.
+- (void)fcl_noteHoldsAsset;
+@end
 
 @implementation NSManagedObjectModel (FCLModel)
 
@@ -58,6 +93,35 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
     if (!userInfo[ODataSyncConflictsKey]) userInfo[ODataSyncConflictsKey] = @"lastwriter";
     entity.properties = properties;
     entity.userInfo = userInfo;
+  }
+  // What is kept outside the store is a file: said so to whoever reads
+  // the service's $metadata.
+  for (NSEntityDescription *entity in entities) {
+    for (NSAttributeDescription *attribute in entity.attributesByName.allValues) {
+      if (attribute.entity != entity || attribute.attributeType != NSBinaryDataAttributeType) continue;
+      if (!attribute.allowsExternalBinaryDataStorage || attribute.isTransient || [attribute fcl_holdsAsset]) continue;
+      [attribute fcl_noteHoldsAsset];
+    }
+  }
+}
+
+- (void)fcl_keepRowFactsInConfiguration:(NSString *)configuration
+{
+  NSArray<NSEntityDescription *> *entities = configuration.length ? [self entitiesForConfiguration:configuration] : self.entities;
+  for (NSEntityDescription *entity in entities) {
+    NSDictionary *has = entity.attributesByName;
+    if (entity.superentity || !has[FCLRecordNameAttribute]) continue;
+    NSMutableArray<NSPropertyDescription *> *properties = [NSMutableArray arrayWithArray:entity.properties];
+    for (NSString *name in FCLRowFacts()) {
+      if (has[name]) continue;
+      NSAttributeDescription *fact = FCLStringAttribute(name);
+      if ([name isEqualToString:FCLCreationDateAttribute] || [name isEqualToString:FCLModificationDateAttribute]) fact.attributeType = NSDateAttributeType;
+      // The service's to say: brought down, never sent. (The zone a new
+      // object is for is said beside its row: FCLStoreZones.h.)
+      fact.userInfo = @{ ODataUserInfoComputed: @"YES" };
+      [properties addObject:fact];
+    }
+    entity.properties = properties;
   }
 }
 
@@ -138,7 +202,7 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
 {
   NSMutableArray *fields = [NSMutableArray array];
   for (NSString *name in [self.propertiesByName.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
-    [fields addObject:[@"CD_" stringByAppendingString:name]];
+    if (![FCLRowFacts() containsObject:name]) [fields addObject:[@"CD_" stringByAppendingString:name]];
   }
   return fields;
 }
@@ -168,8 +232,17 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
   ODataPropertyMapper *mapper = [[ODataPropertyMapper alloc] init];
   mapper.schema = [ODataSchema schemaWithData:metadata error:error];
   if (!mapper.schema) return nil;
+  // What a service may say of a row, and need not, is none of them.
+  NSManagedObjectModel *asked = [self fcl_editableCopy];
+  for (NSEntityDescription *entity in asked.entities) {
+    NSMutableArray<NSPropertyDescription *> *properties = [NSMutableArray array];
+    for (NSPropertyDescription *property in entity.properties) {
+      if (property.entity == entity && ![FCLRowFacts() containsObject:property.name]) [properties addObject:property];
+    }
+    entity.properties = properties;
+  }
   // The entities a sync exchanges, as ODataSync lists them.
-  return [mapper problemsWithModel:self configuration:ODataSyncPeerConfiguration];
+  return [mapper problemsWithModel:asked configuration:ODataSyncPeerConfiguration];
 }
 
 @end
@@ -190,15 +263,135 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
 
 - (FCLRecordID *)fcl_recordID
 {
-  NSString *name = [self fcl_recordName];
-  if (!name) return nil;
-  FCLRecordZoneID *zone = [[FCLRecordZoneID alloc] initWithZoneName:FCLCoreDataZoneName ownerName:FCLCurrentUserDefaultName];
-  return [[FCLRecordID alloc] initWithRecordName:name zoneID:zone];
+  return [self fcl_recordIDInScope:FCLDatabaseScopePrivate];
 }
 
 - (FCLRecord *)fcl_record
 {
-  FCLRecordID *recordID = [self fcl_recordID];
+  return [self fcl_recordInScope:FCLDatabaseScopePrivate];
+}
+
+- (NSString *)fcl_creator
+{
+  return [self fcl_rowFact:FCLCreatorAttribute];
+}
+
+@end
+
+@implementation NSAttributeDescription (FCLModel)
+
+// Its annotations, as its userInfo has them: a dictionary, or JSON text
+// of one (a model made of $metadata).
+- (NSDictionary *)fcl_annotations
+{
+  id annotations = self.userInfo[ODataUserInfoAnnotations];
+  if ([annotations isKindOfClass:[NSString class]]) {
+    annotations = [NSJSONSerialization JSONObjectWithData:[annotations dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+  }
+  return [annotations isKindOfClass:[NSDictionary class]] ? annotations : @{};
+}
+
+- (BOOL)fcl_holdsAsset
+{
+  if (self.attributeType != NSBinaryDataAttributeType) return NO;
+  id said = [self fcl_annotations][FCLAssetAnnotation];
+  return [said respondsToSelector:@selector(boolValue)] && [said boolValue];
+}
+
+// The type its userInfo says it is of, as OData names one; nil for an
+// attribute that holds values of its own type.
+- (NSString *)fcl_typeSaid
+{
+  BOOL holdsAny = self.attributeType == NSTransformableAttributeType || [ODataGeographyPoint isKeptInCompositeAttribute:self];
+  id said = holdsAny ? self.userInfo[ODataUserInfoType] : nil;
+  return [said isKindOfClass:[NSString class]] ? said : nil;
+}
+
+- (NSString *)fcl_listElementType
+{
+  NSString *said = [self fcl_typeSaid];
+  if (![said hasPrefix:@"Collection("] || ![said hasSuffix:@")"]) return nil;
+  return [said substringWithRange:NSMakeRange(11, said.length - 12)];
+}
+
+- (BOOL)fcl_holdsLocation
+{
+  return [[self fcl_typeSaid] isEqualToString:@"Edm.GeographyPoint"];
+}
+
+- (id)fcl_fieldValueOfValue:(id)value
+{
+  if (!value || value == [NSNull null]) return nil;
+  if ([self fcl_holdsAsset]) return [value isKindOfClass:[NSData class]] ? [FCLAsset fcl_assetOfData:value] : nil;
+  if ([value isKindOfClass:[ODataGeographyPoint class]]) return [CLLocation fcl_locationOfPoint:value];
+  if ([value isKindOfClass:[NSDictionary class]] && [self fcl_holdsLocation]) {
+    // As a composite attribute keeps it: its coordinates.
+    ODataGeographyPoint *point = [ODataGeographyPoint pointWithCoordinates:value];
+    return point ? [CLLocation fcl_locationOfPoint:point] : nil;
+  }
+  if ([value isKindOfClass:[NSArray class]] && [[self fcl_listElementType] isEqualToString:@"Edm.GeographyPoint"]) {
+    NSMutableArray *places = [NSMutableArray array];
+    for (id each in value) if ([each isKindOfClass:[ODataGeographyPoint class]]) [places addObject:[CLLocation fcl_locationOfPoint:each]];
+    return places;
+  }
+  return value;
+}
+
+- (id)fcl_valueOfFieldValue:(id)value error:(NSError **)error
+{
+  if ([value isKindOfClass:[FCLAsset class]]) return [(FCLAsset *)value fcl_data:error];
+  if ([value isKindOfClass:[CLLocation class]]) {
+    ODataGeographyPoint *point = [(CLLocation *)value fcl_point];
+    return [ODataGeographyPoint isKeptInCompositeAttribute:self] ? (id)point.coordinates : point;
+  }
+  if ([value isKindOfClass:[NSArray class]] && [[self fcl_listElementType] isEqualToString:@"Edm.GeographyPoint"]) {
+    NSMutableArray *points = [NSMutableArray array];
+    for (id each in value) [points addObject:[each isKindOfClass:[CLLocation class]] ? [(CLLocation *)each fcl_point] : each];
+    return points;
+  }
+  return value;
+}
+
+- (void)fcl_noteHoldsAsset
+{
+  NSMutableDictionary *annotations = [[self fcl_annotations] mutableCopy];
+  annotations[FCLAssetAnnotation] = @YES;
+  NSMutableDictionary *userInfo = [NSMutableDictionary dictionaryWithDictionary:self.userInfo ?: @{}];
+  userInfo[ODataUserInfoAnnotations] = annotations;
+  self.userInfo = userInfo;
+}
+
+@end
+
+@implementation NSString (FCLRecordZoneName)
+
+- (BOOL)fcl_isRecordZoneName
+{
+  if (!self.length || self.length > 255 || [self hasPrefix:@"_"] || [self isEqualToString:FCLCoreDataZoneName] || [self isEqualToString:FCLZonesOfCoreData]) return NO;
+  for (NSUInteger i = 0; i < self.length; i++) {
+    unichar c = [self characterAtIndex:i];
+    if (c < 0x21 || c > 0x7e) return NO;
+  }
+  return YES;
+}
+
+- (BOOL)fcl_isCoreDataShareZoneName
+{
+  return [self hasPrefix:FCLCoreDataShareZonePrefix] && self.length > FCLCoreDataShareZonePrefix.length;
+}
+
+- (BOOL)fcl_isCoreDataZoneName
+{
+  return [self isEqualToString:FCLCoreDataZoneName] || self.fcl_isCoreDataShareZoneName;
+}
+
+@end
+
+@implementation NSManagedObject (FCLRecords)
+
+- (FCLRecord *)fcl_recordInScope:(FCLDatabaseScope)scope
+{
+  FCLRecordID *recordID = [self fcl_recordIDInScope:scope];
   if (!recordID) return nil;
   NSEntityDescription *entity = self.entity;
   FCLRecord *record = [[FCLRecord alloc] initWithRecordType:[entity fcl_recordType] recordID:recordID];
@@ -214,15 +407,27 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
   for (NSString *name in entity.attributesByName) {
     NSAttributeDescription *attribute = entity.attributesByName[name];
     if (attribute.isTransient || [name isEqualToString:key] || [name isEqual:versions] || [name isEqual:modified]) continue;
-    record[[@"CD_" stringByAppendingString:name]] = [self valueForKey:name];
+    if ([FCLRowFacts() containsObject:name]) continue;
+    // As a field has it: a file (which Core Data names so at CloudKit), a
+    // place, or what the attribute holds.
+    id value = [attribute fcl_fieldValueOfValue:[self valueForKey:name]];
+    record[[attribute fcl_holdsAsset] ? [NSString stringWithFormat:@"CD_%@_ckAsset", name] : [@"CD_" stringByAppendingString:name]] = value;
   }
   for (NSString *name in entity.relationshipsByName) {
     NSRelationshipDescription *relationship = entity.relationshipsByName[name];
     if (relationship.isToMany || relationship.isTransient) continue;
     record[[@"CD_" stringByAppendingString:name]] = [(NSManagedObject *)[self valueForKey:name] fcl_recordName];
   }
+  // What the service said of its row, as a database's record has it.
+  [record fcl_isAtService:nil modified:[self fcl_rowFact:FCLModificationDateAttribute] created:[self fcl_rowFact:FCLCreationDateAttribute]
+                  creator:[self fcl_rowFact:FCLCreatorAttribute] modifier:[self fcl_rowFact:FCLModifierAttribute]];
   if (versions) [record fcl_setRecordChangeTag:[self valueForKey:versions]];
   return record;
+}
+
+- (id)fcl_rowFact:(NSString *)name
+{
+  return self.entity.attributesByName[name] ? [self valueForKey:name] : nil;
 }
 
 @end

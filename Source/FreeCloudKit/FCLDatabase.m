@@ -1,7 +1,10 @@
 // Copyright (C) 2026 FreeCloudKit contributors
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
+#import "FCLPushListener.h"
 #import "FCLRecordSchema.h"
+#import "FCLShareType.h"
+#import "FCLUserIdentity.h"
 
 // How many requests one $batch carries.
 static const NSUInteger FCLBatchSize = 100;
@@ -23,7 +26,19 @@ static const NSUInteger FCLBatchSize = 100;
   self = [super init];
   if (!self) return nil;
   _zoneID = [zoneID copy];
-  _capabilities = FCLRecordZoneCapabilityAtomic;
+  _capabilities = FCLRecordZoneCapabilityAtomic | FCLRecordZoneCapabilityFetchChanges;
+  if (![_zoneID.zoneName isEqualToString:FCLRecordZoneDefaultName] && ![_zoneID.zoneName isEqualToString:FCLCoreDataZoneName]) {
+    _capabilities |= FCLRecordZoneCapabilitySharing | FCLRecordZoneCapabilityZoneWideSharing;
+  }
+  return self;
+}
+
+- (instancetype)initWithZoneID:(FCLRecordZoneID *)zoneID isShared:(BOOL)isShared
+{
+  self = [self initWithZoneID:zoneID];
+  if (!self || !isShared) return self;
+  FCLRecordID *shareID = [[FCLRecordID alloc] initWithRecordName:FCLRecordNameZoneWideShare zoneID:_zoneID];
+  _share = [[FCLReference alloc] initWithRecordID:[shareID fcl_IDOfType:FCLRecordTypeShare] action:FCLReferenceActionNone];
   return self;
 }
 
@@ -103,9 +118,12 @@ static const NSUInteger FCLBatchSize = 100;
 @end
 
 @implementation FCLDatabase {
-  __weak FCLContainer *_container;
   NSOperationQueue *_queue;
   FCLRecordSchema *_schema;
+  // What the service says of its users' shares (its Sharing()), and whose
+  // account that was asked as.
+  NSDictionary *_sharing;
+  NSString *_sharingAccount;
 }
 
 - (instancetype)initWithContainer:(FCLContainer *)container scope:(FCLDatabaseScope)scope
@@ -130,7 +148,9 @@ static const NSUInteger FCLBatchSize = 100;
 
 - (NSError *)errorOfNoService
 {
-  if (_databaseScope == FCLDatabaseScopeShared) return [NSError fcl_errorWithCode:FCLErrorBadDatabase message:@"There is no shared database."];
+  if (_databaseScope == FCLDatabaseScopeShared && [_container serviceRootForDatabaseScope:_databaseScope]) {
+    return [NSError fcl_errorWithCode:FCLErrorBadDatabase message:@"The container's server has no shared database: it is an older one, or its stores were made by one."];
+  }
   return [NSError fcl_errorWithCode:FCLErrorNotAuthenticated message:@"No service is named for the container."];
 }
 
@@ -146,16 +166,81 @@ static const NSUInteger FCLBatchSize = 100;
     if (_schema && [_schema.serviceRoot isEqual:root]) return _schema;
     NSError *failure = nil;
     NSData *metadata = [container metadataForDatabaseScope:_databaseScope error:&failure];
-    FCLRecordSchema *schema = metadata ? [[FCLRecordSchema alloc] initWithMetadata:metadata serviceRoot:root error:&failure] : nil;
+    FCLRecordSchema *schema = metadata ? [[FCLRecordSchema alloc] initWithMetadata:metadata serviceRoot:root scope:_databaseScope error:&failure] : nil;
     if (!schema) {
       // No service where a shared database's would be: there is none.
       if (_databaseScope == FCLDatabaseScopeShared && failure.code == FCLErrorBadContainer) failure = [self errorOfNoService];
       if (error) *error = failure;
       return nil;
     }
+    __weak FCLDatabase *weak = self;
+    schema.userName = ^NSString * { return FCLTextAt([weak sharing], @"User"); };
+    schema.shareURLStart = ^NSString * { return [weak shareURLStart]; };
     _schema = schema;
     return schema;
   }
+}
+
+static NSString *FCLTextAt(NSDictionary *said, NSString *name)
+{
+  id text = said[name];
+  return [text isKindOfClass:[NSString class]] && [text length] ? text : nil;
+}
+
+// What the service says of sharing, asked once for each account.
+- (NSDictionary *)sharing
+{
+  NSString *account = [_container accountForDatabaseScope:_databaseScope] ?: @"";
+  @synchronized (_queue) {
+    if (_sharing && [_sharingAccount isEqualToString:account]) return _sharing;
+  }
+  NSDictionary *said = [self answerOfFunction:@"Sharing()" error:NULL];
+  if (!said) return nil;
+  @synchronized (_queue) {
+    _sharing = said;
+    _sharingAccount = [account copy];
+  }
+  return said;
+}
+
+// The server's, as its settings say; else a scheme of the container's.
+- (NSString *)shareURLStart
+{
+  NSString *said = FCLTextAt([self sharing], @"ShareURL");
+  return said ?: [NSString stringWithFormat:@"cloudkit-%@://share/", _container.containerIdentifier.lowercaseString];
+}
+
+- (NSDictionary *)answerOfFunction:(NSString *)call error:(NSError **)error
+{
+  return [self answerOf:@"GET" to:call body:nil error:error];
+}
+
+- (NSDictionary *)answerOfAction:(NSString *)action body:(NSDictionary *)body error:(NSError **)error
+{
+  return [self answerOf:@"POST" to:action body:body error:error];
+}
+
+- (NSDictionary *)answerOf:(NSString *)method to:(NSString *)path body:(NSDictionary *)body error:(NSError **)error
+{
+  NSURL *root = [_container serviceRootForDatabaseScope:_databaseScope];
+  NSURL *url = root ? [NSURL URLWithString:path relativeToURL:root].absoluteURL : nil;
+  if (!url) {
+    if (error) *error = root ? [NSError fcl_errorOfInvalidArguments:@"The service cannot be asked %@.", path] : [self errorOfNoService];
+    return nil;
+  }
+  NSMutableDictionary *request = [@{ @"method": method, @"url": url.absoluteString } mutableCopy];
+  if (body) {
+    request[@"headers"] = @{ @"content-type": @"application/json", @"accept": @"application/json" };
+    request[@"body"] = body;
+  }
+  FCLAnswer *answer = [self answersTo:@[ request ] together:NO error:error].firstObject;
+  if (!answer) return nil;
+  if (!answer.wasTaken) {
+    if (error) *error = answer.error;
+    return nil;
+  }
+  NSDictionary *said = answer.row ?: @{};
+  return [said[@"value"] isKindOfClass:[NSDictionary class]] ? said[@"value"] : said;
 }
 
 - (NSArray<FCLAnswer *> *)answersTo:(NSArray<NSDictionary *> *)requests together:(BOOL)together error:(NSError **)error
@@ -192,19 +277,56 @@ static const NSUInteger FCLBatchSize = 100;
     }
     NSMutableDictionary<NSString *, ODataBatchPart *> *byID = [NSMutableDictionary dictionary];
     for (ODataBatchPart *part in parts) if (part.contentID) byID[part.contentID] = part;
-    for (NSDictionary *item in items) [answers addObject:[[FCLAnswer alloc] initWithPart:byID[item[@"id"]]]];
+    BOOL changed = NO;
+    for (NSDictionary *item in items) {
+      FCLAnswer *answer = [[FCLAnswer alloc] initWithPart:byID[item[@"id"]]];
+      if (answer.wasTaken && ![item[@"method"] isEqual:@"GET"]) changed = YES;
+      [answers addObject:answer];
+    }
+    if (changed) [_container.listener databaseDidChangeHere:_databaseScope by:nil];
   }
   return answers;
 }
 
-- (NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize error:(NSError **)error
+- (FCLRecordID *)userRecordID:(NSError **)error
+{
+  NSURL *root = [_container serviceRootForDatabaseScope:_databaseScope];
+  if (!root) {
+    if (error) *error = [self errorOfNoService];
+    return nil;
+  }
+  NSURL *url = [NSURL URLWithString:@"CurrentUser()" relativeToURL:root].absoluteURL;
+  FCLAnswer *answer = [self answersTo:@[ @{ @"method": @"GET", @"url": url.absoluteString } ] together:NO error:error].firstObject;
+  if (!answer) return nil;
+  // A service with no such function says nothing of who its users are.
+  if (!answer.wasTaken && answer.status != 404) {
+    if (error) *error = answer.error;
+    return nil;
+  }
+  id subject = answer.wasTaken ? answer.row[@"value"] : nil;
+  return [[FCLRecordID alloc] initWithRecordName:[subject isKindOfClass:[NSString class]] && [subject length] ? subject : FCLCurrentUserDefaultName];
+}
+
+- (NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize zone:(FCLRecordZoneID *)zoneID error:(NSError **)error
+{
+  return [self pageAtURL:url pageSize:pageSize zone:zoneID tracking:NO error:error];
+}
+
+- (NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize zone:(FCLRecordZoneID *)zoneID tracking:(BOOL)tracking error:(NSError **)error
 {
   ODataClient *client = [_container clientForDatabaseScope:_databaseScope];
   if (!client) {
     if (error) *error = [self errorOfNoService];
     return nil;
   }
-  NSDictionary *headers = pageSize ? @{ @"Prefer": [NSString stringWithFormat:@"odata.maxpagesize=%lu", (unsigned long)pageSize] } : nil;
+  NSMutableArray<NSString *> *preferred = [NSMutableArray array];
+  if (tracking) [preferred addObject:@"odata.track-changes"];
+  if (pageSize) [preferred addObject:[NSString stringWithFormat:@"odata.maxpagesize=%lu", (unsigned long)pageSize]];
+  NSMutableDictionary<NSString *, NSString *> *headers = [NSMutableDictionary dictionary];
+  if (preferred.count) headers[@"Prefer"] = [preferred componentsJoinedByString:@", "];
+  FCLRecordSchema *schema = zoneID ? [self schema:error] : nil;
+  if (zoneID && !schema) return nil;
+  [headers addEntriesFromDictionary:[schema headersAboutZone:zoneID] ?: @{}];
   NSError *failure = nil;
   id page = [client JSONAtURL:url headers:headers error:&failure];
   if (![page isKindOfClass:[NSDictionary class]]) {
@@ -212,6 +334,92 @@ static const NSUInteger FCLBatchSize = 100;
     return nil;
   }
   return page;
+}
+
+#pragma mark The zones its user made
+
+// Every row of the type, in a zone or (nil) in any.
+- (NSArray<NSDictionary *> *)rowsOfType:(FCLRecordType *)type zone:(FCLRecordZoneID *)zoneID error:(NSError **)error
+{
+  NSMutableArray<NSDictionary *> *all = [NSMutableArray array];
+  NSURL *url = [type URLOfChangesWithDesiredKeys:nil error:error];
+  if (!url) return nil;
+  while (url) {
+    NSDictionary *page = [self pageAtURL:url pageSize:0 zone:zoneID error:error];
+    if (!page) return nil;
+    id rows = page[@"value"];
+    for (NSDictionary *row in [rows isKindOfClass:[NSArray class]] ? rows : @[]) if ([row isKindOfClass:[NSDictionary class]]) [all addObject:row];
+    id link = page[@"@odata.nextLink"] ?: page[@"@nextLink"];
+    url = [link isKindOfClass:[NSString class]] ? [NSURL URLWithString:link relativeToURL:url].absoluteURL : nil;
+  }
+  return all;
+}
+
+- (NSArray<FCLRecord *> *)recordsOfType:(FCLRecordType *)type error:(NSError **)error
+{
+  return [self recordsOfType:type zone:nil error:error];
+}
+
+- (NSArray *)recordsOfType:(FCLRecordType *)type zone:(FCLRecordZoneID *)zoneID error:(NSError **)error
+{
+  NSArray<NSDictionary *> *rows = [self rowsOfType:type zone:zoneID error:error];
+  if (!rows) return nil;
+  NSMutableArray<FCLRecord *> *records = [NSMutableArray array];
+  for (NSDictionary *row in rows) {
+    FCLRecord *record = [type recordOfRow:row zoneID:zoneID ?: [FCLRecordZone defaultRecordZone].zoneID];
+    if (record) [records addObject:record];
+  }
+  return records;
+}
+
+- (NSArray<FCLShare *> *)sharesInZone:(FCLRecordZoneID *)zoneID error:(NSError **)error
+{
+  FCLRecordSchema *schema = [self schema:error];
+  if (!schema) return nil;
+  FCLRecordType *type = schema.shareType;
+  return type ? [self recordsOfType:type zone:zoneID error:error] : @[];
+}
+
+- (NSDictionary<NSString *, FCLRecord *> *)zonesMade:(NSError **)error
+{
+  FCLRecordSchema *schema = [self schema:error];
+  if (!schema) return nil;
+  FCLRecordType *type = schema.zoneType;
+  NSArray<NSDictionary *> *rows = type ? [self rowsOfType:type zone:nil error:error] : @[];
+  if (!rows) return nil;
+  NSMutableDictionary<NSString *, FCLRecord *> *made = [NSMutableDictionary dictionary];
+  for (NSDictionary *row in rows) {
+    FCLRecord *zone = [type recordOfRow:row zoneID:[FCLRecordZone defaultRecordZone].zoneID];
+    NSString *name = zone[FCLZoneNameAttribute];
+    if (![name isKindOfClass:[NSString class]] || !name.length) continue;
+    FCLRecordZoneID *zoneID = [[FCLRecordZoneID alloc] initWithZoneName:name ownerName:[type ownerOfRow:row] ?: FCLCurrentUserDefaultName];
+    made[[schema keyOfZone:zoneID]] = zone;
+  }
+  return made;
+}
+
+- (NSDictionary<FCLRecordZoneID *, NSError *> *)errorsOfZonesWithIDs:(NSArray<FCLRecordZoneID *> *)zoneIDs error:(NSError **)error
+{
+  FCLRecordSchema *schema = [self schema:error];
+  if (!schema) return nil;
+  NSMutableDictionary<FCLRecordZoneID *, NSError *> *errors = [NSMutableDictionary dictionary];
+  NSDictionary<NSString *, FCLRecord *> *made = nil;
+  for (FCLRecordZoneID *zoneID in zoneIDs) {
+    if (errors[zoneID] || [schema zoneWithID:zoneID]) continue;
+    // Asked once, and only for a zone the user may have made.
+    if (!made && [schema zoneMayBeUsersOwn:zoneID] && !(made = [self zonesMade:error])) return nil;
+    if (!made[[schema keyOfZone:zoneID]]) errors[zoneID] = [NSError fcl_errorOfNoZone:zoneID];
+  }
+  return errors;
+}
+
+- (BOOL)hasZoneWithID:(FCLRecordZoneID *)zoneID error:(NSError **)error
+{
+  NSError *failure = nil;
+  NSDictionary<FCLRecordZoneID *, NSError *> *errors = [self errorsOfZonesWithIDs:@[ zoneID ] error:&failure];
+  if (errors && !errors.count) return YES;
+  if (error) *error = errors[zoneID] ?: failure;
+  return NO;
 }
 
 #pragma mark CloudKit's
@@ -280,29 +488,44 @@ static const NSUInteger FCLBatchSize = 100;
 
 #pragma mark Zones
 
-// Something asked of the service, off the caller's thread.
-- (void)ask:(void (^)(void))block
-{
-  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), block);
-}
-
 - (void)fetchAllRecordZonesWithCompletionHandler:(void (^)(NSArray<FCLRecordZone *> *, NSError *))completionHandler
 {
-  [self ask:^{
-    NSError *error = nil;
-    completionHandler([self schema:&error].zones, error);
-  }];
+  FCLFetchRecordZonesOperation *operation = [FCLFetchRecordZonesOperation fetchAllRecordZonesOperation];
+  NSMutableArray<FCLRecordZone *> *zones = [NSMutableArray array];
+  operation.perRecordZoneCompletionBlock = ^(FCLRecordZoneID *zoneID, FCLRecordZone *zone, NSError *error) {
+    if (zone) [zones addObject:zone];
+  };
+  operation.fetchRecordZonesCompletionBlock = ^(NSDictionary<FCLRecordZoneID *, FCLRecordZone *> *byID, NSError *error) {
+    completionHandler(error ? nil : zones, error);
+  };
+  [self addOperation:operation];
 }
 
 - (void)fetchRecordZoneWithID:(FCLRecordZoneID *)zoneID completionHandler:(void (^)(FCLRecordZone *, NSError *))completionHandler
 {
-  [self ask:^{
-    NSError *error = nil;
-    FCLRecordSchema *schema = [self schema:&error];
-    FCLRecordZone *found = [schema zoneWithID:zoneID];
-    if (schema && !found) error = [NSError fcl_errorOfNoZone:zoneID];
-    completionHandler(found, error);
-  }];
+  FCLFetchRecordZonesOperation *operation = [[FCLFetchRecordZonesOperation alloc] initWithRecordZoneIDs:@[ zoneID ]];
+  operation.fetchRecordZonesCompletionBlock = ^(NSDictionary<FCLRecordZoneID *, FCLRecordZone *> *byID, NSError *error) {
+    completionHandler(byID[zoneID], byID[zoneID] ? nil : [error fcl_errorOfItem:zoneID]);
+  };
+  [self addOperation:operation];
+}
+
+- (void)saveRecordZone:(FCLRecordZone *)zone completionHandler:(void (^)(FCLRecordZone *, NSError *))completionHandler
+{
+  FCLModifyRecordZonesOperation *operation = [[FCLModifyRecordZonesOperation alloc] initWithRecordZonesToSave:@[ zone ] recordZoneIDsToDelete:nil];
+  operation.modifyRecordZonesCompletionBlock = ^(NSArray<FCLRecordZone *> *saved, NSArray<FCLRecordZoneID *> *deleted, NSError *error) {
+    completionHandler(error ? nil : saved.firstObject, [error fcl_errorOfItem:zone.zoneID]);
+  };
+  [self addOperation:operation];
+}
+
+- (void)deleteRecordZoneWithID:(FCLRecordZoneID *)zoneID completionHandler:(void (^)(FCLRecordZoneID *, NSError *))completionHandler
+{
+  FCLModifyRecordZonesOperation *operation = [[FCLModifyRecordZonesOperation alloc] initWithRecordZonesToSave:nil recordZoneIDsToDelete:@[ zoneID ]];
+  operation.modifyRecordZonesCompletionBlock = ^(NSArray<FCLRecordZone *> *saved, NSArray<FCLRecordZoneID *> *deleted, NSError *error) {
+    completionHandler(error ? nil : zoneID, [error fcl_errorOfItem:zoneID]);
+  };
+  [self addOperation:operation];
 }
 
 @end

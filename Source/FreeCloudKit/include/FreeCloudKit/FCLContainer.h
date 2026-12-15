@@ -29,7 +29,7 @@
 #import <ODataKit/ODataTransport.h>
 #import <ODataSync/ODataSignIn.h>
 
-@class FCLContainer, FCLDatabase;
+@class FCLContainer, FCLDatabase, FCLRecordID;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -75,10 +75,16 @@ FCL_EXPORT NSNotificationName const FCLAccountChangedNotification;   // CKAccoun
 // the service the first time (what it wants of who signs in: its
 // $metadata), then known. The handler is called once, on any thread.
 - (void)accountStatusWithCompletionHandler:(void (^)(FCLAccountStatus accountStatus, NSError *_Nullable error))completionHandler;
+// The user's record ID: who the service takes whoever is signed in for,
+// asked of it each time. Its name is what a record's creatorUserRecordID
+// and lastModifiedUserRecordID are named by (FCLRecord.h). Of a service
+// that names no one (it asks for no sign-in), or keeps no such thing:
+// CKCurrentUserDefaultName's. The handler is called once, on any thread.
+- (void)fetchUserRecordIDWithCompletionHandler:(void (^)(FCLRecordID *_Nullable recordID, NSError *_Nullable error))completionHandler;
 // Its databases (FCLDatabase.h): one object for each, however often
 // asked. The private one keeps each signed-in user's records apart, the
-// public one is everyone's the service lets in (docs/server.md); a shared
-// one there is none.
+// public one is everyone's the service lets in (docs/server.md), and the
+// shared one is what other users share with this one (FCLShare.h).
 @property (nonatomic, readonly) FCLDatabase *privateCloudDatabase;
 @property (nonatomic, readonly) FCLDatabase *publicCloudDatabase;
 @property (nonatomic, readonly) FCLDatabase *sharedCloudDatabase;
@@ -87,7 +93,7 @@ FCL_EXPORT NSNotificationName const FCLAccountChangedNotification;   // CKAccoun
 #pragma mark FreeCloudKit's own: where the service is
 
 // The container's service: its private database is at private/ under it,
-// its public one at public/ (docs/server.md). Set: this; else
+// its public one at public/, its shared one at shared/ (docs/server.md). Set: this; else
 // what the user's defaults, then the app's Info.plist, say (above).
 @property (nonatomic, copy, nullable) NSURL *serviceRoot;
 // One database's service root, when it is not where the container's root

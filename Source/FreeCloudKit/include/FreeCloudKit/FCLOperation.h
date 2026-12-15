@@ -18,9 +18,41 @@
 #import <FreeCloudKit/FCLDatabase.h>
 #import <FreeCloudKit/FCLQuery.h>
 
+@class FCLContainer;
+
 NS_ASSUME_NONNULL_BEGIN
 
+// CloudKit's CKOperationGroupTransferSize, value for value.
+typedef NS_ENUM(NSInteger, FCLOperationGroupTransferSize) {
+  FCLOperationGroupTransferSizeUnknown = 0,
+  FCLOperationGroupTransferSizeKilobytes,
+  FCLOperationGroupTransferSizeMegabytes,
+  FCLOperationGroupTransferSizeTensOfMegabytes,
+  FCLOperationGroupTransferSizeHundredsOfMegabytes,
+  FCLOperationGroupTransferSizeGigabytes,
+  FCLOperationGroupTransferSizeTensOfGigabytes,
+  FCLOperationGroupTransferSizeHundredsOfGigabytes,
+};
+
+// CloudKit's CKOperationGroup: what an app calls operations that belong
+// together. Apple's shows it in the CloudKit dashboard; here it is kept
+// with the operation and sent nowhere.
+@interface FCLOperationGroup : NSObject <NSCopying, NSSecureCoding>
+- (instancetype)init NS_DESIGNATED_INITIALIZER;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
+@property (nonatomic, readonly, copy) NSString *operationGroupID;
+@property (copy, nullable) NSString *name;
+@property (assign) NSUInteger quantity;
+@property (assign) FCLOperationGroupTransferSize expectedSendSize;
+@property (assign) FCLOperationGroupTransferSize expectedReceiveSize;
+@end
+
 @interface FCLOperation : NSOperation
+@property (strong, nullable) FCLOperationGroup *group;
+// The container an operation of none of its databases asks
+// (FCLSharing.h): set by -[CKContainer addOperation:], or by the app; with
+// none, the app's default container.
+@property (nonatomic, strong, nullable) FCLContainer *container;
 @end
 
 @interface FCLDatabaseOperation : FCLOperation

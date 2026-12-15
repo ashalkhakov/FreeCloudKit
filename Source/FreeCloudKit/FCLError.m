@@ -47,6 +47,10 @@ static FCLErrorCode FCLCodeOfStatus(NSInteger status)
   id json = body.length ? [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL] : nil;
   id said = [json isKindOfClass:[NSDictionary class]] ? json[@"error"] : nil;
   NSString *message = [said isKindOfClass:[NSDictionary class]] ? said[@"message"] : nil;
+  // Two refusals that are about sharing say so (docs/server.md).
+  id target = [said isKindOfClass:[NSDictionary class]] ? said[@"target"] : nil;
+  if (status == 409 && [target isEqual:FCLShareAttribute]) code = FCLErrorAlreadyShared;
+  if (status == 400 && [target isEqual:@"Participants"]) code = FCLErrorTooManyParticipants;
   if (![message isKindOfClass:[NSString class]] || !message.length) message = [NSString stringWithFormat:@"The service answered %ld.", (long)status];
   return [NSError errorWithDomain:FCLErrorDomain code:code
                          userInfo:@{ NSLocalizedDescriptionKey: message, ODataErrorHTTPStatusKey: @(status) }];
@@ -88,10 +92,34 @@ static FCLErrorCode FCLCodeOfStatus(NSInteger status)
                          userInfo:@{ NSLocalizedDescriptionKey: @"Some of the operation's records failed.", FCLPartialErrorsByItemIDKey: [errors copy] }];
 }
 
-- (NSError *)fcl_errorOfItem:(FCLRecordID *)recordID
++ (NSError *)fcl_errorOfZones:(NSDictionary<FCLRecordZoneID *, NSError *> *)errors
+{
+  if (!errors.count) return nil;
+  return [NSError errorWithDomain:FCLErrorDomain
+                             code:FCLErrorPartialFailure
+                         userInfo:@{ NSLocalizedDescriptionKey: @"Some of the operation's zones failed.", FCLPartialErrorsByItemIDKey: [errors copy] }];
+}
+
+- (BOOL)fcl_passes
+{
+  if (![self.domain isEqualToString:FCLErrorDomain]) return NO;
+  switch (self.code) {
+    case FCLErrorNotAuthenticated:
+    case FCLErrorAccountTemporarilyUnavailable:
+    case FCLErrorNetworkFailure:
+    case FCLErrorNetworkUnavailable:
+    case FCLErrorRequestRateLimited:
+    case FCLErrorServiceUnavailable:
+    case FCLErrorServerResponseLost:
+    case FCLErrorZoneBusy: return YES;
+    default: return NO;
+  }
+}
+
+- (NSError *)fcl_errorOfItem:(id<NSCopying>)itemID
 {
   NSDictionary *each = self.userInfo[FCLPartialErrorsByItemIDKey];
-  return ([each isKindOfClass:[NSDictionary class]] ? each[recordID] : nil) ?: self;
+  return ([each isKindOfClass:[NSDictionary class]] ? each[itemID] : nil) ?: self;
 }
 
 + (NSError *)fcl_errorOfItemRefusedWithOthers
@@ -102,6 +130,21 @@ static FCLErrorCode FCLCodeOfStatus(NSInteger status)
 + (NSError *)fcl_errorOfNoZone:(FCLRecordZoneID *)zoneID
 {
   return [NSError fcl_errorWithCode:FCLErrorZoneNotFound message:[NSString stringWithFormat:@"The database has no zone %@.", zoneID.zoneName]];
+}
+
++ (NSError *)fcl_errorOfExpiredChangeToken
+{
+  return [NSError fcl_errorWithCode:FCLErrorChangeTokenExpired
+                            message:@"The service keeps the changes since this change token no more: read the zone again, with no token."];
+}
+
+- (BOOL)fcl_isOfALinkNotFollowed
+{
+  for (NSError *each = self; [each isKindOfClass:[NSError class]]; each = each.userInfo[NSUnderlyingErrorKey]) {
+    NSNumber *status = each.userInfo[ODataErrorHTTPStatusKey];
+    if ([status isKindOfClass:[NSNumber class]]) return status.integerValue == 410 || status.integerValue == 400;
+  }
+  return NO;
 }
 
 + (NSError *)fcl_errorOfNoRecordType:(NSString *)recordType

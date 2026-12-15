@@ -22,9 +22,29 @@ fcl-serve_OBJC_FILES = \
 	fcl-serve.m \
 	FCLServer.m \
 	FCLServerDatabase.m \
+	FCLServerOperations.m \
 	FCLServerStore.m \
 	FCLServerModel.m \
-	FCLOwnedSetHandler.m
+	FCLServerUser.m \
+	FCLServerShare.m \
+	FCLSharedSetHandler.m \
+	FCLOwnedSetHandler.m \
+	FCLServerSubscription.m \
+	FCLServerNotification.m \
+	FCLPushBoard.m \
+	FCLPushDevice.m \
+	FCLPushWatch.m \
+	FCLPushHub.m \
+	FCLPushSender.m \
+	FCLWebPushSender.m \
+	FCLAPNsSender.m \
+	FCLStorage.m \
+	FCLTenant.m \
+	FCLServerTenant.m \
+	FCLTenantRegistry.m \
+	FCLTenantMove.m \
+	FCLTenantHandler.m \
+	FCLAdminDatabase.m
 
 # The library's headers as an app finds them installed: <FreeCloudKit/...>.
 fcl-serve_INCLUDE_DIRS = -I../Source/FreeCloudKit/include -I.
@@ -33,6 +53,12 @@ fcl-serve_OBJCFLAGS = -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 \
 fcl-serve_LIB_DIRS = -L../obj
 fcl-serve_TOOL_LIBS = -lFreeCloudKit -lODataSync -lODataService -lHTTPServerKit -lODataIncrementalStore -lOTelKit -lODataKit \
 	-lCoreData -ldispatch
+
+# Windows: dlopen (a SQL store's library, FCLServerStore.m) is in a library
+# of its own.
+ifneq ($(filter mingw% windows%,$(GNUSTEP_TARGET_OS)),)
+fcl-serve_TOOL_LIBS += -ldl
+endif
 
 -include GNUmakefile.preamble
 include $(GNUSTEP_MAKEFILES)/tool.make

@@ -12,6 +12,17 @@ static NSAttributeDescription *FCLTestAttribute(NSString *name, NSAttributeType 
   return attribute;
 }
 
+// An attribute that holds what OData calls that type: a list
+// (Collection(Edm.String)), or a place (Edm.GeographyPoint).
+static NSAttributeDescription *FCLTestAttributeOfType(NSString *name, NSString *type)
+{
+  NSAttributeDescription *attribute = FCLTestAttribute(name, NSTransformableAttributeType);
+  attribute.valueTransformerName = [type hasSuffix:@"Edm.GeographyPoint)"] || [type isEqualToString:@"Edm.GeographyPoint"]
+                                       ? @"ODataGeographyPointTransformer" : @"NSSecureUnarchiveFromData";
+  attribute.userInfo = @{ @"OData.type": type };
+  return attribute;
+}
+
 NSManagedObjectModel *FCLTestModel(void)
 {
   NSEntityDescription *folder = [[NSEntityDescription alloc] init];
@@ -42,9 +53,35 @@ NSManagedObjectModel *FCLTestModel(void)
   notes.inverseRelationship = inFolder;
   inFolder.inverseRelationship = notes;
 
-  folder.properties = @[ FCLTestAttribute(@"name", NSStringAttributeType), notes ];
+  // A folder's cover is one note, which may be of that folder: two
+  // records that refer to each other.
+  NSRelationshipDescription *cover = [[NSRelationshipDescription alloc] init];
+  cover.name = @"cover";
+  cover.destinationEntity = note;
+  cover.optional = YES;
+  cover.minCount = 0;
+  cover.maxCount = 1;
+  cover.deleteRule = NSNullifyDeleteRule;
+  NSRelationshipDescription *coverOf = [[NSRelationshipDescription alloc] init];
+  coverOf.name = @"coverOf";
+  coverOf.destinationEntity = folder;
+  coverOf.optional = YES;
+  coverOf.minCount = 0;
+  coverOf.maxCount = 1;
+  coverOf.deleteRule = NSNullifyDeleteRule;
+  cover.inverseRelationship = coverOf;
+  coverOf.inverseRelationship = cover;
+
+  folder.properties = @[ FCLTestAttribute(@"name", NSStringAttributeType), notes, cover ];
+  // A note's photo is a file (kept outside the store), its thumbnail data.
+  NSAttributeDescription *photo = FCLTestAttribute(@"photo", NSBinaryDataAttributeType);
+  photo.allowsExternalBinaryDataStorage = YES;
   note.properties = @[ FCLTestAttribute(@"title", NSStringAttributeType), FCLTestAttribute(@"body", NSStringAttributeType),
-                       FCLTestAttribute(@"pinned", NSBooleanAttributeType), inFolder ];
+                       FCLTestAttribute(@"pinned", NSBooleanAttributeType), photo, FCLTestAttribute(@"thumbnail", NSBinaryDataAttributeType),
+                       // Lists, a place, and a list of places.
+                       FCLTestAttributeOfType(@"tags", @"Collection(Edm.String)"), FCLTestAttributeOfType(@"scores", @"Collection(Edm.Int64)"),
+                       FCLTestAttributeOfType(@"place", @"Edm.GeographyPoint"), FCLTestAttributeOfType(@"stops", @"Collection(Edm.GeographyPoint)"),
+                       inFolder, coverOf ];
   setting.properties = @[ FCLTestAttribute(@"name", NSStringAttributeType), FCLTestAttribute(@"value", NSStringAttributeType) ];
 
   NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
@@ -185,24 +222,28 @@ NSManagedObjectModel *FCLTestModel(void)
 - (FCLPersistentCloudKitContainer *)deviceWithModel:(NSManagedObjectModel *)model storeURL:(NSURL *)url
                                             options:(FCLPersistentCloudKitContainerOptions *)options
 {
-  FCLPersistentCloudKitContainer *device = [[FCLPersistentCloudKitContainer alloc] initWithName:@"Notes" managedObjectModel:model];
   NSPersistentStoreDescription *description = [NSPersistentStoreDescription persistentStoreDescriptionWithURL:url];
   description.fclCloudKitContainerOptions = options;
-  device.persistentStoreDescriptions = @[ description ];
+  return [self deviceWithModel:model descriptions:@[ description ]];
+}
+
+- (FCLPersistentCloudKitContainer *)deviceWithModel:(NSManagedObjectModel *)model descriptions:(NSArray<NSPersistentStoreDescription *> *)descriptions
+{
+  FCLPersistentCloudKitContainer *device = [[FCLPersistentCloudKitContainer alloc] initWithName:@"Notes" managedObjectModel:model];
+  device.persistentStoreDescriptions = descriptions;
   device.importInterval = 0;
   device.exportDelay = 3600;
   __block NSError *failure = nil;
   __block NSUInteger loaded = 0;
   [device loadPersistentStoresWithCompletionHandler:^(NSPersistentStoreDescription *loadedDescription, NSError *error) {
-    failure = error;
+    if (error) failure = error;
     loaded++;
   }];
-  XCTAssertEqual(loaded, (NSUInteger)1);
+  XCTAssertEqual(loaded, descriptions.count);
   XCTAssertNil(failure, @"%@", failure);
-  // The sync a store starts with has ended before the test saves anything:
-  // what is saved while the service is first read whole, ODataSync 0.7.13
-  // can take for gone there (README, Known issues).
-  [device syncAndWait:NULL];
+  // The tests start from a store that has synced once, and so knows whose
+  // it is; one that is about that first sync asks for it itself.
+  if (!_leavesFirstSyncToTheTest) [device syncAndWait:NULL];
   [_devices addObject:device];
   return device;
 }

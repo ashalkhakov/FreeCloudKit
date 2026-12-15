@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=FreeCloudKitAdmin
+GenericName=Server administration
+Comment=The tenants of a FreeCloudKit server: who each is, and where its data is kept
+Exec=AppRun %F
+Icon=freecloudkitadmin
+Terminal=false
+Categories=Development;
