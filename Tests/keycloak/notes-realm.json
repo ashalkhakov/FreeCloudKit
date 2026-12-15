@@ -1,0 +1,41 @@
+{
+  "realm": "notes",
+  "enabled": true,
+  "sslRequired": "none",
+  "groups": [ { "name": "staff" } ],
+  "users": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "username": "anna", "enabled": true, "email": "anna@example.org", "emailVerified": true,
+      "firstName": "Anna", "lastName": "Example", "groups": [ "/staff" ],
+      "credentials": [ { "type": "password", "value": "test", "temporary": false } ]
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "username": "ben", "enabled": true, "email": "ben@example.org", "emailVerified": true,
+      "firstName": "Ben", "lastName": "Example",
+      "credentials": [ { "type": "password", "value": "test", "temporary": false } ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "notes", "enabled": true, "protocol": "openid-connect", "publicClient": true,
+      "standardFlowEnabled": false, "directAccessGrantsEnabled": true,
+      "attributes": { "oauth2.device.authorization.grant.enabled": "true" },
+      "protocolMappers": [
+        {
+          "name": "the server's audience", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+          "config": { "included.client.audience": "notes", "access.token.claim": "true", "id.token.claim": "false" }
+        },
+        {
+          "name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
+          "config": { "claim.name": "groups", "full.path": "false", "access.token.claim": "true", "id.token.claim": "true" }
+        }
+      ]
+    },
+    {
+      "clientId": "another-app", "enabled": true, "protocol": "openid-connect", "publicClient": true,
+      "standardFlowEnabled": false, "directAccessGrantsEnabled": true
+    }
+  ]
+}

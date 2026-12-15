@@ -60,6 +60,79 @@ It serves until SIGINT or SIGTERM, logs to standard error, and exits 0 on a
 clean stop, 1 on settings it cannot use. `GET /health` answers whether it
 is up, `GET /ready` whether both stores and the list of tenants answer.
 
+## In Docker
+
+The image `ghcr.io/ashalkhakov/freecloudkit-server` (amd64, arm64) has
+`fcl-serve` in it, with the PostgreSQL and MySQL stores, and `momc`, the
+model compiler. It has no shell. Each release publishes one under its
+version, `:0.1.0`; `:latest` is the newest that is not a pre-release. To
+build it yourself, from the repository's root:
+`docker build -f Docker/server.Dockerfile -t freecloudkit-server .`
+
+It needs your app's compiled model. Compile it with the image's `momc`:
+
+```sh
+docker run --rm --user "$(id -u)" -v "$PWD":/work --entrypoint /app/momc \
+  ghcr.io/ashalkhakov/freecloudkit-server:<version> /work/Notes.xcdatamodeld /work/Notes.momd
+```
+
+Then run the server, the model mounted at `/model.momd` and the data in a
+volume:
+
+```yaml
+# compose.yaml
+services:
+  notes:
+    image: ghcr.io/ashalkhakov/freecloudkit-server:<version>
+    ports: [ "127.0.0.1:8080:8080" ]      # for the reverse proxy
+    volumes:
+      - ./Notes.momd:/model.momd:ro
+      - notes:/data
+    environment:
+      FCL_SERVICE_ROOT: https://cloud.example.org/notes/
+      FCL_JWT_ISSUER: https://id.example.org/realms/home
+      FCL_JWT_AUDIENCE: notes
+volumes:
+  notes:
+```
+
+Every [setting](#settings) is an environment variable: `FCL_` and its
+name, words apart by `_` (`JWTIssuer` is `FCL_JWT_ISSUER`, `StoreKind`
+`FCL_STORE_KIND`). The image sets `FCL_MODEL`, `FCL_STORE_URL` (`/data`),
+`FCL_PORT` (8080) and `FCL_LOCALHOST` (`NO`). It runs as user 10001: a
+folder mounted at `/data` in place of a volume has to be writable by it.
+
+## Signing in with Keycloak
+
+Any OpenID Connect provider with the device flow will do; these are
+Keycloak's steps. CI runs the image against a Keycloak set up this way
+([Tests/keycloak](../Tests/keycloak/notes-realm.json)).
+
+1. **A client for the app.** In your realm, Clients → Create client: an ID
+   (`notes`), *Client authentication* off, and *OAuth 2.0 Device
+   Authorization Grant* on. It needs no redirect URI: a user signs in by a
+   code entered in any browser. The app is told the ID as its container's
+   `ClientID` ([container.md](container.md#tell-the-app-where-the-server-is)).
+2. **The audience.** Keycloak does not name a client in its own tokens. In
+   the client's *Client scopes* → `notes-dedicated` → Add mapper → By
+   configuration → **Audience**: *Included Client Audience* `notes`, *Add
+   to access token* on. Then set `JWTAudience notes`, and the server
+   refuses tokens made for anything else. With the setting and no mapper it
+   refuses every token (401).
+3. **The server.** `JWTIssuer` is the realm's address,
+   `https://id.example.org/realms/home`. The server and the devices have to
+   reach Keycloak at that same address: the server compares it with the
+   one Keycloak says is its own.
+4. **Groups, for [tenants](#tenants).** Add another mapper to the client:
+   **Group Membership**, *Token Claim Name* `groups`, *Full group path*
+   off (on, a group is `/staff`, and a tenant's `Group` has to say so too),
+   *Add to access token* on.
+5. **[FreeCloudKitAdmin](#freecloudkitadmin).** A second client, `fcl-admin`,
+   as in step 1, with an Audience mapper whose *Included Client Audience*
+   is still `notes`: it is the same server's token. The server's
+   `Administrators` are users by their ID, shown on a user's page in
+   Keycloak, not by name or e-mail address.
+
 ## The model
 
 The app's compiled model needs nothing of syncing in it. The server makes

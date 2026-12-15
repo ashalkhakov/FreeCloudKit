@@ -131,10 +131,14 @@ FCL_CORELOCATION_HEADERS = $(GNUSTEP_HEADERS)/CoreLocation
 
 # fcl-serve and the examples link the library just built (obj/); the
 # tenants' desktop app (Apps/Admin) is over ODataKit's libraries alone.
+# (FCL_SERVER_ONLY=yes: the library and the server, for the server's image:
+# Docker/server.Dockerfile.)
 after-all::
 	$(MAKE) -C Server
+ifneq ($(FCL_SERVER_ONLY),yes)
 	$(MAKE) -C Examples
 	$(MAKE) -C Apps/Admin
+endif
 
 after-install::
 	$(MKDIRS) "$(FCL_CLOUDKIT_HEADERS)"
@@ -142,7 +146,9 @@ after-install::
 	$(MKDIRS) "$(FCL_CORELOCATION_HEADERS)"
 	$(INSTALL_DATA) Source/FreeCloudKit/gnustep/CoreLocation/CoreLocation.h "$(FCL_CORELOCATION_HEADERS)/CoreLocation.h"
 	$(MAKE) -C Server install
+ifneq ($(FCL_SERVER_ONLY),yes)
 	$(MAKE) -C Apps/Admin install
+endif
 
 after-uninstall::
 	rm -f "$(FCL_CLOUDKIT_HEADERS)/CloudKit.h"

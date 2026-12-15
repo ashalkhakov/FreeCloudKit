@@ -163,7 +163,13 @@ produced as artifacts, kept for two weeks:
 | `FreeCloudKitAdmin-<version>-win64.msi` | FreeCloudKitAdmin's installer for Windows, with `fcl-serve` in its runtime (`runtime\Local\Tools`) |
 | `FreeCloudKitAdmin-macOS-<version>.zip` | FreeCloudKitAdmin for macOS (`-unsigned` on a branch's build) |
 
-Pushing a `v*` tag attaches the same files to that tag's GitHub release.
+The server's Docker image ([Docker/server.Dockerfile](../Docker/server.Dockerfile))
+is built for amd64 and arm64 and tried too
+([docker-test.sh](../.github/release/docker-test.sh)), with SQLite,
+PostgreSQL, MySQL, and a Keycloak signing users in.
+
+Pushing a `v*` tag attaches the same files to that tag's GitHub release, and
+publishes the image as `ghcr.io/ashalkhakov/freecloudkit-server:<version>`.
 The version comes from the tag; nothing in the repository is edited by hand
 for a release. A tag's Mac app is signed, notarized and given a Sparkle
 appcast, which needs the signing, notarization and Sparkle secrets in the

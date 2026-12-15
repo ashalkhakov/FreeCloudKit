@@ -265,7 +265,7 @@ flowchart LR
 - [Core Data sync](docs/container.md): setup, the server's address, signing in, account changes, differences from Apple's
 - [The record API](docs/records.md): what is implemented, how records map to the server's data, saving, querying
 - [Notifications](docs/notifications.md): subscriptions, and how they reach a device
-- [The server](docs/server.md): settings, who sees what, tenants and the admin app, model versions, writing your own server
+- [The server](docs/server.md): settings, Docker, signing in with Keycloak, who sees what, tenants and the admin app, model versions, writing your own server
 - [Design](docs/DESIGN.md): the objects and what each is responsible for
 
 ## License
