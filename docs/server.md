@@ -137,7 +137,27 @@ an app reads them as a list and a `CLLocation`
 collection (`Tags/any(t:t eq 'sea')`) or for a distance
 (`geo.distance(Place, geography'SRID=4326;POINT(-122.3 47.6)') lt 5000`)
 is evaluated in the server's memory over the rows the rest of the filter
-leaves, at most 10 000 of them.
+leaves, at most 10 000 of them, unless the model lets the database do it:
+
+<a id="lists-and-locations-a-database-can-search"></a>
+**Lists and locations a database can search.** A server on GNUstep hands
+such a filter to its database (SQLite, PostgreSQL, MySQL or MariaDB), with
+no limit on the rows, when the model says how the value is kept:
+
+- a list: `CDArrayElementType` in the attribute's User Info, beside
+  `OData.type`. It is `String` for `Collection(Edm.String)`, `Integer 64`
+  for `Edm.Int64`, `Double` for `Edm.Double`, `Boolean` for `Edm.Boolean`
+  and `Date` for `Edm.DateTimeOffset`;
+- a location: a composite attribute with the Double elements `latitude`,
+  `longitude` and `altitude` in place of a Transformable one.
+
+You can mark a list of a store that has data: the server rewrites the
+column the next time it starts. The SQLite file can then no longer be read
+by Apple's Core Data, so it cannot be moved to a server on macOS. Changing
+a Transformable location to a composite one does not bring the stored
+locations over: add the composite attribute beside the old one and copy
+them in your app. Sorting by distance in SQLite, and everything on macOS,
+is still done in memory. Apps need no change.
 
 **Record zones.** The private database also keeps the zones each user
 created (`CKModifyRecordZonesOperation`, [records.md](records.md#zones))

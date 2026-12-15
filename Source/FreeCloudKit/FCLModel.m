@@ -275,10 +275,12 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
   return [said respondsToSelector:@selector(boolValue)] && [said boolValue];
 }
 
-// The type its userInfo says it is of, as OData names one.
+// The type its userInfo says it is of, as OData names one; nil for an
+// attribute that holds values of its own type.
 - (NSString *)fcl_typeSaid
 {
-  id said = self.attributeType == NSTransformableAttributeType ? self.userInfo[ODataUserInfoType] : nil;
+  BOOL holdsAny = self.attributeType == NSTransformableAttributeType || [ODataGeographyPoint isKeptInCompositeAttribute:self];
+  id said = holdsAny ? self.userInfo[ODataUserInfoType] : nil;
   return [said isKindOfClass:[NSString class]] ? said : nil;
 }
 
@@ -299,6 +301,11 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
   if (!value || value == [NSNull null]) return nil;
   if ([self fcl_holdsAsset]) return [value isKindOfClass:[NSData class]] ? [FCLAsset fcl_assetOfData:value] : nil;
   if ([value isKindOfClass:[ODataGeographyPoint class]]) return [CLLocation fcl_locationOfPoint:value];
+  if ([value isKindOfClass:[NSDictionary class]] && [self fcl_holdsLocation]) {
+    // As a composite attribute keeps it: its coordinates.
+    ODataGeographyPoint *point = [ODataGeographyPoint pointWithCoordinates:value];
+    return point ? [CLLocation fcl_locationOfPoint:point] : nil;
+  }
   if ([value isKindOfClass:[NSArray class]] && [[self fcl_listElementType] isEqualToString:@"Edm.GeographyPoint"]) {
     NSMutableArray *places = [NSMutableArray array];
     for (id each in value) if ([each isKindOfClass:[ODataGeographyPoint class]]) [places addObject:[CLLocation fcl_locationOfPoint:each]];
@@ -310,7 +317,10 @@ static NSAttributeDescription *FCLStringAttribute(NSString *name)
 - (id)fcl_valueOfFieldValue:(id)value error:(NSError **)error
 {
   if ([value isKindOfClass:[FCLAsset class]]) return [(FCLAsset *)value fcl_data:error];
-  if ([value isKindOfClass:[CLLocation class]]) return [(CLLocation *)value fcl_point];
+  if ([value isKindOfClass:[CLLocation class]]) {
+    ODataGeographyPoint *point = [(CLLocation *)value fcl_point];
+    return [ODataGeographyPoint isKeptInCompositeAttribute:self] ? (id)point.coordinates : point;
+  }
   if ([value isKindOfClass:[NSArray class]] && [[self fcl_listElementType] isEqualToString:@"Edm.GeographyPoint"]) {
     NSMutableArray *points = [NSMutableArray array];
     for (id each in value) [points addObject:[each isKindOfClass:[CLLocation class]] ? [(CLLocation *)each fcl_point] : each];

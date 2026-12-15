@@ -48,6 +48,10 @@ NS_ASSUME_NONNULL_BEGIN
 // The compiled test model: its current version (2), or the first alone.
 - (nullable NSURL *)modelURLOfVersion:(NSUInteger)version;
 - (NSManagedObjectModel *)modelOfVersion:(NSUInteger)version;
+// The other compiled test model, beside it (Places.xcdatamodeld): a place
+// with a list, and a location in a composite attribute, as a database can
+// be asked about them. The first version's list is not marked so.
+- (nullable NSURL *)placesModelURLOfVersion:(NSUInteger)version;
 - (NSURL *)serviceRoot;
 
 // fcl-serve started over the stores' folder with that model, on a loopback
@@ -112,6 +116,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSError *)save:(FCLRecord *)record in:(FCLDatabase *)database;
 - (nullable FCLRecord *)recordWithID:(FCLRecordID *)recordID in:(FCLDatabase *)database;
 - (nullable NSError *)deleteRecordWithID:(FCLRecordID *)recordID in:(FCLDatabase *)database;
+// The records of a query, by an operation; nil, and why.
+- (nullable NSArray<FCLRecord *> *)recordsOf:(FCLQuery *)query in:(FCLDatabase *)database error:(NSError **)error;
 // A note of that title saved in the default zone (no error expected).
 - (FCLRecord *)noteTitled:(NSString *)title savedIn:(FCLDatabase *)database;
 

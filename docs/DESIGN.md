@@ -25,7 +25,7 @@ whose a row of the private database is.
 | `Source/FreeCloudKit/` | the implementation; `FCLInternal.h` is what its files share |
 | `Server/` | `fcl-serve`: the application, its settings, a database, its store, the sets' handlers; `FCLServerModel` is what a model needs to be served. `FCLStorage` is where databases are kept, the server's own and a tenant's. The tenants: a tenant (`FCLTenant`), the registry, a tenant as it is served, the handler that routes to it, the admin API, a move |
 | `Apps/Admin/` | FreeCloudKitAdmin, the desktop app over the admin API (`FCA…`): macOS and GNUstep, its windows and menus in XIBs |
-| `Tests/` | devices syncing, and a database's records read and saved (`FCLDatabaseTests`), through a service in the process, and through `fcl-serve` on a loopback port (`FCLServerTests`, `FCLZoneTests` and `FCLTenantTests`, on `FCLServerTestCase`, with `Notes.xcdatamodeld`, a model of two versions); `admin-check.sh` drives FreeCloudKitAdmin against a server |
+| `Tests/` | devices syncing, and a database's records read and saved (`FCLDatabaseTests`), through a service in the process, and through `fcl-serve` on a loopback port (`FCLServerTests`, `FCLZoneTests` and `FCLTenantTests`, on `FCLServerTestCase`, with `Notes.xcdatamodeld`, a model of two versions, and `Places.xcdatamodeld`, whose lists and locations a database can search); `admin-check.sh` drives FreeCloudKitAdmin against a server |
 
 The classes are named `FCL…` on every platform, and Apple's names are
 `#define`s, so that the library can be linked beside Apple's CloudKit.

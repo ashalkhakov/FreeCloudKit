@@ -58,7 +58,7 @@ is one row.
 | `CKAsset` field (`photo`) | A Binary attribute with Allows External Storage |
 | List field (`tags`) | A Transformable attribute marked as a collection, see [Lists](#lists) |
 | List of `CKReference`s (`notes`) | A to-many relationship, see [Lists](#lists) |
-| `CLLocation` field (`place`) | A Transformable attribute marked as a point, see [Locations](#locations) |
+| `CLLocation` field (`place`) | A Transformable or composite attribute marked as a point, see [Locations](#locations) |
 | `recordChangeTag` | The row's version (its ETag) |
 | `creationDate`, `modificationDate` | When the row was made and last changed, by the server's clock |
 | `creatorUserRecordID`, `lastModifiedUserRecordID` | Who made it and who changed it last. The record name is the user's sign-in subject |
@@ -153,6 +153,10 @@ note[@"tags"] = @[ @"food", @"sea" ];
   fails with `CKErrorInvalidArguments`.
 - An empty list reads back as nil.
 - A synced device has the same list as the attribute's `NSArray`.
+- For a server on GNUstep, also add `CDArrayElementType` to the User Info
+  (`String` for `Edm.String`): its database then answers queries about
+  the list. See
+  [server.md](server.md#lists-and-locations-a-database-can-search).
 
 A **to-many relationship** is a list of `CKReference`s to the related
 records, in the default zone's naming:
@@ -211,6 +215,12 @@ query.sortDescriptors = @[ [[CKLocationSortDescriptor alloc] initWithKey:@"place
 - On a synced device the attribute holds ODataKit's
   `ODataGeographyPoint`; `recordForManagedObjectID:` gives it as a
   `CLLocation`.
+- The attribute can also be a composite one (macOS 14, iOS 17, GNUstep)
+  with the Double elements `latitude`, `longitude` and `altitude`, and
+  the same `OData.type`. Records are the same, a synced device has a
+  dictionary of the coordinates, and a server on GNUstep can search by
+  distance in its database. Without an `altitude` element, saving a
+  location that has an altitude fails.
 
 ## Saving
 
@@ -361,10 +371,12 @@ changes.recordZoneFetchCompletionBlock = ^(CKRecordZoneID *zoneID, CKServerChang
   A change to the list is reported by
   `CKFetchRecordZoneChangesOperation` as a change of the listed records,
   not of the record that has the list.
-- **Queries on a list's contents or on a distance are filtered by the
+- **Queries on a list's contents or on a distance may be filtered by the
   server in memory**, after the rest of the predicate was applied by its
   database. If the rest leaves more than 10 000 records, the query fails
-  with `CKErrorInvalidArguments`: add a condition that narrows it.
+  with `CKErrorInvalidArguments`: add a condition that narrows it. A
+  server on GNUstep has no such limit when the model
+  [says how the values are kept](server.md#lists-and-locations-a-database-can-search).
 - **An asset travels inside the record's request**, not as a separate
   upload, and is read whole into memory on the way. See
   [Assets](#assets) for the size limit.

@@ -126,13 +126,13 @@ $(ADMIN_APP): $(ADMIN_SOURCES) $(wildcard $(ADMIN)/*.h) $(ADMIN_XIBS) $(ADMIN)/I
 	  sips -z $$((s * 2)) $$((s * 2)) $(ADMIN)/FreeCloudKitAdmin.png --out $(BUILD)/FreeCloudKitAdmin.iconset/icon_$${s}x$${s}@2x.png >/dev/null || exit 1; done
 	iconutil -c icns $(BUILD)/FreeCloudKitAdmin.iconset -o $@/Contents/Resources/FreeCloudKitAdmin.icns
 
-# The server tests' model, compiled as an app's is (both its versions),
-# each time: a version's folder has a space in its name, which make cannot
-# depend on.
-.PHONY: $(BUILD)/Notes.momd
-$(BUILD)/Notes.momd:
+# The server tests' models, compiled as an app's are (both versions of
+# each), each time: a version's folder has a space in its name, which make
+# cannot depend on. (Places has a composite attribute: macOS 14's.)
+.PHONY: $(BUILD)/Notes.momd $(BUILD)/Places.momd
+$(BUILD)/Notes.momd $(BUILD)/Places.momd: $(BUILD)/%.momd:
 	@mkdir -p $(BUILD)
-	rm -rf $@ && xcrun momc $(abspath Tests/Notes.xcdatamodeld) $(abspath $@) >/dev/null
+	rm -rf $@ && xcrun momc --macosx-deployment-target 14.0 $(abspath Tests/$*.xcdatamodeld) $(abspath $@) >/dev/null
 
 $(BUILD)/FreeCloudKitTests.xctest: $(TESTS) $(wildcard Tests/*.h) $(FRAMEWORK)
 	@rm -rf $@ && mkdir -p $@/Contents/MacOS
@@ -143,7 +143,7 @@ $(BUILD)/FreeCloudKitTests.xctest: $(TESTS) $(wildcard Tests/*.h) $(FRAMEWORK)
 	  -F$(XCTEST_FRAMEWORKS) -framework XCTest -Wl,-rpath,$(XCTEST_FRAMEWORKS) -Wl,-rpath,$(XCTEST_LIBS) \
 	  -o $@/Contents/MacOS/FreeCloudKitTests || { rm -rf $@; exit 1; }
 
-test: all $(BUILD)/FreeCloudKitTests.xctest $(BUILD)/Notes.momd
+test: all $(BUILD)/FreeCloudKitTests.xctest $(BUILD)/Notes.momd $(BUILD)/Places.momd
 	FREECLOUDKIT_SERVE=$(abspath $(BUILD)/fcl-serve) FREECLOUDKIT_TEST_MODEL=$(abspath $(BUILD)/Notes.momd) \
 	  xcrun xctest $(XCTEST_ARGS) $(BUILD)/FreeCloudKitTests.xctest
 

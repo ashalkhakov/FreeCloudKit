@@ -213,7 +213,13 @@ static NSError *FCLServerStoreError(NSInteger code, NSString *message)
   }
   if (![self migrate:error]) return nil;
   NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
-  if (![coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:_URL options:[FCLServerStore options] error:&failure]) {
+  // A list marked as an array of values since (CDArrayElementType), or no
+  // longer, is no other version of the model: FreeCoreData's store writes
+  // its column again as it opens, when it may migrate.
+  NSMutableDictionary *options = [[FCLServerStore options] mutableCopy];
+  options[NSMigratePersistentStoresAutomaticallyOption] = @YES;
+  options[NSInferMappingModelAutomaticallyOption] = @YES;
+  if (![coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:_URL options:options error:&failure]) {
     if (error) {
       *error = FCLServerStoreError(NSPersistentStoreOpenError,
                                    [NSString stringWithFormat:@"the store at %@ does not open: %@", _URL.path, failure.localizedDescription]);

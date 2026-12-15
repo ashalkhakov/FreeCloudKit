@@ -530,24 +530,6 @@
   [[NSFileManager defaultManager] removeItemAtURL:file error:NULL];
 }
 
-// The records of a query, by an operation.
-- (NSArray<FCLRecord *> *)recordsOf:(FCLQuery *)query in:(FCLDatabase *)database error:(NSError **)error
-{
-  FCLQueryOperation *operation = [[FCLQueryOperation alloc] initWithQuery:query];
-  NSMutableArray<FCLRecord *> *records = [NSMutableArray array];
-  __block NSError *failure = nil;
-  operation.recordMatchedBlock = ^(FCLRecordID *recordID, FCLRecord *record, NSError *recordError) {
-    if (record) [records addObject:record];
-  };
-  operation.queryCompletionBlock = ^(FCLQueryCursor *cursor, NSError *operationError) {
-    failure = operationError;
-  };
-  [database addOperation:operation];
-  [operation waitUntilFinished];
-  if (error) *error = failure;
-  return failure ? nil : records;
-}
-
 // Lists, lists of records and places, over the network: each user's own,
 // a zone's own, and a device's.
 - (void)testListsAndPlacesAreEachUsersOwn

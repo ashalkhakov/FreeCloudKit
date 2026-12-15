@@ -127,6 +127,12 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
   return version == 1 ? [url URLByAppendingPathComponent:@"Notes.mom"] : url;
 }
 
+- (NSURL *)placesModelURLOfVersion:(NSUInteger)version
+{
+  NSURL *url = [[[self modelURLOfVersion:2] URLByDeletingLastPathComponent] URLByAppendingPathComponent:@"Places.momd"];
+  return version == 1 ? [url URLByAppendingPathComponent:@"Places.mom"] : url;
+}
+
 - (NSManagedObjectModel *)modelOfVersion:(NSUInteger)version
 {
   NSError *error = nil;
@@ -434,6 +440,23 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
   }];
   XCTAssertTrue([self waitFor:20 until:^BOOL { return told; }]);
   return failure;
+}
+
+- (NSArray<FCLRecord *> *)recordsOf:(FCLQuery *)query in:(FCLDatabase *)database error:(NSError **)error
+{
+  FCLQueryOperation *operation = [[FCLQueryOperation alloc] initWithQuery:query];
+  NSMutableArray<FCLRecord *> *records = [NSMutableArray array];
+  __block NSError *failure = nil;
+  operation.recordMatchedBlock = ^(FCLRecordID *recordID, FCLRecord *record, NSError *recordError) {
+    if (record) [records addObject:record];
+  };
+  operation.queryCompletionBlock = ^(FCLQueryCursor *cursor, NSError *operationError) {
+    failure = operationError;
+  };
+  [database addOperation:operation];
+  [operation waitUntilFinished];
+  if (error) *error = failure;
+  return failure ? nil : records;
 }
 
 - (FCLRecord *)noteTitled:(NSString *)title savedIn:(FCLDatabase *)database

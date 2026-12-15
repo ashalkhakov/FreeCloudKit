@@ -465,6 +465,116 @@ static NSString * const FCLTestAdministrator = @"root";
   }
 }
 
+// The names of the places a query finds, asked as that user.
+- (NSArray<NSString *> *)namesOf:(FCLQuery *)query in:(FCLDatabase *)database
+{
+  NSError *error = nil;
+  NSArray<FCLRecord *> *found = [self recordsOf:query in:database error:&error];
+  XCTAssertNotNil(found, @"%@", error);
+  NSMutableArray<NSString *> *names = [NSMutableArray array];
+  for (FCLRecord *record in found) [names addObject:record[@"name"] ?: @""];
+  return names;
+}
+
+// Lists and locations kept as a database can be asked about them
+// (CDArrayElementType, a composite attribute): what an app sees is the
+// same wherever they are kept, and a list marked so after the store was
+// made keeps its values.
+- (void)askForListsAndPlacesWithArguments:(NSArray<NSString *> *)arguments named:(NSString *)name
+{
+  NSTask *server = [self startServerWithModelURL:[self placesModelURLOfVersion:1] arguments:arguments];
+  if (!server) return;
+  FCLDatabase *hers = [self cloudOfUser:@"ann"].privateCloudDatabase, *his = [self cloudOfUser:@"art"].privateCloudDatabase;
+  CLLocation *seattle = [[CLLocation alloc] initWithLatitude:47.6062 longitude:-122.3321];
+  CLLocation *paris = [[CLLocation alloc] initWithCoordinate:CLLocationCoordinate2DMake(48.8566, 2.3522) altitude:35.0 horizontalAccuracy:5.0
+                                            verticalAccuracy:3.0 timestamp:[NSDate date]];
+  FCLRecord *market = [[FCLRecord alloc] initWithRecordType:@"Place"], *tower = [[FCLRecord alloc] initWithRecordType:@"Place"];
+  FCLRecord *nowhere = [[FCLRecord alloc] initWithRecordType:@"Place"], *harbour = [[FCLRecord alloc] initWithRecordType:@"Place"];
+  market[@"name"] = @"Market";
+  market[@"tags"] = @[ @"food", @"sea" ];
+  market[@"location"] = seattle;
+  tower[@"name"] = @"Tower";
+  tower[@"tags"] = @[ @"iron" ];
+  tower[@"location"] = paris;
+  nowhere[@"name"] = @"Nowhere";
+  harbour[@"name"] = @"Harbour";
+  harbour[@"tags"] = @[ @"sea" ];
+  harbour[@"location"] = seattle;
+  for (FCLRecord *each in @[ market, tower, nowhere ]) XCTAssertNil([self save:each in:hers], @"%@", name);
+  XCTAssertNil([self save:harbour in:his], @"%@", name);
+
+  // Asked of the store as it was made, then of the same store with the
+  // list marked.
+  for (NSUInteger version = 1; version <= 2; version++) {
+    if (version == 2) {
+      [self stopServer:server];
+      server = [self startServerWithModelURL:[self placesModelURLOfVersion:2] arguments:arguments];
+      if (!server) return;
+      // Records saved now are beside those saved before.
+      FCLRecord *pier = [[FCLRecord alloc] initWithRecordType:@"Place"];
+      pier[@"name"] = @"Pier";
+      pier[@"tags"] = @[ @"sea", @"wood" ];
+      pier[@"location"] = [[CLLocation alloc] initWithLatitude:47.61 longitude:-122.35];
+      XCTAssertNil([self save:pier in:hers], @"%@", name);
+    }
+    FCLRecord *read = [self recordWithID:tower.recordID in:hers];
+    XCTAssertEqualObjects(read[@"tags"], (@[ @"iron" ]), @"%@ %lu", name, (unsigned long)version);
+    CLLocation *place = read[@"location"];
+    XCTAssertTrue([place isKindOfClass:[CLLocation class]], @"%@ %lu: %@", name, (unsigned long)version, place);
+    FCLAssertNear(place.coordinate.latitude, 48.8566, 1e-9);
+    FCLAssertNear(place.coordinate.longitude, 2.3522, 1e-9);
+    FCLAssertNear(place.altitude, 35.0, 1e-9);
+    read = [self recordWithID:nowhere.recordID in:hers];
+    XCTAssertNotNil(read, @"%@ %lu", name, (unsigned long)version);
+    XCTAssertNil(read[@"tags"], @"%@ %lu", name, (unsigned long)version);
+    XCTAssertNil(read[@"location"], @"%@ %lu", name, (unsigned long)version);
+
+    NSArray<NSSortDescriptor *> *byName = @[ [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES] ];
+    NSArray<NSString *> *near = version == 1 ? @[ @"Market" ] : @[ @"Market", @"Pier" ];
+    FCLQuery *sea = [[FCLQuery alloc] initWithRecordType:@"Place" predicate:[NSPredicate predicateWithFormat:@"tags CONTAINS %@", @"sea"]];
+    sea.sortDescriptors = byName;
+    XCTAssertEqualObjects([self namesOf:sea in:hers], near, @"%@ %lu", name, (unsigned long)version);
+    XCTAssertEqualObjects([self namesOf:sea in:his], (@[ @"Harbour" ]), @"%@ %lu", name, (unsigned long)version);
+    FCLQuery *close = [[FCLQuery alloc] initWithRecordType:@"Place"
+                                                 predicate:[NSPredicate fcl_predicateWithDistanceFromField:@"location" toLocation:seattle lessThan:10000.0]];
+    close.sortDescriptors = byName;
+    XCTAssertEqualObjects([self namesOf:close in:hers], near, @"%@ %lu", name, (unsigned long)version);
+    FCLQuery *nearest = [[FCLQuery alloc] initWithRecordType:@"Place" predicate:[NSPredicate predicateWithFormat:@"name != %@", @"Nowhere"]];
+    nearest.sortDescriptors = @[ [[FCLLocationSortDescriptor alloc] initWithKey:@"location" relativeLocation:seattle] ];
+    XCTAssertEqualObjects([self namesOf:nearest in:hers], [near arrayByAddingObject:@"Tower"], @"%@ %lu", name, (unsigned long)version);
+
+    // A filter in a path is answered only where the store itself answers
+    // it: every store but Apple's. (%3B: gnustep-base ends a URL's path at a ;.)
+    NSInteger inStore = 200, inMemory = 501;
+#if defined(__APPLE__)
+    inStore = inMemory;
+#endif
+    NSString *set = [self setOf:@"Place" inDatabase:@"private"];
+    FCLTestAnswer *tagged = [self get:[NSString stringWithFormat:@"private/%@/$filter(Tags/any(t:t%%20eq%%20'sea'))", set] asUser:@"ann"];
+    FCLTestAnswer *around = [self get:[NSString stringWithFormat:@"private/%@/$filter(geo.distance(Location,geography'SRID=4326%%3BPOINT(-122.3%%2047.6)')%%20lt%%2010000)", set]
+                               asUser:@"ann"];
+    XCTAssertEqual(tagged.status, version == 2 ? inStore : inMemory, @"%@ %lu: %@", name, (unsigned long)version, tagged.message);
+    XCTAssertEqual(around.status, inStore, @"%@ %lu: %@", name, (unsigned long)version, around.message);
+  }
+  [self stopServer:server];
+}
+
+- (void)testListsAndPlacesAreAskedOfTheDatabaseThatKeepsThem
+{
+#if defined(__APPLE__)
+  // Composite attributes are Core Data's from macOS 14.
+  if (@available(macOS 14.0, *)) {} else return;
+#endif
+  NSArray<NSString *> *signIn = @[ @"-TrustedUserHeader", @"X-Forwarded-User" ];
+  [self askForListsAndPlacesWithArguments:signIn named:@"files"];
+  self.keepsNoFolder = YES;
+  for (NSArray<NSString *> *each in [self databaseServers]) {
+    [self askForListsAndPlacesWithArguments:[signIn arrayByAddingObjectsFromArray:@[ @"-StoreKind", each[1], @"-StoreLocation", each[2],
+                                                                                    @"-StoreSchema", [self schemaNamed:@"places"] ]]
+                                      named:each[0]];
+  }
+}
+
 // Stores of a server from before rows had dates and makers, in a database
 // server: changed in place to what this one keeps, their rows kept.
 - (void)testStoresOfAnOlderServerInADatabaseServerAreBroughtToWhatThisOneKeeps
