@@ -29,7 +29,9 @@ done
 app_pid=$!
 tail -f "$out" &
 tail_pid=$!
-trap 'kill $pid $app_pid $tail_pid 2>/dev/null || true; rm -rf "$stores" "$log" "$out"' EXIT
+# (Windows removes no file a program still has open: what is left there is
+# the temporary folder's, and no failure of the check's.)
+trap 'kill $pid $app_pid $tail_pid 2>/dev/null || true; rm -rf "$stores" "$log" "$out" 2>/dev/null || true' EXIT
 waited=0
 status=0
 while kill -0 $app_pid 2>/dev/null; do

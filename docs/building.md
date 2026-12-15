@@ -129,6 +129,8 @@ MARIADB_URL=mysql://root:test@127.0.0.1:3307/test make check
 
 Each test makes schemas (MySQL: databases) of its own in them, named
 `t<random>_…`, and leaves them there: use servers you can throw away.
+On Windows a refused password is not tested on MariaDB, whose setup there
+lets the computer's administrators in as `root` whatever the password.
 gnustep-release-actions' `scripts/databases.sh` starts all three in
 containers, as CI does.
 

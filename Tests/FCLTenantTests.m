@@ -719,6 +719,15 @@ static NSString * const FCLTestAdministrator = @"root";
   NSArray<NSArray<NSString *> *> *servers = [self databaseServers];
   if (!servers.count || ![self startServer]) return;
   for (NSArray<NSString *> *server in servers) {
+#if defined(_WIN32)
+    // MariaDB set up on Windows lets its root in by the password or as one
+    // of the computer's administrators (mariadb-install-db's auth_or:
+    // gssapi, SID:BA), which a CI runner is: no password is wrong there.
+    if ([server[0] isEqualToString:@"mariadb"]) {
+      NSLog(@"mariadb on Windows takes an administrator's sign-in for root's password: a refused one is not tested there");
+      continue;
+    }
+#endif
     NSString *name = [server[0] stringByAppendingString:@"-locked"], *group = @"staff";
     NSDictionary *tenant = @{ @"Name": name, @"Group": group, @"StoreKind": server[1],
                               @"StoreLocation": [self URL:server[2] withPassword:@"not-the-password"], @"StoreSchema": [self schemaNamed:@"locked"] };
