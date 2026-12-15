@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #import "FCLServerDatabase.h"
+#import "FCLServerOperations.h"
 #import "FCLSharedSetHandler.h"
 #import "FCLServerShare.h"
 #import "FCLServerUser.h"
@@ -261,7 +262,7 @@ static NSDictionary *FCLSharingOf(ODataRequest *request, NSString *shareURL)
   [FCLOwnedSetHandler serveOwnedSetsOfService:_service];
   FCLDatabaseOperations *operations = scope == FCLDatabaseScopePrivate ? [[FCLPrivateDatabaseOperations alloc] init] : [[FCLDatabaseOperations alloc] init];
   _operations = operations;
-  _service.serviceOperations = operations;
+  [_service fcl_serveOperations:operations];
   _histories = [[ODataSyncService alloc] initWithService:_service];
   operations.histories = _histories;
   [FCLSetHandler serveSetsOfService:_service];
@@ -287,7 +288,7 @@ static NSDictionary *FCLSharingOf(ODataRequest *request, NSString *shareURL)
   _scope = FCLDatabaseScopeShared;
   _service = [[ODataService alloc] initWithPersistentStoreCoordinator:database.service.coordinator serviceRoot:serviceRoot];
   _sharedOperations = [[FCLSharedDatabaseOperations alloc] init];
-  _service.serviceOperations = _sharedOperations;
+  [_service fcl_serveOperations:_sharedOperations];
   _histories = database.histories;
   [FCLSharedSetHandler serveSharedSetsOfService:_service engine:_histories.engine];
   _storeCheck = [[ODataServiceStoreCheck alloc] initWithService:_service];

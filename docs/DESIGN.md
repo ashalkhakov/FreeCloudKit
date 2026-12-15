@@ -659,6 +659,11 @@ send after the other.
   what is wrong with those settings. (`HistoryRetention`, like the page limits, is the
   service's own: the application hands it on.)
 
+### A service's operations (`ODataService`, the server's category)
+- **Does:** takes its operations ready for several requests at once
+  (`-fcl_serveOperations:`): on GNUstep a method signature two threads are
+  the first to ask can be read half done.
+
 ### Server database (`FCLServerDatabase`)
 - **Knows:** its scope and name (private, public, shared); its
   `ODataService` and ODataSync's part of it (a shared one's is its private

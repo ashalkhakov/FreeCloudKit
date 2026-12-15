@@ -22,6 +22,7 @@ fcl-serve_OBJC_FILES = \
 	fcl-serve.m \
 	FCLServer.m \
 	FCLServerDatabase.m \
+	FCLServerOperations.m \
 	FCLServerStore.m \
 	FCLServerModel.m \
 	FCLServerUser.m \

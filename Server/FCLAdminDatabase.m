@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #import "FCLAdminDatabase.h"
+#import "FCLServerOperations.h"
 
 // The Tenants set: a row written through it keeps its password apart
 // (FCLTenant.h) before it is saved.
@@ -101,7 +102,7 @@
   NSEntityDescription *tenant = registry.coordinator.managedObjectModel.entitiesByName[@"Tenant"];
   [_service setHandler:[[FCLTenantSetHandler alloc] initWithEntity:tenant] forEntitySet:@"Tenants"];
   _operations = [[FCLTenantOperations alloc] initWithRegistry:registry];
-  _service.serviceOperations = _operations;
+  [_service fcl_serveOperations:_operations];
   // How to sign in, to an administrator's app not signed in yet.
   _service.allowsAnonymousMetadata = YES;
   _handler = [[ODataServiceHandler alloc] initWithService:_service];
