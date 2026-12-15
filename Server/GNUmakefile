@@ -53,6 +53,12 @@ fcl-serve_LIB_DIRS = -L../obj
 fcl-serve_TOOL_LIBS = -lFreeCloudKit -lODataSync -lODataService -lHTTPServerKit -lODataIncrementalStore -lOTelKit -lODataKit \
 	-lCoreData -ldispatch
 
+# Windows: dlopen (a SQL store's library, FCLServerStore.m) is in a library
+# of its own.
+ifneq ($(filter mingw% windows%,$(GNUSTEP_TARGET_OS)),)
+fcl-serve_TOOL_LIBS += -ldl
+endif
+
 -include GNUmakefile.preamble
 include $(GNUSTEP_MAKEFILES)/tool.make
 -include GNUmakefile.postamble

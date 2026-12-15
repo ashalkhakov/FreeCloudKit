@@ -4,7 +4,7 @@
 
 **CloudKit for GNUstep, on a server you host.** FreeCloudKit is a
 source-compatible implementation of Apple's CloudKit API in Objective-C, for
-**Linux (GNUstep) and macOS**. A GNUstep app written against
+**GNUstep (Linux, Windows), macOS and iOS**. A GNUstep app written against
 `NSPersistentCloudKitContainer` and `CKDatabase` compiles as it is and syncs
 with a self-hosted server instead of iCloud. A Cocoa app on macOS can use
 the same server, in place of iCloud or next to it.
@@ -181,10 +181,10 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   be fetched as a record.
 - **Next to Apple's CloudKit on macOS**: the classes are named `FCL…`, and
   Apple's names are `#define`s you can leave out, so one app can link both.
-- **Checked**: 129 tests on every push, on Linux (x86_64 and aarch64) and
-  macOS, including two users syncing through a real `fcl-serve`, the
+- **Checked**: 129 tests on every push, on Linux (x86_64 and aarch64), Windows
+  and macOS, including two users syncing through a real `fcl-serve`, the
   server and its tenants kept in PostgreSQL, MySQL and MariaDB servers
-  (Linux), and FreeCloudKitAdmin driven against a real server.
+  (Linux, Windows), and FreeCloudKitAdmin driven against a real server.
 
 ## Limitations
 
@@ -205,7 +205,8 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   signs in with OpenID Connect, or without a sign-in on the server's own
   machine; it cannot sign in through a proxy. There is no web interface.
 - **No release yet**: build from source, or take the artifacts of a CI run.
-  There are no Windows or iOS builds.
+- **iOS is built, not tested.** The library has slices for iOS and its
+  simulator; the tests run on macOS, Linux and Windows.
 - **GNUstep** needs the patched stack from
   [gnustep-patches](https://github.com/ashalkhakov/gnustep-patches) and
   FreeCoreData.

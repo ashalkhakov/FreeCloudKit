@@ -12,8 +12,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-FOUNDATION_EXPORT NSString * const FCLPushKindAPNs;       // @"apns"
-FOUNDATION_EXPORT NSString * const FCLPushKindWebPush;    // @"webpush"
+extern NSString * const FCLPushKindAPNs;       // @"apns"
+extern NSString * const FCLPushKindWebPush;    // @"webpush"
 
 @class FCLServerNotification;
 

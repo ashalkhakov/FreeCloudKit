@@ -59,16 +59,16 @@ NS_ASSUME_NONNULL_BEGIN
 // A person of a share: share (its row's name), participantID, user (a
 // subject; none: not known yet), email (as invited by, in lower case),
 // role, permission and acceptance (CKShareParticipant's numbers).
-FOUNDATION_EXPORT NSString * const FCLShareParticipantEntityName;   // @"FCLShareParticipant"
+extern NSString * const FCLShareParticipantEntityName;   // @"FCLShareParticipant"
 // A user who has signed in: subject, email (in lower case), name.
-FOUNDATION_EXPORT NSString * const FCLUserEntityName;   // @"FCLUser"
+extern NSString * const FCLUserEntityName;   // @"FCLUser"
 
 // Which database a subscription kept in a private database's store is of:
 // nil, the private one; or the shared one's name.
-FOUNDATION_EXPORT NSString * const FCLDatabaseAttribute;   // @"fclDatabase"
+extern NSString * const FCLDatabaseAttribute;   // @"fclDatabase"
 
 // The generation a model is made ready at now.
-FOUNDATION_EXPORT const NSUInteger FCLServerModelGeneration;
+extern const NSUInteger FCLServerModelGeneration;
 
 @interface NSManagedObjectModel (FCLServerModel)
 // Made ready to be served as the database of that scope (above). Before a

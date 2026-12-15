@@ -18,7 +18,7 @@ NS_ASSUME_NONNULL_BEGIN
 // An app's model as it would be for CloudKit, with nothing of syncing in
 // it: Folder (name) with its Notes (title, body, pinned), and Setting
 // (name, value), which says it stays on the device.
-FOUNDATION_EXPORT NSManagedObjectModel *FCLTestModel(void);
+extern NSManagedObjectModel *FCLTestModel(void);
 
 // A sign-in's secrets kept in memory.
 @interface FCLTestSecrets : NSObject <ODataSecretStoring>

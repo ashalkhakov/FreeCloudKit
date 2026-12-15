@@ -160,12 +160,14 @@ after-clean::
 
 # The tests, then the tenants' app driven from within against a server of
 # its own (Tests/admin-check.sh), where there is a display to open its
-# windows on: this one, or Xvfb's.
+# windows on: this one, or Xvfb's. (Windows always has one, and finds the
+# library's DLL on PATH.)
 .PHONY: check
 check:: all
 	$(MAKE) -C Tests run-tests
 	@check="Tests/admin-check.sh Server/obj/fcl-serve Apps/Admin/FreeCloudKitAdmin.app/FreeCloudKitAdmin Tests/obj/Notes.momd"; \
 	export LD_LIBRARY_PATH="$(CURDIR)/obj$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}"; \
-	if [ -n "$$DISPLAY" ]; then $$check; \
+	export PATH="$(CURDIR)/obj:$$PATH"; \
+	if [ -n "$(EXEEXT)" ] || [ -n "$$DISPLAY" ]; then $$check; \
 	elif command -v xvfb-run >/dev/null 2>&1; then xvfb-run -a $$check; \
 	else echo "no display and no xvfb-run: FreeCloudKitAdmin's self-test not run (xvfb-run -a $$check)"; fi

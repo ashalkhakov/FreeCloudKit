@@ -31,9 +31,9 @@
 NS_ASSUME_NONNULL_BEGIN
 
 // The kinds of storage: the values of StoreKind.
-FOUNDATION_EXPORT NSString * const FCLStorageSQLite;       // @"sqlite"
-FOUNDATION_EXPORT NSString * const FCLStoragePostgreSQL;   // @"postgresql"
-FOUNDATION_EXPORT NSString * const FCLStorageMySQL;        // @"mysql" (MySQL and MariaDB)
+extern NSString * const FCLStorageSQLite;       // @"sqlite"
+extern NSString * const FCLStoragePostgreSQL;   // @"postgresql"
+extern NSString * const FCLStorageMySQL;        // @"mysql" (MySQL and MariaDB)
 
 @interface FCLStorage : NSObject
 

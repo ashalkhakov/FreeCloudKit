@@ -260,7 +260,7 @@ static NSString * const FCLSQLStoreMigrateSchemaOption = @"CDSQLStoreMigrateSche
 #else
   NSString *library = [NSString stringWithFormat:@"lib%@.so", type];
 #endif
-  dlopen(library.fileSystemRepresentation, RTLD_NOW | RTLD_GLOBAL);
+  dlopen(library.UTF8String, RTLD_NOW | RTLD_GLOBAL);
   return [NSPersistentStoreCoordinator registeredStoreTypes][type] != nil;
 #endif
 }

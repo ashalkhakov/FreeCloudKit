@@ -54,6 +54,19 @@ An app links:
 -lFreeCloudKit -lODataSync -lODataService -lHTTPServerKit -lODataIncrementalStore -lOTelKit -lODataKit -lCoreData -ldispatch
 ```
 
+## Windows
+
+The same three commands, in an MSYS2 CLANG64 shell, with the stack in
+`C:\GNUstep` (`deps.sh windows` unpacks it there) and these MSYS2
+packages besides the stack's own: `sqlite3 postgresql libmariadbclient
+dlfcn`. Put the stack's `bin` on the `PATH`, where its DLLs are:
+
+```sh
+. /c/GNUstep/System/Library/Makefiles/GNUstep.sh
+export PATH=/c/GNUstep/bin:$PATH
+make && make check && make install
+```
+
 ## macOS
 
 With ODataKit's XCFrameworks in `.deps/`:
@@ -62,7 +75,12 @@ With ODataKit's XCFrameworks in `.deps/`:
 make -f Makefile.apple                       # build/FreeCloudKit.framework, build/fcl-serve, build/records, build/FreeCloudKitAdmin.app
 make -f Makefile.apple check                 # the tests
 make -f Makefile.apple install DESTDIR=out   # out/FreeCloudKit.xcframework, and out/FreeCloudKitAdmin.app with its frameworks inside
+make -f Makefile.apple ios                   # the library for iOS and its simulator alone (install builds it too)
 ```
+
+`FreeCloudKit.xcframework` has slices for macOS, iOS and the iOS simulator
+(iOS 15 or later). The iOS ones are built on every push and not tested
+there: the tests run on macOS.
 
 The app needs Sparkle's XCFramework too: in `.deps/` (`deps.sh apple`
 fetches it), or name its macOS slice with `SPARKLE_DIR=…`.
@@ -74,6 +92,9 @@ built frameworks:
 make -f Makefile.apple check ODATAKIT_PRODUCTS=../ODataKit/build/DerivedData/Build/Products/Release
 ```
 
+For iOS the build looks beside that folder, in `Release-iphoneos` and
+`Release-iphonesimulator`, where Xcode puts them.
+
 The build is universal (arm64 and x86_64) by default. Pass `ARCHS=arm64` if
 the ODataKit frameworks you point at have one architecture.
 
@@ -83,7 +104,7 @@ installed.
 
 ## Tests
 
-`make check` runs 90 XCTest cases:
+`make check` runs 129 XCTest cases:
 
 - devices syncing with each other through a service running inside the test
   process;
@@ -91,6 +112,7 @@ installed.
 - devices and records against a real `fcl-serve` started on a loopback
   port, including two users who must not see each other's data, and
   record zones;
+- sharing, and apps that sync their own records with `CKSyncEngine`;
 - subscriptions and notifications: over held connections, and through
   stand-ins for UnifiedPush and Apple's push service on loopback ports;
 - tenants: added through the admin API, used only by their group, kept
@@ -115,7 +137,7 @@ containers, as CI does.
 loaded and connected, then a tenant added, checked, moved and removed
 against an `fcl-serve` of its own. On GNUstep that needs a display
 (`xvfb-run` is used when there is none, and the step is skipped, saying
-so, when there is neither).
+so, when there is neither); Windows always has one.
 
 Run one class or one test on macOS with `XCTEST_ARGS`:
 
@@ -127,14 +149,16 @@ make -f Makefile.apple check XCTEST_ARGS="-XCTest FCLDatabaseTests"
 
 Every push is built and tested by
 [.github/workflows/build.yml](../.github/workflows/build.yml) on Linux
-(x86_64 and aarch64) and macOS. Each run uploads what `make install`
+(x86_64 and aarch64), Windows (x86_64) and macOS. Each run uploads what `make install`
 produced as artifacts, kept for two weeks:
 
 | Artifact | Contents |
 |---|---|
 | `freecloudkit-<version>-ubuntu22.04-<arch>.tar.xz` | The GNUstep library, headers and `fcl-serve`; unpack at `/` |
-| `freecloudkit-<version>-apple.zip` | `FreeCloudKit.xcframework`; unpack into an app's `.deps/` |
+| `freecloudkit-<version>-windows-clang64-x86_64.tar.xz` | The same for Windows; unpack at `C:\` |
+| `freecloudkit-<version>-apple.zip` | `FreeCloudKit.xcframework` (macOS, iOS, the iOS simulator); unpack into an app's `.deps/` |
 | `FreeCloudKitAdmin-<version>-x86_64.AppImage` | FreeCloudKitAdmin for Linux, with `fcl-serve` in it (`--server`) |
+| `FreeCloudKitAdmin-<version>-win64.msi` | FreeCloudKitAdmin's installer for Windows, with `fcl-serve` in its runtime (`runtime\Local\Tools`) |
 | `FreeCloudKitAdmin-macOS-<version>.zip` | FreeCloudKitAdmin for macOS (`-unsigned` on a branch's build) |
 
 Pushing a `v*` tag attaches the same files to that tag's GitHub release.

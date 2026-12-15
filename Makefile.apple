@@ -1,5 +1,5 @@
 # FreeCloudKit on macOS: the framework and its tests, on Apple's Core Data
-# and ODataKit's frameworks.
+# and ODataKit's frameworks; and the framework for iOS.
 #
 #   make -f Makefile.apple          build/FreeCloudKit.framework,
 #                                   build/fcl-serve, the server a container
@@ -11,11 +11,15 @@
 #                                   from within against a server of its own
 #   make -f Makefile.apple install DESTDIR=<dir>
 #                                   FreeCloudKit.xcframework, for what builds
-#                                   on it (unpacked into its .deps/), and
+#                                   on it (unpacked into its .deps/): macOS,
+#                                   iOS and its simulator; and
 #                                   FreeCloudKitAdmin.app as it ships: the
 #                                   frameworks it links inside it
 #   make -f Makefile.apple installcheck DESTDIR=<dir>
 #                                   the installed app, driven the same
+#   make -f Makefile.apple ios      the framework for iOS and its simulator
+#                                   (build/iphoneos, build/iphonesimulator),
+#                                   built and not run
 #   make -f Makefile.apple clean
 #
 # The framework's version is its Info.plist's
@@ -29,6 +33,9 @@
 #
 #   make -f Makefile.apple check ODATAKIT_PRODUCTS=../ODataKit/build/DerivedData/Build/Products/Release
 #
+# (For iOS: the folders Xcode puts beside it, Release-iphoneos and
+# Release-iphonesimulator.)
+#
 # Sparkle, the app's updates, comes from .deps/ too (the same pins), or
 # from the folder SPARKLE_DIR names (an XCFramework's macOS slice).
 
@@ -37,6 +44,7 @@ DEPS ?= .deps
 CC = xcrun clang
 ARCHS ?= arm64 x86_64
 MACOSX_DEPLOYMENT_TARGET ?= 12.0
+IPHONEOS_DEPLOYMENT_TARGET ?= 15.0
 
 ODATAKIT = ODataKit OTelKit ODataIncrementalStore HTTPServerKit ODataService ODataSync
 ifdef ODATAKIT_PRODUCTS
@@ -48,13 +56,21 @@ ODATAKIT_DIRS = $(foreach f,$(ODATAKIT),$(abspath $(DEPS)/$(f).xcframework/macos
 ODATAKIT_HAS = $(DEPS)/ODataSync.xcframework
 ODATAKIT_FRAMEWORKS = $(foreach f,$(ODATAKIT),$(abspath $(DEPS)/$(f).xcframework/macos-arm64_x86_64)/$(f).framework)
 endif
+# The same for iOS, by the SDK's name.
+IOS_ODATAKIT_DIRS = $(if $(ODATAKIT_PRODUCTS),$(abspath $(ODATAKIT_PRODUCTS))-$(1),$(foreach f,$(ODATAKIT),$(abspath $(DEPS)/$(f).xcframework/$(IOS_SLICE_$(1)))))
+IOS_SLICE_iphoneos = ios-arm64
+IOS_SLICE_iphonesimulator = ios-arm64_x86_64-simulator
 comma = ,
 ODATAKIT_FLAGS = $(addprefix -F,$(ODATAKIT_DIRS))
 ODATAKIT_RPATHS = $(addprefix -Wl$(comma)-rpath$(comma),$(ODATAKIT_DIRS))
 ODATAKIT_LIBS = $(addprefix -framework ,$(ODATAKIT))
 
-FLAGS = $(addprefix -arch ,$(ARCHS)) -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET) -fobjc-arc -fblocks -g -O1 \
-	-Wall -Wno-unused-parameter
+COMMON_FLAGS = -fobjc-arc -fblocks -g -O1 -Wall -Wno-unused-parameter
+FLAGS = $(addprefix -arch ,$(ARCHS)) -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET) $(COMMON_FLAGS)
+IOS_FLAGS_iphoneos = -arch arm64 -miphoneos-version-min=$(IPHONEOS_DEPLOYMENT_TARGET) $(COMMON_FLAGS)
+IOS_FLAGS_iphonesimulator = -arch arm64 -arch x86_64 -mios-simulator-version-min=$(IPHONEOS_DEPLOYMENT_TARGET) $(COMMON_FLAGS)
+IOS_PLATFORM_iphoneos = iPhoneOS
+IOS_PLATFORM_iphonesimulator = iPhoneSimulator
 SOURCE = Source/FreeCloudKit
 # (apple/: what is the system's own here, as gnustep/ is there.)
 SOURCES = $(wildcard $(SOURCE)/*.m) $(wildcard $(SOURCE)/apple/*.m)
@@ -74,7 +90,9 @@ ADMIN_SOURCES = $(filter-out $(ADMIN)/FCAUpdater-GNUstep.m,$(wildcard $(ADMIN)/*
 ADMIN_XIBS = $(wildcard $(ADMIN)/*.xib)
 SPARKLE_DIR ?= $(abspath $(DEPS)/Sparkle.xcframework/macos-arm64_x86_64)
 
-.PHONY: all deps test check install installcheck clean
+IOS_FRAMEWORKS = $(BUILD)/iphoneos/FreeCloudKit.framework $(BUILD)/iphonesimulator/FreeCloudKit.framework
+
+.PHONY: all deps ios test check install installcheck clean
 all: $(FRAMEWORK) $(BUILD)/fcl-serve $(BUILD)/records $(ADMIN_APP)
 
 deps:
@@ -94,6 +112,21 @@ $(FRAMEWORK): $(SOURCES) $(HEADERS) $(wildcard $(SOURCE)/*.h) $(SOURCE)/Info.pli
 	ln -s Versions/Current/FreeCloudKit $@/FreeCloudKit
 	ln -s Versions/Current/Headers $@/Headers
 	ln -s Versions/Current/Resources $@/Resources
+
+# The same for iOS, as Xcode lays one out there: flat, its Info.plist saying
+# which system it is for.
+ios: $(IOS_FRAMEWORKS)
+$(IOS_FRAMEWORKS): $(BUILD)/%/FreeCloudKit.framework: $(SOURCES) $(HEADERS) $(wildcard $(SOURCE)/*.h) $(SOURCE)/Info.plist
+	@test -d $(firstword $(call IOS_ODATAKIT_DIRS,$*)) \
+	  || { echo "no ODataKit for $* in $(firstword $(call IOS_ODATAKIT_DIRS,$*))"; exit 1; }
+	@rm -rf $@ && mkdir -p $@/Headers
+	cp $(HEADERS) $@/Headers/
+	cp $(SOURCE)/Info.plist $@/Info.plist
+	plutil -insert MinimumOSVersion -string $(IPHONEOS_DEPLOYMENT_TARGET) $@/Info.plist
+	plutil -insert CFBundleSupportedPlatforms -json '["$(IOS_PLATFORM_$*)"]' $@/Info.plist
+	xcrun --sdk $* clang $(IOS_FLAGS_$*) -dynamiclib -I$(SOURCE)/include -I$(SOURCE) $(addprefix -F,$(call IOS_ODATAKIT_DIRS,$*)) $(SOURCES) \
+	  $(ODATAKIT_LIBS) -framework CoreData -framework CoreLocation -framework Security -framework Foundation \
+	  -install_name @rpath/FreeCloudKit.framework/FreeCloudKit -o $@/FreeCloudKit || { rm -rf $@; exit 1; }
 
 # The server tool, over the framework beside it and ODataKit's where they
 # were found.
@@ -154,14 +187,15 @@ check: test
 	Tests/admin-check.sh $(BUILD)/fcl-serve $(ADMIN_APP)/$(ADMIN_EXECUTABLE) $(BUILD)/Notes.momd
 
 # The framework as an XCFramework, as what builds on FreeCloudKit finds
-# ODataKit's: <DESTDIR>/FreeCloudKit.xcframework/macos-<archs>/. (fcl-serve
+# ODataKit's: <DESTDIR>/FreeCloudKit.xcframework/macos-<archs>/, and iOS's
+# beside it. (fcl-serve
 # is not installed: it finds its frameworks where they were when it was
 # built.)
-install: $(FRAMEWORK) $(ADMIN_APP)
+install: $(FRAMEWORK) $(IOS_FRAMEWORKS) $(ADMIN_APP)
 	@test -n "$(DESTDIR)" || { echo "install: give DESTDIR"; exit 1; }
 	mkdir -p "$(DESTDIR)"
 	rm -rf "$(DESTDIR)/FreeCloudKit.xcframework"
-	xcodebuild -create-xcframework -framework $(abspath $(FRAMEWORK)) -output "$(DESTDIR)/FreeCloudKit.xcframework"
+	xcodebuild -create-xcframework $(foreach f,$(FRAMEWORK) $(IOS_FRAMEWORKS),-framework $(abspath $(f))) -output "$(DESTDIR)/FreeCloudKit.xcframework"
 	rm -rf "$(DESTDIR)/FreeCloudKitAdmin.app"
 	ditto $(ADMIN_APP) "$(DESTDIR)/FreeCloudKitAdmin.app"
 	mkdir -p "$(DESTDIR)/FreeCloudKitAdmin.app/Contents/Frameworks"

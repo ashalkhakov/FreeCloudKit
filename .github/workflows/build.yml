@@ -6,12 +6,14 @@ name: Build
 # and uploads what it installs: on Linux the library, its headers and
 # fcl-serve as an archive for what builds on them (x86_64, aarch64), and
 # FreeCloudKitAdmin, the tenants' desktop app, as an AppImage with fcl-serve
-# in it (x86_64; .github/release/appimage.conf); on macOS the library as an
-# XCFramework and FreeCloudKitAdmin as a zip. A v* tag (or a run started by
-# hand with one) also releases them, attached to the tag's release (a
-# pre-release when the tag has a '-'): the Mac app signed, notarized and
-# given its Sparkle appcast, with the secrets of this repository's
-# `production` environment. What it builds on is in .github/pins.env.
+# in it (x86_64; .github/release/appimage.conf); on Windows the same archive
+# and FreeCloudKitAdmin's installer (.github/release/windows.conf); on macOS
+# the library as an XCFramework, iOS's slices in it, and FreeCloudKitAdmin as
+# a zip. A v* tag (or a run started by hand with one) also releases them,
+# attached to the tag's release (a pre-release when the tag has a '-'): the
+# Mac app signed, notarized and given its Sparkle appcast, with the secrets
+# of this repository's `production` environment. What it builds on is in
+# .github/pins.env.
 on:
   push:
     branches: ['**']
@@ -46,6 +48,17 @@ jobs:
       # The servers the tenants' tests keep stores in (POSTGRES_URL,
       # MYSQL_URL, MARIADB_URL)
       databases: postgres mysql mariadb
+
+  windows:
+    uses: ashalkhakov/gnustep-release-actions/.github/workflows/windows.yml@v1.10.0
+    with:
+      tag: ${{ inputs.tag }}
+      library: true
+      # The same stores' clients; dlopen, which the server loads them with
+      # (GnuTLS is among the stack's own)
+      extra-packages: sqlite3 postgresql libmariadbclient dlfcn
+      databases: postgres mysql mariadb
+    secrets: inherit
 
   macos:
     uses: ashalkhakov/gnustep-release-actions/.github/workflows/macos.yml@v1.10.0
