@@ -81,6 +81,7 @@ static NSURL *FCLServiceRootOf(id said)
   // Its databases, each made when first asked for.
   NSMutableDictionary<NSNumber *, FCLDatabase *> *_databases;
   FCLDevice *_device;
+  NSOperationQueue *_operations;
   FCLPushListener *_listener;
 }
 
@@ -265,6 +266,18 @@ static NSURL *FCLServiceRootOf(id said)
   @synchronized (self) {
     if (!_device) _device = [[FCLDevice alloc] initWithContainer:self];
     return _device;
+  }
+}
+
+- (NSOperationQueue *)queueOfOperations
+{
+  @synchronized (self) {
+    if (!_operations) {
+      _operations = [[NSOperationQueue alloc] init];
+      _operations.name = @"FreeCloudKit.container";
+      _operations.maxConcurrentOperationCount = 4;
+    }
+    return _operations;
   }
 }
 

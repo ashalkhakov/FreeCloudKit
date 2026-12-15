@@ -10,9 +10,16 @@
 // keeps (FCLStoreEvents.h). It keeps the store one account's: when the
 // container's is another, its owner has it emptied, with the owner's
 // other stores of that account, before it syncs again (FCLStoreAccount.h).
+//
+// A store of the private database has the user's objects, those they share
+// among them; one of the shared database has those that others share with
+// the user. After each import the mirror asks for their shares too, and
+// keeps them (FCLStoreShares.h).
 
 #pragma once
 #import "FCLInternal.h"
+
+@class FCLStoreShares;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -35,6 +42,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)init FCL_UNAVAILABLE;
 @property (nonatomic, readonly) ODataSyncEngine *engine;
 @property (nonatomic, readonly) FCLContainer *cloudContainer;
+@property (nonatomic, readonly) FCLDatabaseScope databaseScope;
+// Who its objects are shared with, as the last import had it.
+@property (nonatomic, readonly) FCLStoreShares *shares;
 // The store: another object once it was emptied for another account.
 @property (atomic, readonly) NSPersistentStore *store;
 @property (nonatomic, readonly) NSURL *storeURL;
@@ -45,10 +55,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) BOOL holdsRowsOfAnotherAccount;
 - (BOOL)emptyStore:(NSError **)error;
 // Whether the user may make rows in its database: not in the public one
-// with nobody signed in. And change or delete one that user made: in the
-// public database, only one's own, or one nobody is named for.
+// with nobody signed in, and in the shared one only where a share lets
+// them write. And change or delete one that is in that zone and that user
+// made: in the public database, only one's own, or one nobody is named
+// for; in the shared one, where its zone's share lets them write (one in
+// no share yet, where any does).
 @property (nonatomic, readonly) BOOL userMakesRows;
-- (BOOL)userChangesRowsMadeBy:(nullable NSString *)creator;
+- (BOOL)userChangesRowsOfZoneWithID:(FCLRecordZoneID *)zoneID madeBy:(nullable NSString *)creator;
 // How often it asks by itself; with any at all, it also hears from the
 // service when another device saved (FCLPushListener.h), and syncs then.
 @property (nonatomic) NSTimeInterval importInterval;
@@ -59,6 +72,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setNeedsSyncAfter:(NSTimeInterval)delay;
 // One now, on the calling thread, after any that runs.
 - (BOOL)syncAndWait:(NSError **)error;
+// Work of which syncs are part, on the mirrors' queue, waited for: work is
+// handed a sync to do there.
+- (BOOL)performAndWait:(BOOL (^)(BOOL (^sync)(NSError **error), NSError **error))work error:(NSError **)error;
 // No more: the container is going.
 - (void)stop;
 @end

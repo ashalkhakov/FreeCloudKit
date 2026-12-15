@@ -6,6 +6,14 @@
 const NSUInteger FCLQueryOperationMaximumResults = 0;
 
 @implementation FCLOperation
+
+- (FCLContainer *)container:(NSError **)error
+{
+  if (!self.isCancelled) return _container ?: [FCLContainer defaultContainer];
+  if (error) *error = [NSError fcl_errorWithCode:FCLErrorOperationCancelled message:@"The operation was cancelled."];
+  return nil;
+}
+
 @end
 
 @implementation FCLDatabaseOperation
@@ -91,7 +99,8 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
     }
   }
   for (FCLRecordType *type in types) {
-    NSString *place = [NSString stringWithFormat:@"%@\n%@", [_schema nameSaidOfZone:recordID.zoneID] ?: @"", type.name];
+    BOOL said = [_schema headersAboutZone:recordID.zoneID].count > 0;
+    NSString *place = [NSString stringWithFormat:@"%@\n%@", said ? [_schema keyOfZone:recordID.zoneID] : @"", type.name];
     NSMutableDictionary<NSString *, NSMutableArray<FCLRecordID *> *> *byName = _asked[place];
     if (!byName) {
       byName = [NSMutableDictionary dictionary];
@@ -223,6 +232,41 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   return self;
 }
 
+// Whether a record is under another, by the parents of those to save.
+- (BOOL)record:(FCLRecord *)record isUnder:(FCLRecord *)above among:(NSDictionary<NSString *, FCLRecord *> *)byName
+{
+  FCLRecord *each = record;
+  for (NSUInteger i = 0; i < byName.count && each.parent; i++) {
+    NSString *parent = each.parent.recordID.recordName;
+    if ([parent isEqualToString:above.recordID.recordName]) return YES;
+    each = byName[parent];
+  }
+  return NO;
+}
+
+// The type of each parent to be saved, which the service is told: that of
+// the record saved here, or (for a parent named by an ID alone) of the
+// one it has.
+- (BOOL)findTypesOfParentsWithSchema:(FCLRecordSchema *)schema error:(NSError **)error
+{
+  NSMutableArray<FCLRecord *> *unknown = [NSMutableArray array];
+  FCLRecordSearch *search = [[FCLRecordSearch alloc] initWithSchema:schema];
+  for (FCLRecord *record in _recordsToSave) {
+    FCLRecordID *parentID = record.parent.recordID;
+    if (!parentID || parentID.fcl_recordType) continue;
+    for (FCLRecord *other in _recordsToSave) if ([other.recordID isEqual:parentID]) [record fcl_parentIsOfType:other.recordType];
+    if (record.parent.recordID.fcl_recordType) continue;
+    if ([search add:parentID error:NULL]) [unknown addObject:record];
+  }
+  if (!unknown.count) return YES;
+  if (![search runIn:self.database desiredKeys:@[] error:error]) return NO;
+  for (FCLRecord *record in unknown) {
+    FCLRecord *there = search.records[record.parent.recordID];
+    if (there) [record fcl_parentIsOfType:there.recordType];
+  }
+  return YES;
+}
+
 // One of the records to save put in order: after those of them it refers to.
 - (void)place:(FCLRecord *)record
         among:(NSDictionary<NSString *, FCLRecord *> *)byName
@@ -234,6 +278,9 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   if ([placed containsObject:name] || [visiting containsObject:name]) return;
   [visiting addObject:name];
   for (NSString *referred in [[record fcl_namesReferredTo].allObjects sortedArrayUsingSelector:@selector(compare:)]) {
+    // A record is there before those under it, whatever it refers to: a
+    // field can wait, a parent cannot.
+    if (byName[referred] && [self record:byName[referred] isUnder:record among:byName]) continue;
     if (byName[referred]) [self place:byName[referred] among:byName in:ordered placed:placed visiting:visiting];
   }
   [visiting removeObject:name];
@@ -246,13 +293,31 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
 // comes first all the same: -fieldsLeftForLaterOf: says what of it waits.)
 - (NSArray<FCLRecord *> *)savesInOrder
 {
-  NSArray<FCLRecord *> *records = _recordsToSave ?: @[];
-  NSMutableDictionary<NSString *, FCLRecord *> *byName = [NSMutableDictionary dictionary];
-  for (FCLRecord *record in records) byName[record.recordID.recordName] = record;
-  NSMutableArray<FCLRecord *> *ordered = [NSMutableArray arrayWithCapacity:records.count];
-  NSMutableSet<NSString *> *placed = [NSMutableSet set], *visiting = [NSMutableSet set];
-  for (FCLRecord *record in records) [self place:record among:byName in:ordered placed:placed visiting:visiting];
+  NSMutableArray<FCLRecord *> *ordered = [NSMutableArray array];
+  for (NSArray<FCLRecord *> *records in [self zonesOf:_recordsToSave ?: @[]]) {
+    NSMutableDictionary<NSString *, FCLRecord *> *byName = [NSMutableDictionary dictionary];
+    for (FCLRecord *record in records) byName[record.recordID.recordName] = record;
+    NSMutableSet<NSString *> *placed = [NSMutableSet set], *visiting = [NSMutableSet set];
+    for (FCLRecord *record in records) [self place:record among:byName in:ordered placed:placed visiting:visiting];
+  }
   return ordered;
+}
+
+// The records of each zone, each in their order: a name is a record's in
+// its zone, and what one refers to is in the same.
+- (NSArray<NSArray<FCLRecord *> *> *)zonesOf:(NSArray<FCLRecord *> *)records
+{
+  NSMutableArray<NSMutableArray<FCLRecord *> *> *zones = [NSMutableArray array];
+  NSMutableDictionary<FCLRecordZoneID *, NSMutableArray<FCLRecord *> *> *byZone = [NSMutableDictionary dictionary];
+  for (FCLRecord *record in records) {
+    NSMutableArray<FCLRecord *> *zone = byZone[record.recordID.zoneID];
+    if (!zone) {
+      byZone[record.recordID.zoneID] = zone = [NSMutableArray array];
+      [zones addObject:zone];
+    }
+    [zone addObject:record];
+  }
+  return zones;
 }
 
 // For each record, in the order they are sent, the fields that cannot go
@@ -261,13 +326,15 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
 // there. Records with none are not in the answer.
 - (NSDictionary<FCLRecordID *, NSSet<NSString *> *> *)fieldsLeftForLaterOf:(NSArray<FCLRecord *> *)ordered
 {
-  NSMutableSet<NSString *> *notYetThere = [NSMutableSet set];
-  for (FCLRecord *record in ordered) if (!record.fcl_ETag) [notYetThere addObject:record.recordID.recordName];
   NSMutableDictionary<FCLRecordID *, NSSet<NSString *> *> *later = [NSMutableDictionary dictionary];
-  for (FCLRecord *record in ordered) {
-    NSSet<NSString *> *fields = notYetThere.count ? [record fcl_fieldsReferringToAnyNamed:notYetThere] : nil;
-    if (fields.count) later[record.recordID] = fields;
-    [notYetThere removeObject:record.recordID.recordName];
+  for (NSArray<FCLRecord *> *zone in [self zonesOf:ordered]) {
+    NSMutableSet<NSString *> *notYetThere = [NSMutableSet set];
+    for (FCLRecord *record in zone) if (!record.fcl_ETag) [notYetThere addObject:record.recordID.recordName];
+    for (FCLRecord *record in zone) {
+      NSSet<NSString *> *fields = notYetThere.count ? [record fcl_fieldsReferringToAnyNamed:notYetThere] : nil;
+      if (fields.count) later[record.recordID] = fields;
+      [notYetThere removeObject:record.recordID.recordName];
+    }
   }
   return later;
 }
@@ -302,6 +369,7 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   // asked. Records taken together are asked about in any case: one that
   // is not there would be refused, and the rest with it.
   NSMutableDictionary<FCLRecordID *, FCLRecordType *> *typeOfDeleted = [NSMutableDictionary dictionary];
+  NSMutableDictionary<FCLRecordID *, NSString *> *rowOfDeleted = [NSMutableDictionary dictionary];
   NSMutableSet<FCLRecordID *> *gone = [NSMutableSet set];
   FCLRecordSearch *search = [[FCLRecordSearch alloc] initWithSchema:schema];
   for (FCLRecordID *recordID in deletes) {
@@ -310,7 +378,7 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
     FCLRecordType *type = known ? [schema typeNamed:known] : nil;
     if (known && !type) {
       errors[recordID] = [NSError fcl_errorOfNoRecordType:known];
-    } else if (type && !_atomic) {
+    } else if (type && !_atomic && type != schema.shareType) {
       typeOfDeleted[recordID] = type;
     } else {
       NSError *each = nil;
@@ -326,10 +394,17 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
       if (errors[recordID] || typeOfDeleted[recordID]) continue;
       FCLRecord *found = search.records[recordID];
       FCLRecordType *type = found ? [schema typeNamed:found.recordType] : nil;
-      if (type) typeOfDeleted[recordID] = type;
-      else if (search.errors[recordID]) errors[recordID] = search.errors[recordID];
+      if (type) {
+        typeOfDeleted[recordID] = type;
+        rowOfDeleted[recordID] = found.fcl_rowName;
+      } else if (search.errors[recordID]) errors[recordID] = search.errors[recordID];
       else [gone addObject:recordID];   // not there: deleted
     }
+  }
+
+  if (![self findTypesOfParentsWithSchema:schema error:&failure]) {
+    if (completion) completion(nil, nil, failure);
+    return;
   }
 
   // What is asked: each save, then each deletion.
@@ -338,8 +413,10 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   NSMutableDictionary<FCLRecordID *, FCLRecordType *> *typeOfSaved = [NSMutableDictionary dictionary];
   NSArray<FCLRecord *> *ordered = [self savesInOrder];
   NSDictionary<FCLRecordID *, NSSet<NSString *> *> *later = [self fieldsLeftForLaterOf:ordered];
-  // Whether a list of records is set by any of them.
+  // Whether one of them changes others besides itself: a list of records
+  // set, a share made or ended.
   BOOL listsSet = NO;
+  for (FCLRecordID *recordID in typeOfDeleted) listsSet = listsSet || typeOfDeleted[recordID] == schema.shareType;
   // What is asked last, of the records whose fields waited: by record ID.
   NSMutableDictionary<FCLRecordID *, NSDictionary *> *asksLater = [NSMutableDictionary dictionary];
   for (FCLRecord *record in ordered) {
@@ -356,7 +433,7 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
     NSMutableSet<NSString *> *waiting = [NSMutableSet setWithSet:later[record.recordID] ?: [NSSet set]];
     if (type) [waiting unionSet:[type listsOfRecordsSavedOf:record policy:_savePolicy]];
     if (!waiting.count) waiting = nil;
-    listsSet = listsSet || waiting.count > later[record.recordID].count;
+    listsSet = listsSet || (type && type == schema.shareType) || waiting.count > later[record.recordID].count;
     NSDictionary *request = type ? [type requestSaving:record policy:_savePolicy later:waiting error:&each] : nil;
     NSDictionary *rest = request && waiting ? [type requestSavingFields:waiting of:record error:&each] : nil;
     if (!request || (waiting && !rest)) {
@@ -372,7 +449,7 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
     FCLRecordType *type = typeOfDeleted[recordID];
     if (!type) continue;
     NSError *each = nil;
-    NSDictionary *request = [type requestDeletingName:recordID.recordName error:&each];
+    NSDictionary *request = [type requestDeletingName:rowOfDeleted[recordID] ?: recordID.recordName error:&each];
     if (!request) {
       errors[recordID] = each;
       continue;
@@ -466,7 +543,7 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
   // A list of records set changes the records in it, and those that
   // were (their side of it says where they are): a record saved before
   // that is not the row the service then has. What each is there now is
-  // asked again.
+  // asked again. (So is the record a share is of.)
   if (listsSet && done.count && !refused) {
     FCLRecordSearch *now = [[FCLRecordSearch alloc] initWithSchema:schema];
     for (FCLRecord *record in saves) {
@@ -559,7 +636,7 @@ const NSUInteger FCLQueryOperationMaximumResults = 0;
     type = nil;
   }
   NSURL *url = !type ? nil : _cursor ? _cursor.URL : [type URLOfQuery:_query desiredKeys:_desiredKeys error:&failure];
-  NSDictionary *page = url ? [self.database pageAtURL:url pageSize:_resultsLimit zone:[schema nameSaidOfZone:zoneID] error:&failure] : nil;
+  NSDictionary *page = url ? [self.database pageAtURL:url pageSize:_resultsLimit zone:zoneID error:&failure] : nil;
   if (!page) {
     if (completion) completion(nil, failure);
     return;

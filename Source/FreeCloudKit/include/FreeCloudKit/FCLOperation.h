@@ -18,9 +18,15 @@
 #import <FreeCloudKit/FCLDatabase.h>
 #import <FreeCloudKit/FCLQuery.h>
 
+@class FCLContainer;
+
 NS_ASSUME_NONNULL_BEGIN
 
 @interface FCLOperation : NSOperation
+// The container an operation of none of its databases asks
+// (FCLSharing.h): set by -[CKContainer addOperation:], or by the app; with
+// none, the app's default container.
+@property (nonatomic, strong, nullable) FCLContainer *container;
 @end
 
 @interface FCLDatabaseOperation : FCLOperation

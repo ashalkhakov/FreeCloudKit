@@ -42,6 +42,13 @@
 //       (FCLSubscription), and in the private one their devices that a
 //       push service reaches (FCLPushDevice): entities of the server's own
 //       too, their rows owned in a public database as well
+//   5   and, in the private one, what its users share: the shares
+//       (FCLShare), each record's parent and the share it is in by its
+//       parents (fclShare), and two entities that no request reaches: who
+//       is in which share (FCLShareParticipant), and who has signed in
+//       (FCLUser). A subscription says which database it is of, the private
+//       one or the shared one (fclDatabase). A record's owner is served from
+//       then on, since the shared database shows other users' rows
 
 #pragma once
 
@@ -49,7 +56,16 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-FOUNDATION_EXPORT NSString * const FCLOwnerAttribute;   // @"fclOwner"
+// A person of a share: share (its row's name), participantID, user (a
+// subject; none: not known yet), email (as invited by, in lower case),
+// role, permission and acceptance (CKShareParticipant's numbers).
+FOUNDATION_EXPORT NSString * const FCLShareParticipantEntityName;   // @"FCLShareParticipant"
+// A user who has signed in: subject, email (in lower case), name.
+FOUNDATION_EXPORT NSString * const FCLUserEntityName;   // @"FCLUser"
+
+// Which database a subscription kept in a private database's store is of:
+// nil, the private one; or the shared one's name.
+FOUNDATION_EXPORT NSString * const FCLDatabaseAttribute;   // @"fclDatabase"
 
 // The generation a model is made ready at now.
 FOUNDATION_EXPORT const NSUInteger FCLServerModelGeneration;
@@ -67,6 +83,8 @@ FOUNDATION_EXPORT const NSUInteger FCLServerModelGeneration;
 // The entity whose rows are the record zones users made; nil: the
 // database keeps none (a public one, or a store of an older generation).
 @property (nonatomic, readonly, nullable) NSEntityDescription *fcl_zoneEntity;
+// Whether it keeps shares: a private database's, of generation 5 on.
+@property (nonatomic, readonly) BOOL fcl_keepsShares;
 @end
 
 @interface NSEntityDescription (FCLServerModel)
@@ -96,6 +114,18 @@ FOUNDATION_EXPORT const NSUInteger FCLServerModelGeneration;
 // Whether that user is the one who made it. A row no one is known to have
 // made is anyone's to change.
 - (BOOL)fcl_wasMadeBy:(nullable NSString *)user;
+@end
+
+// Records and the zones they are in: said when one is made, and changed by
+// this alone.
+@interface NSManagedObject (FCLServerZones)
+// Whether that user has a record zone of that name.
++ (BOOL)fcl_hasZone:(NSString *)zone ofOwner:(nullable NSString *)owner inContext:(NSManagedObjectContext *)context;
+// Records of that user's default zone, each { Type: its entity's name,
+// Name: its record's }, are in that zone of theirs. One that is there
+// already stays. nil, or what is wrong: then some may have moved, and the
+// context is not to be saved.
++ (nullable NSError *)fcl_moveRecords:(NSArray *)records toZone:(NSString *)zone ofOwner:(nullable NSString *)owner inContext:(NSManagedObjectContext *)context;
 @end
 
 NS_ASSUME_NONNULL_END

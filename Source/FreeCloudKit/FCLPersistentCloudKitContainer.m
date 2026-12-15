@@ -5,6 +5,7 @@
 #import "FCLStoreEvents.h"
 #import "FCLStoreMigration.h"
 #import "FCLStoreMirror.h"
+#import "FCLStoreZones.h"
 
 NSNotificationName const FCLPersistentCloudKitContainerEventChangedNotification = @"NSPersistentCloudKitContainerEventChangedNotification";
 NSString * const FCLPersistentCloudKitContainerEventUserInfoKey = @"event";
@@ -379,11 +380,12 @@ static NSError *FCLLoadError(NSString *message)
 
 #pragma mark What is saved
 
-// What an app made and assigned to no store goes to the first one that
-// takes it, in the order of the descriptions: Core Data's own rule, by
-// the order its stores were loaded in, which a store emptied for another
-// account and loaded again would change. And each object has its record's
-// name from its first save.
+// What an app made goes with what it is related to: to its store, and the
+// zone it is shared in (FCLStoreZones.h). Related to nothing, and assigned
+// to no store, it goes to the first one that takes it, in the order of the
+// descriptions: Core Data's own rule, by the order its stores were loaded
+// in, which a store emptied for another account and loaded again would
+// change. And each object has its record's name from its first save.
 - (void)contextWillSave:(NSNotification *)notification
 {
   NSManagedObjectContext *context = notification.object;
@@ -391,6 +393,16 @@ static NSError *FCLLoadError(NSString *message)
   NSArray<NSPersistentStoreDescription *> *loaded;
   @synchronized (self) {
     loaded = _loaded;
+  }
+  // (What a sync brings down is where the service has it.)
+  NSString *author = [context respondsToSelector:@selector(transactionAuthor)] ? context.transactionAuthor : nil;
+  if (!context.parentContext && ![author hasPrefix:@"ODataSync."]) {
+    [context fcl_placeInsertedObjectsWhere:^BOOL(NSPersistentStore *store, NSEntityDescription *entity) {
+      for (NSPersistentStoreDescription *description in loaded) {
+        if ([self storeOf:description takes:entity] == store) return YES;
+      }
+      return NO;
+    }];
   }
   for (NSManagedObject *object in context.insertedObjects) {
     if (loaded.count > 1 && !context.parentContext && !object.objectID.persistentStore) {
@@ -404,12 +416,18 @@ static NSError *FCLLoadError(NSString *message)
 - (NSPersistentStore *)firstStoreOf:(NSArray<NSPersistentStoreDescription *> *)descriptions forEntity:(NSEntityDescription *)entity
 {
   for (NSPersistentStoreDescription *description in descriptions) {
-    NSString *configuration = [description fcl_configuration];
-    if (configuration && ![[_model entitiesForConfiguration:configuration] containsObject:entity]) continue;
-    NSPersistentStore *store = description.URL ? [_coordinator persistentStoreForURL:description.URL] : nil;
+    NSPersistentStore *store = [self storeOf:description takes:entity];
     if (store) return store;
   }
   return nil;
+}
+
+// The store loaded by a description, when it has that entity's objects.
+- (NSPersistentStore *)storeOf:(NSPersistentStoreDescription *)description takes:(NSEntityDescription *)entity
+{
+  NSString *configuration = [description fcl_configuration];
+  if (configuration && ![[_model entitiesForConfiguration:configuration] containsObject:entity]) return nil;
+  return description.URL ? [_coordinator persistentStoreForURL:description.URL] : nil;
 }
 
 #pragma mark Syncing
@@ -532,7 +550,14 @@ static NSError *FCLLoadError(NSString *message)
 
 #pragma mark Records
 
-// What an object of that ID is asked, on a context of its own.
+// The database an object's record is in.
+- (FCLDatabaseScope)scopeOf:(NSManagedObject *)object
+{
+  NSPersistentStore *store = object.objectID.persistentStore;
+  FCLStoreMirror *mirror = store ? [self mirrorOfStore:store] : nil;
+  return mirror ? mirror.databaseScope : FCLDatabaseScopePrivate;
+}
+
 - (id)ask:(NSManagedObjectID *)objectID what:(id (^)(NSManagedObject *object))what
 {
   if (!objectID) return nil;
@@ -548,7 +573,7 @@ static NSError *FCLLoadError(NSString *message)
 - (FCLRecord *)recordForManagedObjectID:(NSManagedObjectID *)managedObjectID
 {
   return [self ask:managedObjectID what:^id(NSManagedObject *object) {
-    return [object fcl_record];
+    return [object fcl_recordInScope:[self scopeOf:object]];
   }];
 }
 
@@ -565,7 +590,7 @@ static NSError *FCLLoadError(NSString *message)
 - (FCLRecordID *)recordIDForManagedObjectID:(NSManagedObjectID *)managedObjectID
 {
   return [self ask:managedObjectID what:^id(NSManagedObject *object) {
-    return [object fcl_recordID];
+    return [object fcl_recordIDInScope:[self scopeOf:object]];
   }];
 }
 
@@ -588,9 +613,12 @@ static NSError *FCLLoadError(NSString *message)
   FCLStoreMirror *mirror = store ? [self mirrorOfStore:store] : nil;
   if (store && ![self canModifyManagedObjectsInStore:store]) return NO;
   if (!mirror || objectID.isTemporaryID) return YES;
-  return [mirror userChangesRowsMadeBy:[self ask:objectID what:^id(NSManagedObject *object) {
-    return [object fcl_creator];
-  }]];
+  __block NSString *creator = nil;
+  FCLRecordZoneID *zoneID = [self ask:objectID what:^id(NSManagedObject *object) {
+    creator = [object fcl_creator];
+    return [object fcl_zoneIDInScope:mirror.databaseScope];
+  }];
+  return zoneID && [mirror userChangesRowsOfZoneWithID:zoneID madeBy:creator];
 }
 
 // Whoever may change a record may delete it.

@@ -366,4 +366,44 @@
   XCTAssertEqualObjects(query.recordID.recordName, @"n1");
 }
 
+// Sharing, as source written for CloudKit asks for it: here of a service
+// that keeps no shares, which says so.
+- (void)testSourceWrittenForCloudKitShares
+{
+  FCLAppleNamesStack *stack = [[FCLAppleNamesStack alloc] initWithModel:FCLTestModel() storeURL:[self temporaryURLNamed:@"shares.sqlite"]
+                                                    containerIdentifier:self.containerIdentifier];
+  NSPersistentCloudKitContainer *container = stack.container;
+  NSManagedObject *note = [NSEntityDescription insertNewObjectForEntityForName:@"Note" inManagedObjectContext:container.viewContext];
+  [note setValue:@"Milk" forKey:@"title"];
+  NSError *error = nil;
+  XCTAssertTrue([container.viewContext save:&error], @"%@", error);
+  NSPersistentStore *store = note.objectID.persistentStore;
+  __block CKShare *made = nil;
+  __block NSError *failure = nil;
+  __block NSUInteger told = 0;
+  [container shareManagedObjects:@[ note ] toShare:nil completion:^(NSSet<NSManagedObjectID *> *objectIDs, CKShare *share, CKContainer *cloud, NSError *e) {
+    made = share;
+    failure = e;
+    told++;
+  }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return told == 1; }]);
+  XCTAssertNil(made);
+  XCTAssertEqualObjects(failure.domain, CKErrorDomain);
+  NSDictionary<NSManagedObjectID *, CKShare *> *shares = [container fetchSharesMatchingObjectIDs:@[ note.objectID ] error:&error];
+  XCTAssertEqual(shares.count, (NSUInteger)0);
+  XCTAssertEqual([container fetchSharesInPersistentStore:store error:&error].count, (NSUInteger)0);
+  // Nothing of it is lost for that.
+  XCTAssertEqualObjects([note valueForKey:@"title"], @"Milk");
+  CKUserIdentityLookupInfo *bob = [[CKUserIdentityLookupInfo alloc] initWithEmailAddress:@"bob@example.org"];
+  [container fetchParticipantsMatchingLookupInfos:@[ bob ] intoPersistentStore:store completion:^(NSArray<CKShareParticipant *> *participants, NSError *e) {
+    told++;
+  }];
+  [container acceptShareInvitationsFromMetadata:@[] intoPersistentStore:store completion:^(NSArray<CKShareMetadata *> *accepted, NSError *e) {
+    failure = e;
+    told++;
+  }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return told == 3; }]);
+  XCTAssertEqual(failure.code, CKErrorInvalidArguments, @"a store of the private database");
+}
+
 @end

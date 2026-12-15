@@ -45,8 +45,9 @@ NS_ASSUME_NONNULL_BEGIN
 // zone, or one the owner made: FCLZoneSetHandler). A request is about one
 // zone, the one its FCL-Zone header names (none: the default zone), and
 // has that zone's rows and no others, however a row is reached; a row it
-// makes is in that zone, for good. A device's sync names no zone: it has
-// the default zone's rows, as Core Data's mirror has one zone's at Apple.
+// makes is in that zone, for good. A device's sync is about the zones Core
+// Data keeps objects in, all at once (FCLZonesOfCoreData): the default
+// zone, and those it shares objects in; a row it makes says which.
 @interface FCLOwnedSetHandler : FCLSetHandler
 // Each set of the service whose entity keeps an owner given one of these
 // (the server's own entities' sets one of their own kind, below). Before
@@ -69,13 +70,18 @@ NS_ASSUME_NONNULL_BEGIN
 @interface FCLNamedRowSetHandler : FCLOwnedSetHandler
 // The attribute that is the name. Each kind's own.
 @property (nonatomic, readonly) NSString *nameAttribute;
+// The rows a name is one of, of those its owner has. Default: all.
+@property (nonatomic, readonly, nullable) NSPredicate *predicateForNamesakes;
 // What is wrong with a row of those values; nil: nothing. Each kind's own.
 - (nullable NSError *)problemWithRow:(NSDictionary<NSString *, id> *)values;
 @end
 
-// The set of the users' subscriptions (FCLServerSubscription.h), in a
-// private database and a public one.
+// The set of the users' subscriptions (FCLServerSubscription.h), in each
+// database.
 @interface FCLSubscriptionSetHandler : FCLNamedRowSetHandler
+// Of a private store's, those of the shared database alone; NO: those of
+// the database the store is (FCLServerModel.h).
+@property (nonatomic) BOOL keepsShareds;
 @end
 
 // The set of the users' devices that a push service reaches. Who sends to
@@ -89,10 +95,25 @@ NS_ASSUME_NONNULL_BEGIN
 // Whose rows the request is about: its principal's subject. nil: no one's.
 - (nullable NSString *)fcl_owner;
 // The record zone it is about: what its FCL-Zone header names. nil: the
-// default zone.
+// default zone, or Core Data's.
 - (nullable NSString *)fcl_zone;
+// Whether it is about the zones Core Data keeps objects in, all at once.
+@property (nonatomic, readonly) BOOL fcl_isAboutZonesOfCoreData;
+// Whether it is about that zone (nil: the default zone); and the rows
+// that are in those it is about.
+- (BOOL)fcl_isAboutZone:(nullable NSString *)zone;
+- (NSPredicate *)fcl_predicateForRowsInItsZones;
+// The zone a row it makes is to be in (nil: the default zone), and whose
+// (a shared database's; nil: not said).
+- (nullable NSString *)fcl_zoneOfNewRow;
+- (nullable NSString *)fcl_ownerOfNewRow;
 // The device it is from, as its FCL-Device header names it. nil: not said.
 - (nullable NSString *)fcl_device;
+// What a header of it names; nil: nothing.
+- (nullable NSString *)fcl_valueNamedIn:(NSString *)header;
+// The same of a header that names a user: a subject is any text, and is
+// percent-encoded there.
+- (nullable NSString *)fcl_userNamedIn:(NSString *)header;
 @end
 
 NS_ASSUME_NONNULL_END

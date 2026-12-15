@@ -81,6 +81,7 @@ static NSString *FCLTextOf(NSDictionary<NSString *, id> *fields, NSString *name)
 - (NSString *)zoneOfRow:(NSManagedObject *)row
 {
   NSString *named = row.entity.fcl_isOfRecordZones ? [row valueForKey:FCLZoneNameAttribute]
+                    : [row.entity.name isEqualToString:FCLShareEntityName] ? [row valueForKey:@"zoneName"]
                     : row.entity.fcl_keepsRowsInZones ? [row valueForKey:FCLZoneAttribute] : nil;
   if (named.length) return named;
   return [_zone isEqualToString:FCLCoreDataZone] ? FCLCoreDataZone : FCLRecordZoneDefaultName;
@@ -89,7 +90,9 @@ static NSString *FCLTextOf(NSDictionary<NSString *, id> *fields, NSString *name)
 - (BOOL)isFiredByChange:(FCLRowChange)change ofRow:(NSManagedObject *)row
 {
   // A zone made or deleted is a change of the database's, not a record.
-  if (row.entity.fcl_isOfRecordZones && (_type == FCLSubscriptionTypeQuery || _entity)) return NO;
+  // So is a share, and who is in it.
+  if (row.entity.fcl_isServersOwn && (_type == FCLSubscriptionTypeQuery || _entity)) return NO;
+  if ([row.entity.name isEqualToString:FCLShareParticipantEntityName]) return _type == FCLSubscriptionTypeDatabase;
   if (_zone && ![[self zoneOfRow:row] isEqualToString:_zone]) return NO;
   if (_entity && ![row.entity isKindOfEntity:_entity]) return NO;
   if (_type != FCLSubscriptionTypeQuery) return YES;
@@ -108,7 +111,7 @@ static NSString *FCLTextOf(NSDictionary<NSString *, id> *fields, NSString *name)
 // none, or is not theirs to read.
 - (NSPropertyDescription *)propertyOfField:(NSString *)field ofRow:(NSManagedObject *)row
 {
-  NSString *name = [_zone isEqualToString:FCLCoreDataZone] && [field hasPrefix:FCLCoreDataPrefix] ? [field substringFromIndex:FCLCoreDataPrefix.length] : field;
+  NSString *name = _zone.fcl_isCoreDataZoneName && [field hasPrefix:FCLCoreDataPrefix] ? [field substringFromIndex:FCLCoreDataPrefix.length] : field;
   NSPropertyDescription *property = row.entity.propertiesByName[name];
   return property && [_mapper servesProperty:property] ? property : nil;
 }
@@ -191,7 +194,8 @@ static NSString *FCLTextOf(NSDictionary<NSString *, id> *fields, NSString *name)
   NSMutableDictionary *fired = [@{ @"sid": _subscriptionID, @"dbs": @(_scope) } mutableCopy];
   if (_type != FCLSubscriptionTypeDatabase) {
     fired[@"zid"] = [self zoneOfRow:row];
-    fired[@"zoid"] = FCLCurrentUserDefaultName;
+    // In the shared database a zone is another user's.
+    fired[@"zoid"] = (_scope == FCLDatabaseScopeShared ? [row valueForKey:FCLOwnerAttribute] : nil) ?: FCLCurrentUserDefaultName;
   }
   BOOL query = _type == FCLSubscriptionTypeQuery;
   // A zone's or a database's is of a save, not of a record: it says

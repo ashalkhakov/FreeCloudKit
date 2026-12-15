@@ -56,9 +56,14 @@ FreeCloudKit_OBJC_FILES = \
 	Source/FreeCloudKit/FCLOperation.m \
 	Source/FreeCloudKit/FCLChanges.m \
 	Source/FreeCloudKit/FCLZones.m \
+	Source/FreeCloudKit/FCLUserIdentity.m \
+	Source/FreeCloudKit/FCLShare.m \
+	Source/FreeCloudKit/FCLShareType.m \
+	Source/FreeCloudKit/FCLSharing.m \
 	Source/FreeCloudKit/FCLSubscription.m \
 	Source/FreeCloudKit/FCLNotification.m \
 	Source/FreeCloudKit/FCLNotifications.m \
+	Source/FreeCloudKit/FCLTransport.m \
 	Source/FreeCloudKit/FCLDevice.m \
 	Source/FreeCloudKit/FCLPushListener.m \
 	Source/FreeCloudKit/FCLPushMessage.m \
@@ -68,8 +73,12 @@ FreeCloudKit_OBJC_FILES = \
 	Source/FreeCloudKit/FCLStoreMigration.m \
 	Source/FreeCloudKit/FCLStoreAccount.m \
 	Source/FreeCloudKit/FCLStoreEvents.m \
+	Source/FreeCloudKit/FCLStoreZones.m \
+	Source/FreeCloudKit/FCLStoreShares.m \
 	Source/FreeCloudKit/FCLStoreMirror.m \
-	Source/FreeCloudKit/FCLPersistentCloudKitContainer.m
+	Source/FreeCloudKit/FCLStoreSharing.m \
+	Source/FreeCloudKit/FCLPersistentCloudKitContainer.m \
+	Source/FreeCloudKit/FCLPersistentCloudKitContainerSharing.m
 
 FreeCloudKit_HEADER_FILES = \
 	FreeCloudKit.h \
@@ -85,13 +94,17 @@ FreeCloudKit_HEADER_FILES = \
 	FCLOperation.h \
 	FCLChanges.h \
 	FCLZones.h \
+	FCLUserIdentity.h \
+	FCLShare.h \
+	FCLSharing.h \
 	FCLSubscription.h \
 	FCLNotification.h \
 	FCLNotifications.h \
 	FCLPushMessage.h \
 	FCLModel.h \
 	FCLPersistentCloudKitContainer.h \
-	FCLPersistentCloudKitContainerEventRequest.h
+	FCLPersistentCloudKitContainerEventRequest.h \
+	FCLPersistentCloudKitContainerSharing.h
 
 FreeCloudKit_HEADER_FILES_DIR = Source/FreeCloudKit/include/FreeCloudKit
 FreeCloudKit_HEADER_FILES_INSTALL_DIR = FreeCloudKit

@@ -30,7 +30,7 @@ query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"title" asce
 
 | CloudKit | Notes |
 |---|---|
-| `CKContainer` `privateCloudDatabase`, `publicCloudDatabase`, `databaseWithDatabaseScope:` | `sharedCloudDatabase` exists but every call fails with `CKErrorBadDatabase` |
+| `CKContainer` `privateCloudDatabase`, `publicCloudDatabase`, `sharedCloudDatabase`, `databaseWithDatabaseScope:` | |
 | `CKDatabase` `fetchRecordWithID:`, `saveRecord:`, `deleteRecordWithID:`, `performQuery:inZoneWithID:`, `addOperation:` | `performQuery:` follows every page and returns all results |
 | `CKFetchRecordsOperation` | `recordIDs`, `desiredKeys`, per-record and completion blocks |
 | `CKModifyRecordsOperation` | `savePolicy`, `atomic`, per-record save and delete blocks, completion block |
@@ -42,6 +42,8 @@ query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"title" asce
 | `CKFetchRecordZoneChangesOperation`, `CKFetchDatabaseChangesOperation`, `CKServerChangeToken` | What changed since a token, see [Fetching changes](#fetching-changes) |
 | `CKRecordZone`, `CKModifyRecordZonesOperation`, `CKFetchRecordZonesOperation`, `saveRecordZone:`, `deleteRecordZoneWithID:`, `fetchAllRecordZonesWithCompletionHandler:`, `fetchRecordZoneWithID:` | Two zones every database has, and in the private database the zones the user creates, see [Zones](#zones) |
 | `CKQuerySubscription`, `CKRecordZoneSubscription`, `CKDatabaseSubscription`, `CKNotificationInfo`, `CKNotification`, `CKModifySubscriptionsOperation`, `CKFetchSubscriptionsOperation` | See [Notifications](notifications.md) |
+| `CKShare`, `CKShareParticipant`, `CKShareMetadata`, `CKRecord` `parent` and `share`, `CKFetchShareMetadataOperation`, `CKAcceptSharesOperation`, `CKFetchShareParticipantsOperation` | See [Sharing](#sharing) |
+| `CKUserIdentity`, `CKUserIdentityLookupInfo`, `CKDiscoverUserIdentitiesOperation`, `CKDiscoverAllUserIdentitiesOperation` | Users are found by an exact e-mail address or record ID. Nobody can list users: discovering all finds no one |
 
 Completion blocks run on a background queue, as CloudKit's do.
 
@@ -298,7 +300,9 @@ CKRecordZone *trips = [[CKRecordZone alloc] initWithZoneName:@"Trips"];
 
 - Record types and fields in a zone you created are named as in the
   default zone (`Note`, `title`). All zones share the server's model.
-- A record stays in the zone it was created in. Its name is unique within
+- A record stays in the zone it was created in (a Core Data container moves
+  the records of objects it shares, see
+  [below](#differences-from-cloudkit)). Its name is unique within
   that zone: two zones can each have a record named `paris`.
 - A reference points to a record in the same zone. Saving a reference to
   a record of another zone fails.
@@ -317,6 +321,41 @@ Errors: `CKErrorZoneNotFound` for a zone the database does not have
 database has or creating a zone with a name that is not allowed (see
 the differences below), and `CKErrorServerRejectedRequest` when creating
 a zone in the public database.
+
+## Sharing
+
+A user can share one record and the records under it (`parent`), or a whole
+zone, with other users of the same container. The records stay in the
+owner's private database. The others read and write them through their
+`sharedCloudDatabase`.
+
+```objc
+CKShare *share = [[CKShare alloc] initWithRootRecord:folder];   // folder is in a zone the user created
+share[CKShareTitleKey] = @"Holidays";
+[share addParticipant:bob];                                     // found with CKFetchShareParticipantsOperation
+CKModifyRecordsOperation *save = [[CKModifyRecordsOperation alloc] initWithRecordsToSave:@[ folder, share ] recordIDsToDelete:nil];
+// when saved: send share.URL to Bob
+```
+
+The other user's app passes the URL to `CKFetchShareMetadataOperation`, and
+the metadata to `CKAcceptSharesOperation`. The shared zone then appears in
+their shared database. Its `ownerName` is the owner's user record name.
+
+- Records in the default zone cannot be shared, as in CloudKit.
+- A record is in at most one share. Sharing it again, or sharing a zone that
+  has a shared record in it, fails with `CKErrorAlreadyShared`.
+- `publicPermission` decides what anyone with the link may do. The default,
+  `CKShareParticipantPermissionNone`, lets in only those invited.
+- A participant who may only read gets `CKErrorPermissionFailure` when they
+  save.
+- Deleting the share in the owner's database ends it. Deleting it, or its
+  zone, in the shared database makes the user leave it.
+- When the user joins or leaves a share, or it ends, their change tokens of
+  its zone expire (`CKErrorChangeTokenExpired`): fetch again with no token.
+- A subscription in the shared database must be a `CKDatabaseSubscription`.
+
+Who can be invited, and what the link looks like, is set on the server:
+[Sharing](server.md#sharing).
 
 ## Fetching changes
 
@@ -412,9 +451,14 @@ changes.recordZoneFetchCompletionBlock = ^(CKRecordZoneID *zoneID, CKServerChang
   private database only.
 - **Zones exist in the private database of `fcl-serve` only.** The public
   database has just its two zones, and so does another OData service.
-- **Synced devices see the default zone only.** A store mirrored by
-  `NSPersistentCloudKitContainer` sends and receives the default zone's
-  records. Records in a zone you created are reached through `CKDatabase`.
+- **Synced devices see the default zone and Core Data's share zones.** A
+  store mirrored by `NSPersistentCloudKitContainer` sends and receives the
+  default zone's records and those of the zones it shares objects in
+  (`com.apple.coredata.cloudkit.share.…`, records named with `CD_`). Records
+  in a zone you created are reached through `CKDatabase`.
+- **Sharing an object through a Core Data container moves its record** from
+  the default zone to a share zone. Fetching the default zone's changes
+  reports it as deleted there.
 - **A zone's name** is ASCII without spaces, at most 255 characters, and
   does not start with `_`.
 - **An atomic save covers all its records**, also when they are in
@@ -441,5 +485,5 @@ changes.recordZoneFetchCompletionBlock = ^(CKRecordZoneID *zoneID, CKServerChang
   `fetchRecordWithID:`) and change that one.
 - **A database's save looks like a server-side change to synced devices.**
   If a device changed the same object, the later change wins.
-
-Not implemented: `CKShare` and the shared database, and user discovery.
+- **There are no administrators of a share**, only its owner and
+  participants, and no sharing by phone number.

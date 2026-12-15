@@ -19,17 +19,6 @@
   self.timesEmptied++;
 }
 
-- (NSPersistentStoreDescription *)storeNamed:(NSString *)name of:(FCLContainer *)cloud scope:(FCLDatabaseScope)scope
-                               configuration:(NSString *)configuration
-{
-  NSPersistentStoreDescription *description = [NSPersistentStoreDescription persistentStoreDescriptionWithURL:[self temporaryURLNamed:name]];
-  description.configuration = configuration;
-  FCLPersistentCloudKitContainerOptions *options = [[FCLPersistentCloudKitContainerOptions alloc] initWithContainerIdentifier:cloud.containerIdentifier];
-  options.databaseScope = scope;
-  description.fclCloudKitContainerOptions = options;
-  return description;
-}
-
 // A device of the user's with a store for the private database, then one
 // for the public.
 - (FCLPersistentCloudKitContainer *)deviceWithBothOf:(FCLContainer *)cloud
@@ -40,52 +29,6 @@
                                [self storeNamed:@"public.sqlite" of:cloud scope:FCLDatabaseScopePublic configuration:nil] ]];
   [self.made addObject:device];
   return device;
-}
-
-- (NSPersistentStore *)store:(NSUInteger)number of:(FCLPersistentCloudKitContainer *)device
-{
-  return [device.persistentStoreCoordinator persistentStoreForURL:device.persistentStoreDescriptions[number].URL];
-}
-
-- (NSManagedObject *)noteTitled:(NSString *)title in:(NSPersistentStore *)store context:(NSManagedObjectContext *)context
-{
-  NSManagedObject *note = [NSEntityDescription insertNewObjectForEntityForName:@"Note" inManagedObjectContext:context];
-  if (store) [context assignObject:note toPersistentStore:store];
-  [note setValue:title forKey:@"title"];
-  return note;
-}
-
-- (void)saveContext:(NSManagedObjectContext *)context
-{
-  NSError *error = nil;
-  XCTAssertTrue([context save:&error], @"%@", error);
-}
-
-// The titles of one store's notes.
-- (NSArray<NSString *> *)titlesIn:(NSUInteger)number of:(FCLPersistentCloudKitContainer *)device
-{
-  NSManagedObjectContext *context = [device newBackgroundContext];
-  __block NSArray *titles = nil;
-  [context performBlockAndWait:^{
-    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Note"];
-    request.affectedStores = @[ [self store:number of:device] ];
-    request.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"title" ascending:YES] ];
-    titles = [[context executeFetchRequest:request error:NULL] valueForKey:@"title"];
-  }];
-  return titles;
-}
-
-- (NSManagedObjectID *)noteTitled:(NSString *)title inStore:(NSUInteger)number of:(FCLPersistentCloudKitContainer *)device
-{
-  NSManagedObjectContext *context = [device newBackgroundContext];
-  __block NSManagedObjectID *objectID = nil;
-  [context performBlockAndWait:^{
-    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Note"];
-    request.affectedStores = @[ [self store:number of:device] ];
-    request.predicate = [NSPredicate predicateWithFormat:@"title == %@", title];
-    objectID = [(NSManagedObject *)[context executeFetchRequest:request error:NULL].firstObject objectID];
-  }];
-  return objectID;
 }
 
 - (void)testEachStoreHasItsOwnDatabase

@@ -3,55 +3,15 @@
 
 #import "FCLDevice.h"
 #import "FCLRecordSchema.h"
+#import "FCLTransport.h"
 
 // What the container's secrets keep it under.
 static NSString * const FCLDeviceSecrets = @"FreeCloudKit.device";
 
-// A transport that hands each exchange on with a header more.
-@interface FCLDeviceTransport : NSObject <ODataTransport>
-- (instancetype)initWithDevice:(FCLDevice *)device transport:(id<ODataTransport>)transport;
-@end
-
-@interface FCLDevice ()
+@interface FCLDevice () <FCLRequestAmending>
 // The FCL-Device header's value.
 @property (atomic, readonly, copy) NSString *said;
 @end
-
-@implementation FCLDeviceTransport {
-  FCLDevice *_device;
-  id<ODataTransport> _transport;
-}
-
-- (instancetype)initWithDevice:(FCLDevice *)device transport:(id<ODataTransport>)transport
-{
-  self = [super init];
-  if (!self) return nil;
-  _device = device;
-  _transport = transport;
-  return self;
-}
-
-- (void)startExchange:(ODataExchange *)exchange
-{
-  NSMutableURLRequest *request = [exchange.request mutableCopy];
-  [request setValue:_device.said forHTTPHeaderField:FCLDeviceHeader];
-  ODataExchange *sent = [[ODataExchange alloc] initWithRequest:request target:self action:@selector(exchangeDidFinish:)];
-  sent.context = exchange;
-  [_transport startExchange:sent];
-}
-
-- (void)exchangeDidFinish:(ODataExchange *)sent
-{
-  ODataExchange *exchange = sent.context;
-  exchange.URLResponse = sent.URLResponse;
-  exchange.data = sent.data;
-  exchange.error = sent.error;
-  [exchange finish];
-}
-
-@end
-
-#pragma mark -
 
 @implementation FCLDevice {
   __weak FCLContainer *_container;
@@ -78,7 +38,12 @@ static NSString * const FCLDeviceSecrets = @"FreeCloudKit.device";
 
 - (id<ODataTransport>)transportOver:(id<ODataTransport>)transport
 {
-  return [[FCLDeviceTransport alloc] initWithDevice:self transport:transport ?: ODataDefaultTransport()];
+  return [[FCLAmendingTransport alloc] initWithAmender:self transport:transport];
+}
+
+- (void)amendRequest:(NSMutableURLRequest *)request
+{
+  [request setValue:self.said forHTTPHeaderField:FCLDeviceHeader];
 }
 
 #pragma mark Registered for a push service

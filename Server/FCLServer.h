@@ -63,6 +63,10 @@ NS_ASSUME_NONNULL_BEGIN
 //   PublicPermissions  a permissions file (ODataKit's docs/permissions.md)
 //                for the public databases, in place of that rule: who
 //                reads, adds, changes and deletes what
+//   ShareURL     what the link of a share begins with, the share's secret
+//                after it: the app's own scheme (notes://share/), which
+//                opens the app. None: the app's library makes one of the
+//                container's identifier
 //   ServiceRoot  the container's service root, as the apps are told it
 //                (FCLContainer's serviceRoot): the public URL the server
 //                is reached at. Default http://127.0.0.1:<Port>/
@@ -105,6 +109,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) BOOL publicRowsAreTheirCreators;
 @property (nonatomic, readonly, nullable) NSURL *publicPermissionsURL;
 @property (nonatomic, readonly, copy, nullable) NSString *publicWritersProblem;
+// What the links of shares begin with, ready for a secret to follow; nil:
+// not said. And what is wrong with what ShareURL says.
+@property (nonatomic, readonly, copy, nullable) NSString *shareURL;
+@property (nonatomic, readonly, copy, nullable) NSString *shareURLProblem;
 // With a slash at its end, as requests are written against it.
 @property (nonatomic, readonly) NSURL *serviceRoot;
 // Where a database is asked for: its name under the service root.

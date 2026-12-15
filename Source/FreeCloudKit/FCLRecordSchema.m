@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #import "FCLRecordSchema.h"
+#import "FCLShareType.h"
 #import <ODataKit/ODataSchema.h>
 #import <ODataKit/ODataValue.h>
 #import <ODataKit/ODataExpression.h>
@@ -79,10 +80,6 @@ static Class FCLClassOfListElement(NSString *type)
 - (nullable FCLRecordType *)typeOfEntity:(NSEntityDescription *)entity prefix:(NSString *)prefix;
 @end
 
-@interface FCLRecordType ()
-- (nullable instancetype)initWithSchema:(FCLRecordSchema *)schema entity:(NSEntityDescription *)entity prefix:(NSString *)prefix;
-@end
-
 #pragma mark -
 
 @implementation FCLRecordSchema {
@@ -90,7 +87,7 @@ static Class FCLClassOfListElement(NSString *type)
   NSMutableDictionary<NSString *, id> *_types;   // by name; NSNull: none
 }
 
-- (instancetype)initWithMetadata:(NSData *)metadata serviceRoot:(NSURL *)serviceRoot error:(NSError **)error
+- (instancetype)initWithMetadata:(NSData *)metadata serviceRoot:(NSURL *)serviceRoot scope:(FCLDatabaseScope)scope error:(NSError **)error
 {
   self = [super init];
   if (!self) return nil;
@@ -101,6 +98,7 @@ static Class FCLClassOfListElement(NSString *type)
     return nil;
   }
   _serviceRoot = [serviceRoot copy];
+  _scope = scope;
   _model = [ODataModelBuilder modelWithSchema:schema];
   _mapper = [[ODataPropertyMapper alloc] init];
   _mapper.schema = schema;
@@ -118,7 +116,8 @@ static Class FCLClassOfListElement(NSString *type)
   @synchronized (_types) {
     id type = _types[name];
     if (!type) {
-      type = [[FCLRecordType alloc] initWithSchema:self entity:entity prefix:prefix] ?: [NSNull null];
+      Class kind = [entity.name isEqualToString:FCLShareEntityName] ? [FCLShareType class] : [FCLRecordType class];
+      type = [[kind alloc] initWithSchema:self entity:entity prefix:prefix] ?: [NSNull null];
       _types[name] = type;
     }
     return type == [NSNull null] ? nil : type;
@@ -131,11 +130,12 @@ static Class FCLClassOfListElement(NSString *type)
 {
   NSEntityDescription *root = entity;
   while (root.superentity) root = root.superentity;
-  return [@[ FCLZoneEntityName, FCLSubscriptionEntityName, FCLPushDeviceEntityName ] containsObject:root.name];
+  return [@[ FCLZoneEntityName, FCLSubscriptionEntityName, FCLPushDeviceEntityName, FCLShareEntityName ] containsObject:root.name];
 }
 
 - (FCLRecordType *)typeNamed:(NSString *)recordType
 {
+  if ([recordType isEqualToString:FCLRecordTypeShare]) return self.shareType;
   NSDictionary<NSString *, NSEntityDescription *> *entities = _model.entitiesByName;
   NSEntityDescription *entity = entities[recordType];
   NSString *prefix = @"";
@@ -163,6 +163,11 @@ static Class FCLClassOfListElement(NSString *type)
   return [self serversOwnTypeNamed:FCLSubscriptionEntityName with:@"subscriptionID"];
 }
 
+- (FCLRecordType *)shareType
+{
+  return [self serversOwnTypeNamed:FCLShareEntityName with:@"shareName"];
+}
+
 - (FCLRecordType *)pushDeviceType
 {
   return [self serversOwnTypeNamed:FCLPushDeviceEntityName with:@"deviceID"];
@@ -172,41 +177,73 @@ static Class FCLClassOfListElement(NSString *type)
 // what is no zone of the database's, nor one a user may have made.
 - (NSString *)prefixOfZoneWithID:(FCLRecordZoneID *)zoneID
 {
-  if ([zoneID.zoneName isEqualToString:FCLRecordZoneDefaultName]) return @"";
-  if ([zoneID.zoneName isEqualToString:FCLCoreDataZoneName]) return FCLCoreDataPrefix;
-  return [self zoneMayBeUsersOwn:zoneID] ? @"" : nil;
+  if (_scope != FCLDatabaseScopeShared) {
+    if ([zoneID.zoneName isEqualToString:FCLRecordZoneDefaultName]) return @"";
+    if ([zoneID.zoneName isEqualToString:FCLCoreDataZoneName]) return FCLCoreDataPrefix;
+  }
+  if (![self zoneMayBeUsersOwn:zoneID]) return nil;
+  return zoneID.zoneName.fcl_isCoreDataZoneName ? FCLCoreDataPrefix : @"";
 }
 
 - (BOOL)zoneMayBeUsersOwn:(FCLRecordZoneID *)zoneID
 {
   NSString *name = zoneID.zoneName;
   if (!name.length || [name isEqualToString:FCLRecordZoneDefaultName] || [name isEqualToString:FCLCoreDataZoneName]) return NO;
+  // What others share is someone's, who is named.
+  if (_scope == FCLDatabaseScopeShared && [self ownerSaidOfZone:zoneID] == nil) return NO;
   return self.zoneType != nil;
 }
 
 - (BOOL)zoneWithID:(FCLRecordZoneID *)zoneID namesType:(FCLRecordType *)type
 {
-  return ![self zoneMayBeUsersOwn:zoneID] || [type.zoneID.zoneName isEqualToString:FCLRecordZoneDefaultName];
+  // (A share is named alike in every zone.)
+  return type == self.shareType || ![self zoneMayBeUsersOwn:zoneID] || type.zoneID.zoneName.fcl_isCoreDataZoneName == zoneID.zoneName.fcl_isCoreDataZoneName;
 }
 
-- (NSString *)nameSaidOfZone:(FCLRecordZoneID *)zoneID
+// Whose zone of a shared database it is; nil: nobody is named.
+- (NSString *)ownerSaidOfZone:(FCLRecordZoneID *)zoneID
 {
-  return [self zoneMayBeUsersOwn:zoneID] ? zoneID.zoneName : nil;
+  NSString *owner = _scope == FCLDatabaseScopeShared ? zoneID.ownerName : nil;
+  return owner.length && ![owner isEqualToString:FCLCurrentUserDefaultName] ? owner : nil;
+}
+
+- (NSDictionary<NSString *, NSString *> *)headersAboutZone:(FCLRecordZoneID *)zoneID
+{
+  if (!zoneID || ![self zoneMayBeUsersOwn:zoneID]) return @{};
+  NSMutableDictionary<NSString *, NSString *> *headers = [NSMutableDictionary dictionaryWithObject:zoneID.zoneName forKey:FCLZoneHeader.lowercaseString];
+  // (A subject is any text: what a header cannot have in it is escaped.)
+  headers[FCLZoneOwnerHeader.lowercaseString] =
+      [[self ownerSaidOfZone:zoneID] stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLHostAllowedCharacterSet]];
+  return headers;
+}
+
+- (NSString *)keyOfZone:(FCLRecordZoneID *)zoneID
+{
+  NSString *owner = [self ownerSaidOfZone:zoneID];
+  return owner ? [NSString stringWithFormat:@"%@\n%@", zoneID.zoneName, owner] : zoneID.zoneName;
+}
+
+- (FCLRecordZoneID *)zoneIDOfKey:(NSString *)key
+{
+  NSRange end = [key rangeOfString:@"\n"];
+  if (end.location == NSNotFound) return [[FCLRecordZoneID alloc] initWithZoneName:key ownerName:FCLCurrentUserDefaultName];
+  return [[FCLRecordZoneID alloc] initWithZoneName:[key substringToIndex:end.location] ownerName:[key substringFromIndex:NSMaxRange(end)]];
 }
 
 - (NSDictionary *)request:(NSDictionary *)request aboutZone:(FCLRecordZoneID *)zoneID
 {
-  NSString *said = [self nameSaidOfZone:zoneID];
-  if (!said) return request;
+  NSDictionary<NSString *, NSString *> *said = [self headersAboutZone:zoneID];
+  if (!said.count) return request;
   NSMutableDictionary *about = [request mutableCopy];
   NSMutableDictionary *headers = [request[@"headers"] mutableCopy] ?: [NSMutableDictionary dictionary];
-  headers[FCLZoneHeader.lowercaseString] = said;
+  [headers addEntriesFromDictionary:said];
   about[@"headers"] = headers;
   return about;
 }
 
 - (NSArray<FCLRecordZone *> *)zones
 {
+  if (_scope == FCLDatabaseScopeShared) return @[];
   return @[ [FCLRecordZone defaultRecordZone], [[FCLRecordZone alloc] initWithZoneName:FCLCoreDataZoneName] ];
 }
 
@@ -227,6 +264,7 @@ static Class FCLClassOfListElement(NSString *type)
     FCLRecordType *type = [self typeOfEntity:entity prefix:prefix];
     if (type) [types addObject:type];
   }
+  if ([self zoneMayBeUsersOwn:zoneID] && self.shareType) [types addObject:(FCLRecordType *)self.shareType];
   return types;
 }
 
@@ -235,7 +273,6 @@ static Class FCLClassOfListElement(NSString *type)
 #pragma mark -
 
 @implementation FCLRecordType {
-  __weak FCLRecordSchema *_schema;
   ODataPropertyMapper *_mapper;
   ODataQueryBuilder *_builder;
   NSEntityDescription *_entity;
@@ -278,7 +315,8 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
   NSMutableDictionary<NSString *, NSPropertyDescription *> *fields = [NSMutableDictionary dictionary];
   NSMutableDictionary<NSString *, NSAttributeDescription *> *facts = [NSMutableDictionary dictionary];
   NSSet<NSString *> *kept = [NSSet setWithObjects:FCLCreationDateAttribute, FCLModificationDateAttribute, FCLCreatorAttribute,
-                                                  FCLModifierAttribute, FCLZoneAttribute, nil];
+                                                  FCLModifierAttribute, FCLZoneAttribute, FCLOwnerAttribute, FCLShareAttribute,
+                                                  FCLParentTypeAttribute, FCLParentNameAttribute, nil];
   NSDictionary<NSString *, NSAttributeDescription *> *attributes = entity.attributesByName;
   for (NSString *each in attributes) {
     NSAttributeDescription *attribute = attributes[each];
@@ -339,7 +377,7 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
 
 + (NSString *)nameOfType:(NSString *)nameAtService inZone:(FCLRecordZoneID *)zoneID
 {
-  return [zoneID.zoneName isEqualToString:FCLCoreDataZoneName] ? [FCLCoreDataPrefix stringByAppendingString:nameAtService] : nameAtService;
+  return zoneID.zoneName.fcl_isCoreDataZoneName ? [FCLCoreDataPrefix stringByAppendingString:nameAtService] : nameAtService;
 }
 
 - (FCLRecordZoneID *)zoneID
@@ -541,8 +579,13 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
 
 - (NSDictionary *)requestReadingNames:(NSArray<NSString *> *)names desiredKeys:(NSArray<NSString *> *)desiredKeys error:(NSError **)error
 {
+  return [self requestReadingRowsWhose:[NSPredicate predicateWithFormat:@"%K IN %@", _key.name, names] desiredKeys:desiredKeys error:error];
+}
+
+- (NSDictionary *)requestReadingRowsWhose:(NSPredicate *)predicate desiredKeys:(NSArray<NSString *> *)desiredKeys error:(NSError **)error
+{
   NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:_entity.name];
-  fetch.predicate = [NSPredicate predicateWithFormat:@"%K IN %@", _key.name, names];
+  fetch.predicate = predicate;
   NSURL *url = [self URLOfFetch:fetch desiredKeys:desiredKeys error:error];
   if (!url) return nil;
   return @{ @"method": @"GET", @"url": url.absoluteString, @"headers": @{ @"accept": @"application/json" } };
@@ -614,6 +657,12 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
 
 - (NSString *)nameOfRow:(NSDictionary *)row
 {
+  return [self keyOfRow:row];
+}
+
+// What the row itself is called.
+- (NSString *)keyOfRow:(NSDictionary *)row
+{
   id name = [row isKindOfClass:[NSDictionary class]] ? row[_keyWire] : nil;
   return [name isKindOfClass:[NSString class]] ? name : nil;
 }
@@ -638,17 +687,38 @@ static NSDate *FCLDateOfStamp(id stamp)
   return value == [NSNull null] ? nil : value;
 }
 
+- (NSString *)ownerOfRow:(NSDictionary *)row
+{
+  id owner = [self fact:FCLOwnerAttribute ofRow:row];
+  return [owner isKindOfClass:[NSString class]] && [owner length] ? owner : nil;
+}
+
+// The record the row has for a parent, and the share it is in: each by a
+// reference, in the record's zone.
+- (void)takeHierarchyOfRow:(NSDictionary *)row into:(FCLRecord *)record
+{
+  NSString *parent = [self fact:FCLParentNameAttribute ofRow:row], *type = [self fact:FCLParentTypeAttribute ofRow:row];
+  NSString *share = [self fact:FCLShareAttribute ofRow:row];
+  FCLRecordZoneID *zoneID = record.recordID.zoneID;
+  FCLRecordID *parentID = parent ? [[FCLRecordID alloc] initWithRecordName:parent zoneID:zoneID] : nil;
+  if (type) parentID = [parentID fcl_IDOfType:[FCLRecordType nameOfType:type inZone:zoneID]];
+  FCLRecordID *shareID = share ? [[[FCLRecordID alloc] initWithRecordName:share zoneID:zoneID] fcl_IDOfType:FCLRecordTypeShare] : nil;
+  [record fcl_takeParent:parentID ? [[FCLReference alloc] initWithRecordID:parentID action:FCLReferenceActionNone] : nil
+                   share:shareID ? [[FCLReference alloc] initWithRecordID:shareID action:FCLReferenceActionNone] : nil];
+}
+
 // The record is at the service as that row of it, under that ETag.
 - (void)record:(FCLRecord *)record isAtServiceAsRow:(NSDictionary *)row ETag:(NSString *)etag
 {
   NSDate *modified = [self fact:FCLModificationDateAttribute ofRow:row] ?: (_modifiedWire ? FCLDateOfStamp(row[_modifiedWire]) : nil);
   [record fcl_isAtService:etag modified:modified created:[self fact:FCLCreationDateAttribute ofRow:row]
                   creator:[self fact:FCLCreatorAttribute ofRow:row] modifier:[self fact:FCLModifierAttribute ofRow:row]];
+  if (_facts[FCLShareAttribute]) [self takeHierarchyOfRow:row into:record];
 }
 
 - (FCLRecord *)recordOfRow:(NSDictionary *)row zoneID:(FCLRecordZoneID *)zoneID
 {
-  NSString *name = [self nameOfRow:row];
+  NSString *name = [self keyOfRow:row];
   if (!name) return nil;
   // A row of a set says when it is of a derived type.
   id said = row[@"@odata.type"] ?: row[@"@type"];
@@ -824,6 +894,21 @@ static NSDate *FCLDateOfStamp(id stamp)
   if (later) [sent minusSet:later];
   NSMutableDictionary<NSString *, id> *body = [self bodyOfFields:sent of:record error:error];
   if (!body) return nil;
+  if (record.fcl_parentIsToBeSaved || (policy == FCLRecordSaveAllKeys && record.parent)) {
+    NSAttributeDescription *parentName = _facts[FCLParentNameAttribute], *parentType = _facts[FCLParentTypeAttribute];
+    FCLRecordID *parent = record.parent.recordID;
+    if (!parentName || !parentType) {
+      if (error) *error = [NSError fcl_errorOfInvalidArguments:@"This database keeps no parents of records: a private one does, of a server that shares."];
+      return nil;
+    }
+    FCLRecordType *type = parent.fcl_recordType ? [_schema typeNamed:parent.fcl_recordType] : nil;
+    if (parent && !type) {
+      if (error) *error = [NSError fcl_errorOfInvalidArguments:@"The parent %@ of the record %@ is not there.", parent.recordName, record.recordID.recordName];
+      return nil;
+    }
+    body[[_mapper propertyForAttribute:parentName]] = parent ? parent.recordName : [NSNull null];
+    body[[_mapper propertyForAttribute:parentType]] = parent ? type.nameAtService : [NSNull null];
+  }
   NSMutableDictionary<NSString *, NSString *> *headers = [self headersOfSaving];
   if (policy == FCLRecordSaveIfServerRecordUnchanged) {
     if (etag) headers[@"if-match"] = etag;

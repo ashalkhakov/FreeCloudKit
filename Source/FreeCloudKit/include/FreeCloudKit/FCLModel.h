@@ -60,6 +60,22 @@
 //     production) and topic, of an apns one; container, the container's
 //     identifier
 //
+//   FCLShare          in a private database, what its user shares with
+//     others (FCLShare.h), a row a share: shareName, its record's name;
+//     zoneName, the record zone it is in; rootType and rootName, the record
+//     it is of (none: the whole zone); publicPermission
+//     (CKShareParticipantPermission); secret, what its URL ends in, the
+//     service's to make; participants, a JSON array of who is in it, as
+//     the service last said or as its owner asks; fields, the app's own
+//     fields of it (its title), as a JSON object
+//
+// and of each record, in a private database, which record is its parent
+// (fclParentType, fclParentName).
+//
+// The shared database has the rows others share with its user, and is
+// asked as a private one is, with one header more: FCL-Zone-Owner, the
+// subject of whoever the zone is of.
+//
 // A request says which device sent it in a header (FCL-Device): the name
 // it is registered by for push, if it is, then a slash, and a name of the
 // running app's own. What it changes is not told back to it.
@@ -81,14 +97,30 @@ FCL_EXPORT NSString * const FCLModificationDateAttribute;   // @"fclModification
 FCL_EXPORT NSString * const FCLCreatorAttribute;            // @"fclCreator"
 FCL_EXPORT NSString * const FCLModifierAttribute;           // @"fclModifier"
 FCL_EXPORT NSString * const FCLZoneAttribute;               // @"fclZone"
+// Whose it is, in a private or shared database: a subject.
+FCL_EXPORT NSString * const FCLOwnerAttribute;              // @"fclOwner"
 // The record zones a service keeps: the entity's name, where a row has
 // its zone's name, and the header a request names its zone in.
 FCL_EXPORT NSString * const FCLZoneEntityName;              // @"FCLRecordZone"
 FCL_EXPORT NSString * const FCLZoneNameAttribute;           // @"name"
 FCL_EXPORT NSString * const FCLZoneHeader;                  // @"FCL-Zone"
+FCL_EXPORT NSString * const FCLZoneOwnerHeader;             // @"FCL-Zone-Owner"
+// What that header has for a container's store: the default zone and
+// those Core Data shares objects in, all at once; and the headers that
+// say, with such a request, which of them a row it makes is to be in.
+FCL_EXPORT NSString * const FCLZonesOfCoreData;             // @"com.apple.coredata.cloudkit.*"
+FCL_EXPORT NSString * const FCLNewRowZoneHeader;            // @"FCL-New-Row-Zone"
+FCL_EXPORT NSString * const FCLNewRowZoneOwnerHeader;       // @"FCL-New-Row-Zone-Owner"
+// A record's parent, whose share it is in too.
+FCL_EXPORT NSString * const FCLParentTypeAttribute;         // @"fclParentType"
+FCL_EXPORT NSString * const FCLParentNameAttribute;         // @"fclParentName"
+// The share it is in by its parents: the name of the share's row, the
+// service's to say.
+FCL_EXPORT NSString * const FCLShareAttribute;              // @"fclShare"
 // What it keeps of its users besides, and the header that names a device.
 FCL_EXPORT NSString * const FCLSubscriptionEntityName;      // @"FCLSubscription"
 FCL_EXPORT NSString * const FCLPushDeviceEntityName;        // @"FCLPushDevice"
+FCL_EXPORT NSString * const FCLShareEntityName;             // @"FCLShare"
 FCL_EXPORT NSString * const FCLDeviceHeader;                // @"FCL-Device"
 // The annotation a service's $metadata has on a Binary property that is a
 // file (CKAsset): what a model made ready for the cloud says of each
@@ -103,8 +135,8 @@ FCL_EXPORT NSString * const FCLAssetAnnotation;             // @"FreeCloudKit.As
 // Made ready (above): the entities of configuration (nil: all of them).
 // Before a coordinator uses the model. Done twice, it changes nothing more.
 - (void)fcl_prepareForCloudKitInConfiguration:(nullable NSString *)configuration;
-// The same entities given what the service says of each row (above, but
-// its zone), for a device to keep: a container does this to its model
+// The same entities given what the service says of each row (above, and
+// whose it is), for a device to keep: a container does this to its model
 // besides, a server has its own. After the one before; done twice, it
 // changes nothing more.
 - (void)fcl_keepRowFactsInConfiguration:(nullable NSString *)configuration;
@@ -151,6 +183,12 @@ FCL_EXPORT NSString * const FCLAssetAnnotation;             // @"FreeCloudKit.As
 // most 255 characters, not one of the names the database has already
 // (those that begin with "_", Core Data's mirror's).
 @property (nonatomic, readonly) BOOL fcl_isRecordZoneName;
+// Whether it is that of a zone a container shares objects in
+// (FCLCoreDataShareZonePrefix).
+@property (nonatomic, readonly) BOOL fcl_isCoreDataShareZoneName;
+// Or that of any zone a container keeps objects in: records are named in
+// them as Core Data names them (CD_).
+@property (nonatomic, readonly) BOOL fcl_isCoreDataZoneName;
 @end
 
 @interface NSManagedObject (FCLModel)

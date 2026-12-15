@@ -807,7 +807,7 @@
   XCTAssertEqual([self fetch:@[ elsewhere ] error:&error].count, (NSUInteger)0);
   XCTAssertEqual([self errorOf:elsewhere in:error].code, (NSInteger)FCLErrorZoneNotFound);
 
-  // A database with no service; and the shared one, which there is none of.
+  // A database with no service; and the shared one, of a service that has none.
   FCLContainer *nowhere = [FCLContainer containerWithIdentifier:[@"iCloud.test.nowhere." stringByAppendingString:[NSUUID UUID].UUIDString]];
   for (FCLDatabase *database in @[ nowhere.privateCloudDatabase, self.cloud.sharedCloudDatabase ]) {
     __block NSError *failure = nil;

@@ -33,6 +33,8 @@ FreeCloudKitTests_OBJC_FILES = \
 	FCLServerTestCase.m \
 	FCLServerTests.m \
 	FCLStoresTests.m \
+	FCLSharingTests.m \
+	FCLStoreSharingTests.m \
 	FCLZoneTests.m \
 	FCLNotificationTests.m \
 	FCLTenantTests.m

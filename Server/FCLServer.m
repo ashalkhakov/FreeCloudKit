@@ -35,7 +35,7 @@ static NSError *FCLServerError(NSString *message)
   return [[super knownSettings] arrayByAddingObjectsFromArray:@[ @"Model", @"StoreURL", @"ServiceRoot", @"AllowAnonymous",
                                                                  @"AllowAnonymousMetadata", @"MaxPageSize", @"MaxPageBytes", @"TenantClaim",
                                                                  @"Administrators", @"DefaultDatabases", @"StoreKind", @"StoreLocation", @"StoreSchema",
-                                                                 @"StorePasswordEnvironment", @"PublicWriters", @"PublicPermissions", @"StoreGeneration",
+                                                                 @"StorePasswordEnvironment", @"PublicWriters", @"PublicPermissions", @"ShareURL", @"StoreGeneration",
                                                                  @"HistoryRetention", @"UnifiedPushServers", @"APNsKey", @"APNsKeyID",
                                                                  @"APNsTeamID", @"APNsTopic", @"APNsServer" ]];
 }
@@ -98,6 +98,18 @@ static NSError *FCLServerError(NSString *message)
 {
   NSString *said = [self text:@"PublicWriters"].lowercaseString;
   return !said || [@[ @"creator", @"everyone" ] containsObject:said] ? nil : @"PublicWriters is creator or everyone.";
+}
+
+- (NSString *)shareURL
+{
+  NSString *said = [self text:@"ShareURL"];
+  return !said || [said hasSuffix:@"/"] || [said hasSuffix:@"="] ? said : [said stringByAppendingString:@"/"];
+}
+
+- (NSString *)shareURLProblem
+{
+  NSString *said = self.shareURL;
+  return !said || [NSURL URLWithString:said].scheme.length ? nil : [NSString stringWithFormat:@"-ShareURL %@ is no URL: it is the app's, such as notes://share/", said];
 }
 
 - (NSURL *)publicPermissionsURL
@@ -239,13 +251,26 @@ static NSError *FCLServerError(NSString *message)
 - (FCLServerDatabase *)databaseWithScope:(FCLDatabaseScope)scope store:(FCLServerStore *)store serviceRoot:(NSURL *)serviceRoot
                                anonymous:(BOOL)anonymous error:(NSError **)error
 {
-  FCLServerConfiguration *configuration = [self settings];
   if ([store needsMigration]) {
     [[HSLog sharedLog] log:HSLogLevelInfo component:[NSProcessInfo processInfo].processName
                    message:[NSString stringWithFormat:@"bringing %@ to the model's current version", store.place] fields:nil];
   }
   FCLServerDatabase *database = [FCLServerDatabase databaseWithScope:scope store:store serviceRoot:serviceRoot error:error];
-  if (!database) return nil;
+  return database && [self applySettingsTo:database anonymous:anonymous error:error] ? database : nil;
+}
+
+// The shared database that goes with a private one; nil: its store is of
+// an older generation, and keeps no shares.
+- (FCLServerDatabase *)databaseSharedOf:(FCLServerDatabase *)private serviceRoot:(NSURL *)serviceRoot error:(NSError **)error
+{
+  FCLServerDatabase *database = [FCLServerDatabase databaseSharedOf:private serviceRoot:serviceRoot];
+  // (Nothing is shared with no one.)
+  return database && [self applySettingsTo:database anonymous:NO error:error] ? database : nil;
+}
+
+- (BOOL)applySettingsTo:(FCLServerDatabase *)database anonymous:(BOOL)anonymous error:(NSError **)error
+{
+  FCLServerConfiguration *configuration = [self settings];
   ODataService *service = database.service;
   if (anonymous && [configuration setting:@"AllowAnonymous"]) {
     service.allowsAnonymousRequests = [configuration flag:@"AllowAnonymous" otherwise:NO];
@@ -258,9 +283,10 @@ static NSError *FCLServerError(NSString *message)
   // How long a place in a database's changes holds (a device's, a change
   // token's): with none set, for as long as the store is.
   if ([configuration setting:@"HistoryRetention"]) service.historyRetention = MAX(0.0, [configuration number:@"HistoryRetention" otherwise:0]);
-  if (scope == FCLDatabaseScopePublic && ![self applyPublicRulesTo:database error:error]) return nil;
+  if (database.scope == FCLDatabaseScopePublic && ![self applyPublicRulesTo:database error:error]) return NO;
+  database.shareURL = configuration.shareURL;
   [self configureDatabase:database];
-  return database;
+  return YES;
 }
 
 // Who may change a public database's rows, as the settings say: the one
@@ -303,7 +329,7 @@ static NSError *FCLServerError(NSString *message)
     if (error) *error = FCLServerError(@"no -Model: give the app's compiled model (.momd, .mom), or a -Config that names it");
     return NO;
   }
-  NSString *problem = configuration.storageProblem;
+  NSString *problem = configuration.storageProblem ?: configuration.shareURLProblem;
   if (problem) {
     if (error) *error = FCLServerError(problem);
     return NO;
@@ -326,6 +352,10 @@ static NSError *FCLServerError(NSString *message)
     if (!database) return NO;
     [database joinPushHub:_hub];
     [databases addObject:database];
+    if (scope != FCLDatabaseScopePrivate) continue;
+    FCLServerDatabase *shared = [self databaseSharedOf:database serviceRoot:[configuration serviceRootForDatabaseScope:FCLDatabaseScopeShared] error:error];
+    [shared joinPushHub:_hub];
+    if (shared) [databases addObject:shared];
   }
   _databases = databases;
 
@@ -376,6 +406,13 @@ static NSError *FCLServerError(NSString *message)
                                               anonymous:NO error:error];
   if (!database || ![database joinApplication:self error:error]) return nil;
   return database;
+}
+
+- (FCLServerDatabase *)databaseSharedOf:(FCLServerDatabase *)private tenantNamed:(NSString *)name error:(NSError **)error
+{
+  NSURL *root = [[self settings] serviceRootOfTenantNamed:name scope:FCLDatabaseScopeShared];
+  FCLServerDatabase *database = [self databaseSharedOf:private serviceRoot:root error:error];
+  return database && [database joinApplication:self error:error] ? database : nil;
 }
 
 #pragma mark Their devices

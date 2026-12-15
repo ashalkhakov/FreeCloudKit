@@ -129,7 +129,9 @@ Apple's container: [the Core Data sync guide](docs/container.md).
 ## What works
 
 - **Core Data sync**: `NSPersistentCloudKitContainer` with a store for the
-  private database, the public one, or both; sync events, as they happen
+  private database, the public one and the shared one; objects shared with
+  other users (`shareManagedObjects:toShare:completion:` and the rest of
+  Apple's sharing methods); sync events, as they happen
   and fetched later (`NSPersistentCloudKitContainerEventRequest`);
   `recordForManagedObjectID:` and `recordIDForManagedObjectID:`;
   `canUpdateRecordForManagedObjectWithID:` and its relatives;
@@ -148,6 +150,10 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   (`CLLocation`) with queries and sorts by distance; each
   record's creation and modification dates and the users who made and
   last changed it, also in queries; `fetchUserRecordIDWithCompletionHandler:`.
+- **Sharing**: `CKShare` of a record with those under it or of a whole
+  zone, participants who read or also write, links that open your app,
+  `sharedCloudDatabase`, and inviting someone by e-mail address before they
+  have ever signed in ([Sharing](docs/server.md#sharing)).
 - **Notifications**: `CKQuerySubscription`, `CKRecordZoneSubscription` and
   `CKDatabaseSubscription`, told to the user's other devices over a
   connection a running app holds, through UnifiedPush, or through Apple's
@@ -175,14 +181,15 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   be fetched as a record.
 - **Next to Apple's CloudKit on macOS**: the classes are named `FCL…`, and
   Apple's names are `#define`s you can leave out, so one app can link both.
-- **Checked**: 98 tests on every push, on Linux (x86_64 and aarch64) and
+- **Checked**: 113 tests on every push, on Linux (x86_64 and aarch64) and
   macOS, including two users syncing through a real `fcl-serve`, the
   server and its tenants kept in PostgreSQL, MySQL and MariaDB servers
   (Linux), and FreeCloudKitAdmin driven against a real server.
 
 ## Limitations
 
-- **Not implemented**: `CKShare` and the shared database, user discovery.
+- **Not implemented**: `CKSyncEngine`. There is no system sharing panel
+  (`UICloudSharingController`): the app shows its own.
 - **Apple's push service is not tried end to end.** It is tested against a
   local stand-in, not with a real APNs key and device.
 - **A server tells only of changes it saved itself.** Several `fcl-serve`

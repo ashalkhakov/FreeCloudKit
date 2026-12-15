@@ -19,6 +19,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithUser:(nullable NSString *)user;
 // groups: apart by commas.
 - (instancetype)initWithUser:(nullable NSString *)user groups:(nullable NSString *)groups;
+// What the proxy says of them besides, by header: their address, their
+// name.
+@property (nonatomic, copy, nullable) NSDictionary<NSString *, NSString *> *headers;
 @end
 
 // A request's answer, waited for.
@@ -134,6 +137,28 @@ NS_ASSUME_NONNULL_BEGIN
 // A note of a zone; and saved there (no error expected).
 - (FCLRecord *)noteTitled:(NSString *)title inZone:(NSString *)name;
 - (FCLRecord *)noteTitled:(NSString *)title inZone:(NSString *)name savedIn:(FCLDatabase *)database;
+
+// A device's store of one of a container's databases, in a new file of
+// that name; and the store a device's description of that number loaded.
+- (NSPersistentStoreDescription *)storeNamed:(NSString *)name of:(FCLContainer *)cloud scope:(FCLDatabaseScope)scope
+                               configuration:(nullable NSString *)configuration;
+- (NSPersistentStore *)store:(NSUInteger)number of:(FCLPersistentCloudKitContainer *)device;
+// A note made there (nil: assigned to no store), not saved yet; what a
+// context has, saved; the titles of one store's notes, sorted, and the
+// note of that title.
+- (NSManagedObject *)noteTitled:(NSString *)title in:(nullable NSPersistentStore *)store context:(NSManagedObjectContext *)context;
+- (void)saveContext:(NSManagedObjectContext *)context;
+- (NSArray<NSString *> *)titlesIn:(NSUInteger)number of:(FCLPersistentCloudKitContainer *)device;
+- (nullable NSManagedObjectID *)noteTitled:(NSString *)title inStore:(NSUInteger)number of:(FCLPersistentCloudKitContainer *)device;
+
+// A user who has signed in: their service knows them from then on.
+- (FCLContainer *)signedIn:(NSString *)user;
+// Someone to add to a share, as a user of the container finds them: nil,
+// and why; and one who has signed in (no error expected).
+- (nullable FCLShareParticipant *)participant:(FCLUserIdentityLookupInfo *)info foundBy:(FCLContainer *)cloud error:(NSError **)error;
+- (FCLShareParticipant *)user:(NSString *)user foundBy:(FCLContainer *)cloud;
+// What a share's link is of, to a user; nil, and why.
+- (nullable FCLShareMetadata *)metadataOf:(NSURL *)url to:(FCLContainer *)cloud withRecord:(BOOL)withRecord error:(NSError **)error;
 @end
 
 NS_ASSUME_NONNULL_END

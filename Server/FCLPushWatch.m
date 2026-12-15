@@ -3,6 +3,7 @@
 
 #import "FCLPushWatch.h"
 #import "FCLServerModel.h"
+#import "FCLServerShare.h"
 #import <objc/runtime.h>
 
 // How long the subscriptions read are good for: another server over the
@@ -62,15 +63,16 @@ static const NSTimeInterval FCLWatchRereads = 60;
   objc_setAssociatedObject(self, @selector(fcl_device), device, OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
-// What the save under way comes to, from before it to after it.
-- (FCLPushNews *)fcl_news
+// What the save under way comes to, from before it to after it, by the
+// database it is news of: a private one's store is a shared one's too.
+- (NSMutableDictionary<NSString *, FCLPushNews *> *)fcl_news
 {
-  return objc_getAssociatedObject(self, @selector(fcl_news));
-}
-
-- (void)fcl_setNews:(FCLPushNews *)news
-{
-  objc_setAssociatedObject(self, @selector(fcl_news), news, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  NSMutableDictionary *news = objc_getAssociatedObject(self, @selector(fcl_news));
+  if (!news) {
+    news = [NSMutableDictionary dictionary];
+    objc_setAssociatedObject(self, @selector(fcl_news), news, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  return news;
 }
 
 @end
@@ -123,7 +125,11 @@ static const NSTimeInterval FCLWatchRereads = 60;
       context.persistentStoreCoordinator = _coordinator;
       [context performBlockAndWait:^{
         NSArray<NSString *> *names = entity.attributesByName.allKeys;
+        BOOL saysWhich = entity.attributesByName[FCLDatabaseAttribute] != nil;
         for (NSManagedObject *row in [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:entity.name] error:NULL]) {
+          // Of the private database's and the shared one's, this one's.
+          NSString *of = saysWhich ? [row valueForKey:FCLDatabaseAttribute] : nil;
+          if ((self->_scope == FCLDatabaseScopeShared) != [of isEqualToString:[FCLServerDatabase nameOfScope:FCLDatabaseScopeShared]]) continue;
           // (One made of an older model's record type is kept, and silent.)
           FCLServerSubscription *subscription = [[FCLServerSubscription alloc] initWithFields:[row dictionaryWithValuesForKeys:names]
                                                                                         scope:self->_scope service:self->_service error:NULL];
@@ -190,7 +196,7 @@ static const NSTimeInterval FCLWatchRereads = 60;
   FCLPushNews *news = [[FCLPushNews alloc] init];
   news.database = _name;
   news.device = context.fcl_device;
-  news.ofEveryone = _scope != FCLDatabaseScopePrivate;
+  news.ofEveryone = _scope == FCLDatabaseScopePublic;
   // Subscriptions that are of a save, not of a row, speak once; so do
   // those that fire once.
   NSMutableSet<NSManagedObjectID *> *spoken = [NSMutableSet set];
@@ -199,24 +205,45 @@ static const NSTimeInterval FCLWatchRereads = 60;
     if (row.hasPersistentChangedValues) [self row:row change:FCLRowChanged to:news spoken:spoken];
   }
   for (NSManagedObject *row in context.deletedObjects) [self row:row change:FCLRowDeleted to:news spoken:spoken];
-  [context fcl_setNews:news];
+  context.fcl_news[_name] = news;
+}
+
+// Whom a row concerns in this database: "" for everyone, where it is
+// everyone's.
+- (NSArray<NSString *> *)usersOf:(NSManagedObject *)row subscribed:(NSArray<NSString *> *)subscribed news:(FCLPushNews *)news
+{
+  if (_scope == FCLDatabaseScopePublic) {
+    [news.changedUsers addObject:@""];
+    return subscribed;
+  }
+  NSMutableSet<NSString *> *users = [NSMutableSet set];
+  if (_scope == FCLDatabaseScopePrivate) {
+    // Its owner's alone.
+    [users addObject:[row valueForKey:FCLOwnerAttribute] ?: @""];
+  } else if ([row.entity.name isEqualToString:FCLShareEntityName]) {
+    [users unionSet:row.fcl_participatingUsers];
+  } else if ([row.entity.name isEqualToString:FCLShareParticipantEntityName]) {
+    // Someone came into a share, or is in it no more.
+    NSString *user = [row valueForKey:@"user"] ?: [row committedValuesForKeys:@[ @"user" ]][@"user"];
+    if ([user isKindOfClass:[NSString class]]) [users addObject:user];
+  } else {
+    for (NSManagedObject *share in [NSManagedObject fcl_sharesOfRecord:row]) [users unionSet:share.fcl_participatingUsers];
+  }
+  [news.changedUsers unionSet:users];
+  return users.allObjects;
 }
 
 - (void)row:(NSManagedObject *)row change:(FCLRowChange)change to:(FCLPushNews *)news spoken:(NSMutableSet<NSManagedObjectID *> *)spoken
 {
   NSEntityDescription *entity = row.entity;
   if ([entity.name isEqualToString:FCLSubscriptionEntityName]) news.changesSubscriptions = YES;
-  // The server's bookkeeping is nobody's to hear of.
-  if (!entity.fcl_keepsRowsInZones && !entity.fcl_isOfRecordZones) return;
+  // The server's bookkeeping is nobody's to hear of, but for who shares
+  // what.
+  BOOL ofShares = [@[ FCLShareEntityName, FCLShareParticipantEntityName ] containsObject:entity.name];
+  if (!entity.fcl_keepsRowsInZones && !entity.fcl_isOfRecordZones && !ofShares) return;
+  if (_scope == FCLDatabaseScopePrivate && [entity.name isEqualToString:FCLShareParticipantEntityName]) return;
   NSDictionary<NSString *, NSArray<FCLServerSubscription *> *> *subscriptions = [self subscriptions];
-  NSArray<NSString *> *users = subscriptions.allKeys;
-  if (_scope == FCLDatabaseScopePrivate) {
-    // Its owner's alone.
-    users = @[ [row valueForKey:FCLOwnerAttribute] ?: @"" ];
-    [news.changedUsers addObject:users.firstObject];
-  } else {
-    [news.changedUsers addObject:@""];
-  }
+  NSArray<NSString *> *users = [self usersOf:row subscribed:subscriptions.allKeys news:news];
   // What a permissions file lets a user read of a row is not asked here:
   // where there is one, a notification says which record, and not what is
   // in it.
@@ -239,8 +266,8 @@ static const NSTimeInterval FCLWatchRereads = 60;
 {
   NSManagedObjectContext *context = notification.object;
   if (context.persistentStoreCoordinator != _coordinator || context.parentContext) return;
-  FCLPushNews *news = context.fcl_news;
-  [context fcl_setNews:nil];
+  FCLPushNews *news = context.fcl_news[_name];
+  [context.fcl_news removeObjectForKey:_name];
   if (news.changesSubscriptions) [self forgetSubscriptions];
   for (NSManagedObjectID *subscription in news.once) {
     if (![self spend:subscription]) [news takeBack:news.once[subscription]];

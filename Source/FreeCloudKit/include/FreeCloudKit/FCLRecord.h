@@ -43,6 +43,8 @@ FCL_EXPORT NSString * const FCLRecordZoneDefaultName;    // @"_defaultZone"     
 FCL_EXPORT NSString * const FCLCurrentUserDefaultName;   // @"__defaultOwner__"   (CKCurrentUserDefaultName)
 // The zone a container's records are in.
 FCL_EXPORT NSString * const FCLCoreDataZoneName;         // @"com.apple.coredata.cloudkit.zone"
+// What the name of each zone it shares objects in begins with, a UUID after it.
+FCL_EXPORT NSString * const FCLCoreDataShareZonePrefix;  // @"com.apple.coredata.cloudkit.share."
 
 @class FCLRecord, FCLReference;
 
@@ -113,6 +115,16 @@ typedef NSString *FCLRecordFieldKey;
 @property (nonatomic, readonly, copy, nullable) NSDate *creationDate;
 @property (nonatomic, readonly, copy, nullable) FCLRecordID *creatorUserRecordID;
 @property (nonatomic, readonly, copy, nullable) FCLRecordID *lastModifiedUserRecordID;
+// The record this one is under, in a private or a shared database: it is
+// shared when that one is, and so are those under it. In the same zone,
+// and there when this one is saved, or saved with it. nil: none. (A
+// record whose parent is deleted has none from then on.)
+@property (nonatomic, copy, nullable) FCLReference *parent;
+- (void)setParentReferenceFromRecord:(nullable FCLRecord *)parentRecord;
+- (void)setParentReferenceFromRecordID:(nullable FCLRecordID *)parentRecordID;
+// The share it is in: its own (FCLShare.h), or that of the record it is
+// under. nil: it is in none, or its whole zone is shared.
+@property (nonatomic, readonly, copy, nullable) FCLReference *share;
 - (nullable id)objectForKey:(NSString *)key;
 - (void)setObject:(nullable id)object forKey:(NSString *)key;
 - (NSArray<NSString *> *)allKeys;

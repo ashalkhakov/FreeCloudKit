@@ -1,5 +1,5 @@
 // FCLServerTenant — a tenant as requests are served it: who belongs to
-// it, and its two databases, opened when first asked for.
+// it, and its databases, opened when first asked for.
 // Copyright (C) 2026 FreeCloudKit contributors
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //
@@ -26,6 +26,9 @@ NS_ASSUME_NONNULL_BEGIN
 // nil, with the error, when the store does not open.
 - (nullable FCLServerDatabase *)databaseOfTenantNamed:(NSString *)name scope:(FCLDatabaseScope)scope store:(FCLServerStore *)store
                                                 error:(NSError **)error;
+// The shared database that goes with the tenant's private one. nil: there
+// is none (FCLServerDatabase.h), or, with the error, it cannot be served.
+- (nullable FCLServerDatabase *)databaseSharedOf:(FCLServerDatabase *)database tenantNamed:(NSString *)name error:(NSError **)error;
 // Who tells the tenant's devices of what changes in its databases.
 - (FCLPushHub *)pushHubOfDatabases:(id<FCLPushHubDatabases>)databases;
 @end

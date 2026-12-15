@@ -103,11 +103,82 @@ container.persistentStoreDescriptions = @[ mine, everyones ];
 - A new object goes to the first store, in the order of the descriptions,
   that holds its entity. `-[NSManagedObjectContext
   assignObject:toPersistentStore:]` puts it in another.
+- A new object that is related to one already in a store goes to that
+  store.
+- On GNUstep, Core Data gives an object its store when it is made, so
+  assigning one to the store it would go to anyway has no effect: related to
+  an object of another store, it still goes there. And when another user
+  signs in, a synced store is emptied and moves behind a store that is not
+  synced: if both hold the same entities, assign each new object yourself.
 - Objects in different stores cannot have a relationship to each other.
   That is Core Data's rule.
 - `-syncAndWait:` and `-setNeedsSync` sync every store, one after the
   other. `syncEngine` is the first store's engine;
   `-syncEngineForStore:` gives each one's.
+
+## Sharing objects with other users
+
+An app shares objects as with Apple's container. It needs a second store,
+with the shared scope, for what others share with its user:
+
+```objc
+NSPersistentStoreDescription *others = [mine copy];
+others.URL = [[mine.URL URLByDeletingLastPathComponent] URLByAppendingPathComponent:@"Shared.sqlite"];
+others.cloudKitContainerOptions = [[NSPersistentCloudKitContainerOptions alloc] initWithContainerIdentifier:identifier];
+others.cloudKitContainerOptions.databaseScope = CKDatabaseScopeShared;
+container.persistentStoreDescriptions = @[ mine, others ];
+```
+
+The owner shares an object and invites someone:
+
+```objc
+CKUserIdentityLookupInfo *bob = [[CKUserIdentityLookupInfo alloc] initWithEmailAddress:@"bob@example.org"];
+[container shareManagedObjects:@[ folder ] toShare:nil
+                    completion:^(NSSet<NSManagedObjectID *> *objectIDs, CKShare *share, CKContainer *cloud, NSError *error) {
+  [container fetchParticipantsMatchingLookupInfos:@[ bob ] intoPersistentStore:privateStore
+                                       completion:^(NSArray<CKShareParticipant *> *people, NSError *error) {
+    people.firstObject.permission = CKShareParticipantPermissionReadWrite;
+    [share addParticipant:people.firstObject];
+    [container persistUpdatedShare:share inPersistentStore:privateStore
+                        completion:^(CKShare *saved, NSError *error) { /* send saved.URL to Bob */ }];
+  }];
+}];
+```
+
+The other user opens the link in the app, which accepts the invitation:
+
+```objc
+[cloud fetchShareMetadataWithURL:url completionHandler:^(CKShareMetadata *metadata, NSError *error) {
+  [container acceptShareInvitationsFromMetadata:@[ metadata ] intoPersistentStore:sharedStore completion:nil];
+}];
+```
+
+- **Related objects are shared together.** The objects you pass and
+  everything they are related to, directly or through other objects, become
+  one share.
+- **A new object related to a shared one is shared too**, in the owner's
+  store and in a participant's.
+- **An object that already existed is not shared when you relate it to a
+  shared one.** Share it yourself: `-shareManagedObjects:toShare:completion:`
+  with the existing share.
+- **A new object in the shared store that is related to nothing** belongs to
+  no share, and the server refuses it. Pass it to
+  `-shareManagedObjects:toShare:completion:` with the share it is for.
+- `-fetchSharesMatchingObjectIDs:error:` and
+  `-fetchSharesInPersistentStore:error:` answer from what the store last
+  heard, without asking the server. It is kept in a file next to the store
+  (`.<store>.shares`).
+- A share changes on the server when someone accepts it. Fetch it again
+  before you change it, or saving it fails with
+  `CKErrorServerRecordChanged`.
+- `-purgeObjectsAndRecordsInZoneWithID:inPersistentStore:completion:` deletes
+  a share and its objects if the user owns it. A participant leaves the
+  share, and the owner keeps everything.
+- When a share ends, its objects are removed from the participants' stores.
+
+What the link looks like and who can be invited:
+[the server guide](server.md#sharing). There is no system sharing panel
+(`UICloudSharingController`, `NSSharingService`): the app has its own.
 
 ## What the user may change
 
@@ -122,6 +193,7 @@ store knows, without asking the server:
 | In the public database, made by the user or not uploaded yet | yes |
 | In the public database, made by someone else | no |
 | In the public database, with nobody signed in | no |
+| In the shared database | if the share lets the user write |
 
 They follow CloudKit's rule, which is the server's default. They do not
 know of a server set to other rules (`PublicWriters`,
@@ -189,6 +261,9 @@ iCloud account changes.
   they are rewritten as new objects so that the first sync uploads them.
 - **Keep the store's persistent history.** The sync engine reads it to find
   what to send. Do not purge it.
+- **A share's objects move on the server only.** Sharing an object changes
+  its record's zone (`recordIDForManagedObjectID:`), and not the object, its
+  object ID or its store.
 - **In the public database a device changes only what its user made.** A
   change to an object another user made is refused by the server, as
   CloudKit refuses it. It stays in the local store, is listed in
@@ -202,5 +277,3 @@ iCloud account changes.
 - **`-initializeCloudKitSchemaWithOptions:error:` checks, it does not
   create.** It compares the app's model with the server's and reports what
   does not match.
-
-Not implemented: `CKShare`.

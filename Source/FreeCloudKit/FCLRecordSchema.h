@@ -25,14 +25,16 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @interface FCLRecordSchema : NSObject
-// nil, and why, for what is no $metadata.
-- (nullable instancetype)initWithMetadata:(NSData *)metadata serviceRoot:(NSURL *)serviceRoot error:(NSError **)error;
+// nil, and why, for what is no $metadata. scope: which database's it is: a
+// shared one has other users' zones, and none of its own.
+- (nullable instancetype)initWithMetadata:(NSData *)metadata serviceRoot:(NSURL *)serviceRoot scope:(FCLDatabaseScope)scope error:(NSError **)error;
+@property (nonatomic, readonly) FCLDatabaseScope scope;
 @property (nonatomic, readonly, copy) NSURL *serviceRoot;
 // The type of that name; nil when the service serves no such entity, or
 // one whose rows are not records (their key is not one text).
 - (nullable FCLRecordType *)typeNamed:(NSString *)recordType;
 // The zones every database has: the default zone, and the same records
-// as Core Data's mirror names them.
+// as Core Data's mirror names them. (A shared database has neither.)
 @property (nonatomic, readonly) NSArray<FCLRecordZone *> *zones;
 // The one of them an ID names; nil: not one of those.
 - (nullable FCLRecordZone *)zoneWithID:(FCLRecordZoneID *)zoneID;
@@ -44,6 +46,15 @@ NS_ASSUME_NONNULL_BEGIN
 // and their devices that a push service reaches (a private database's).
 @property (nonatomic, readonly, nullable) FCLRecordType *subscriptionType;
 @property (nonatomic, readonly, nullable) FCLRecordType *pushDeviceType;
+// And of the user's shares, or those the user is in: their records are
+// CKShares (FCLShareType.h), of the record type cloudkit.share. nil: this
+// database knows of no shares.
+@property (nonatomic, readonly, nullable) FCLRecordType *shareType;
+// Who its user is, as its shares name them, and what a share's link
+// begins with: the database's to say, asked when a share is read. nil:
+// not known.
+@property (nonatomic, copy, nullable) NSString *_Nullable (^userName)(void);
+@property (nonatomic, copy, nullable) NSString *_Nullable (^shareURLStart)(void);
 // Whether an ID is of a zone a user may have made at this service: none
 // of the zones every database has, and the service keeps zones. Whether
 // the user did, the database says.
@@ -52,19 +63,29 @@ NS_ASSUME_NONNULL_BEGIN
 // names them as the default zone does, and has no CD_Note.
 - (BOOL)zoneWithID:(FCLRecordZoneID *)zoneID namesType:(FCLRecordType *)type;
 // A request, said to be about a zone: as the service is told of a zone a
-// user made (FCL-Zone); as it is, for the zones every database has.
+// user made (FCL-Zone, and FCL-Zone-Owner for one shared with the user);
+// as it is, for the zones every database has.
 - (NSDictionary *)request:(NSDictionary *)request aboutZone:(FCLRecordZoneID *)zoneID;
-// What a request about the zone names it by; nil for the zones every
-// database has.
-- (nullable NSString *)nameSaidOfZone:(FCLRecordZoneID *)zoneID;
+// What a request about the zone says of it: headers; none for the zones
+// every database has (or with no zone).
+- (NSDictionary<NSString *, NSString *> *)headersAboutZone:(nullable FCLRecordZoneID *)zoneID;
+// A zone of this database by one text, which a change token keeps: its
+// name, and in a shared database whose it is besides. And the zone that
+// text is of.
+- (NSString *)keyOfZone:(FCLRecordZoneID *)zoneID;
+- (FCLRecordZoneID *)zoneIDOfKey:(NSString *)key;
 // The types a record of no known type may be of, by the zone its ID is
-// in: each set's own type, named as that zone names them. nil: no such
-// zone, here or among those a user may have made.
+// in: each set's own type, named as that zone names them, and in a zone a
+// user made, the shares'. nil: no such zone, here or among those a user
+// may have made.
 - (nullable NSArray<FCLRecordType *> *)typesInZone:(FCLRecordZoneID *)zoneID;
 @end
 
 @interface FCLRecordType : NSObject
 - (instancetype)init FCL_UNAVAILABLE;
+// A type of the schema's: its entity's, the name prefixed.
+- (nullable instancetype)initWithSchema:(FCLRecordSchema *)schema entity:(NSEntityDescription *)entity prefix:(NSString *)prefix;
+@property (nonatomic, readonly, weak, nullable) FCLRecordSchema *schema;
 @property (nonatomic, readonly, copy) NSString *name;
 // What the service calls it: without the prefix Core Data's name has.
 @property (nonatomic, readonly, copy) NSString *nameAtService;
@@ -75,6 +96,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 #pragma mark Reading
 
+// The rows that predicate (of the entity's attributes) is true of.
+- (nullable NSDictionary *)requestReadingRowsWhose:(NSPredicate *)predicate
+                                       desiredKeys:(nullable NSArray<NSString *> *)desiredKeys
+                                             error:(NSError **)error;
 // The rows of those names, of the type and the types derived from it:
 // desiredKeys' fields of each (nil: all).
 - (nullable NSDictionary *)requestReadingNames:(NSArray<NSString *> *)names
@@ -94,6 +119,8 @@ NS_ASSUME_NONNULL_BEGIN
 // The name of the record an entry of the type's changes says is gone; nil
 // for a row, which is a record made or changed.
 - (nullable NSString *)nameRemovedByEntry:(NSDictionary *)entry;
+// Whose the row is, as the service has it; nil: it does not say.
+- (nullable NSString *)ownerOfRow:(NSDictionary *)row;
 // The name of the record a row is; nil for what is no row of the type.
 - (nullable NSString *)nameOfRow:(NSDictionary *)row;
 // The record a row is, named in zoneID: of this type, or of the type

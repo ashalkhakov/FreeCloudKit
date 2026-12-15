@@ -31,6 +31,7 @@ From the property list `-Config` names, the environment (`FCL_PORT`,
 | `StorePasswordEnvironment` | the environment variable that has the connection's password, so that it is not in `StoreLocation` |
 | `PublicWriters` | who changes and deletes a row of a public database: `creator` (the default: the user who made it) or `everyone` ([Who sees what](#who-sees-what)) |
 | `PublicPermissions` | a permissions file for the public databases, in place of that rule |
+| `ShareURL` | what a share's link begins with, the app's own scheme: `notes://share/` ([Sharing](#sharing)) |
 | `ServiceRoot` | the container's service root, as the apps are told it: the public URL the server is reached at. Default `http://127.0.0.1:<Port>/` |
 | `Port`, `Localhost` | default 8080, on loopback only (`Localhost NO`: every address) |
 | `TrustedUserHeader`, `ProxySecretHeader`, `ProxySecretEnvironment` | who is asking, from a header a proxy sets once it has signed them in |
@@ -75,7 +76,9 @@ container reads the service's `$metadata` and says what does not match.
 A container whose service root is `https://cloud.example.org/notes/` asks
 for its private database at `https://cloud.example.org/notes/private/` and
 its public one at `…/public/`, and `fcl-serve` serves both there, each an
-OData service of its own over a store of its own. (A database that is
+OData service of its own over a store of its own. A third, at `…/shared/`,
+has no store: it serves the private database's rows that their owners share
+with whoever asks. (A database that is
 somewhere else is named by itself:
 `-[FCLContainer setServiceRoot:forDatabaseScope:]`.)
 
@@ -214,6 +217,42 @@ What is not kept apart, and what to know:
   are not sent as the next user's, and each one's rows at the server stay
   theirs; one the next user changes is written at the server as a row of
   theirs.
+
+## Sharing
+
+A user can share records of their private database with other users of the
+same server, or of the same tenant ([in an app](container.md#sharing-objects-with-other-users),
+[with the record API](records.md#sharing)).
+
+**Who can be invited.** Anyone, by an exact e-mail address or user record
+ID. Someone who has never signed in can be invited by their address: the
+share is theirs when they sign in with it. The server takes the address and
+the name from the sign-in (the claims `email` and `name`, or
+`preferred_username`). An address the sign-in marks as not verified
+(`email_verified` false) is ignored. A sign-in that gives no address allows
+inviting by record ID only. Behind a proxy (`TrustedUserHeader`), name the
+headers it puts them in:
+`-TrustedClaimHeaders '{ email = "X-Email"; name = "X-Name"; }'`.
+
+**Who can be found.** One user asks about one exact address or ID and is
+told that user's ID and name. Nobody can list users. Tenants have separate
+users: one tenant's are never found from another.
+
+**The link** opens the app; the server has no web page for it. Set
+`ShareURL` to a URL scheme your app handles:
+
+```sh
+fcl-serve … -ShareURL notes://share/
+```
+
+A link is then `notes://share/<secret>`. With no `ShareURL` the library
+makes `cloudkit-<container identifier>://share/<secret>`. The secret alone
+lets nobody in: unless the owner opened the share to anyone with the link
+(`publicPermission`), only those invited can accept it, and to others the
+share does not exist.
+
+Nothing can be shared on a server with no sign-in set, where everyone is the
+same user.
 
 ## Tenants
 
@@ -481,6 +520,15 @@ A running app asks `Notifications(Since='…')`, a function of the private
 database whose answer waits until there is something to say. A service
 without them works for everything else: the devices poll it.
 
+Sharing uses rows of `FCLShare` in the private database (`FCL-Zone` and
+`FCL-Zone-Owner` say which zone a request is about), the functions
+`Sharing()`, `User(Subject='…', EMail='…')` and, in the shared database,
+`Share(Secret='…')`, and two actions: `AcceptShare(Secret)` there, and
+`MoveRecords(Zone, Records)` in the private one, with which a Core Data
+container puts objects into a share's zone
+([FCLServerDatabase.h](../Server/FCLServerDatabase.h)). On a service
+without them sharing fails with an error, and everything else works.
+
 ## What is not there
 
 - A database server on macOS: that build keeps SQLite files only, for the
@@ -496,4 +544,4 @@ without them works for everything else: the devices poll it.
   to another subject.
 - Several server processes over one database telling each other's devices
   of changes ([Notifications](notifications.md#limits)).
-- The shared database (`CKShare`), and ODataSync's peer tokens.
+- ODataSync's peer tokens.

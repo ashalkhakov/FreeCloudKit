@@ -47,6 +47,10 @@ static FCLErrorCode FCLCodeOfStatus(NSInteger status)
   id json = body.length ? [NSJSONSerialization JSONObjectWithData:body options:0 error:NULL] : nil;
   id said = [json isKindOfClass:[NSDictionary class]] ? json[@"error"] : nil;
   NSString *message = [said isKindOfClass:[NSDictionary class]] ? said[@"message"] : nil;
+  // Two refusals that are about sharing say so (docs/server.md).
+  id target = [said isKindOfClass:[NSDictionary class]] ? said[@"target"] : nil;
+  if (status == 409 && [target isEqual:FCLShareAttribute]) code = FCLErrorAlreadyShared;
+  if (status == 400 && [target isEqual:@"Participants"]) code = FCLErrorTooManyParticipants;
   if (![message isKindOfClass:[NSString class]] || !message.length) message = [NSString stringWithFormat:@"The service answered %ld.", (long)status];
   return [NSError errorWithDomain:FCLErrorDomain code:code
                          userInfo:@{ NSLocalizedDescriptionKey: message, ODataErrorHTTPStatusKey: @(status) }];

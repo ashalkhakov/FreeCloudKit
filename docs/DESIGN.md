@@ -224,7 +224,8 @@ In the admin app:
   and contexts; which descriptions are mirrored, and their order; a mirror
   for each, and the queue their syncs share; the compiled models a store
   may be from.
-- **Decides:** which store an object assigned to none goes to.
+- **Decides:** which store an object assigned to none goes to: that of an
+  object it is related to, else the first that takes it.
 - **Does:** builds its own stack when a description asks for a mirror (a
   plain `NSPersistentContainer` otherwise); loads stores, migrating each
   mirrored one first; as a context saves, gives each new object its store
@@ -232,6 +233,8 @@ In the admin app:
   another account emptied, telling the app before and after; answers
   records by object ID (asking the object), past events (asking the
   mirrors), what the user may change (asking the entity and the mirror);
+  shares objects, and keeps what others share (each store's mirror does
+  it; the container finds the mirror, off the app's thread);
   checks the schema (asking the model and the cloud container).
 - **Collaborates with:** `FCLStoreMigration`, `FCLStoreMirror`,
   `FCLStoreContext`, `FCLContainer`, the `FCLModel` categories.
@@ -246,7 +249,10 @@ In the admin app:
   and that a sync is setup once, then import, then export when something
   waits to be sent; that setup, with a store of another account than the
   container's, has it emptied first; whether the user makes rows in its
-  database, and changes one that user made.
+  database, and changes one that user made (in a shared one, as the kept
+  shares say); that an object which went from a shared store because it is
+  shared no more was not deleted: what the engine remembers of it is
+  forgotten, so that it can come back.
 - **Does:** runs one sync at a time on the queue its container's mirrors
   share; tells each step as an event, begun and ended, with its error in
   CloudKit's terms, and has it kept; empties its store when its owner says,
@@ -254,8 +260,43 @@ In the admin app:
   stores of that database told.
 - **Collaborates with:** `ODataSyncEngine` (its own, of its store alone),
   `FCLContainer`, the store and its coordinator (`FCLStoreAccount`),
-  `FCLStoreEvents`, its owner, the container (its events' and
-  notifications' object).
+  `FCLStoreEvents`, `FCLStoreShares`, `FCLStoreZones`, its owner, the
+  container (its events' and notifications' object).
+
+### Store sharing (`FCLStoreMirror (FCLStoreSharing)`)
+- **Decides:** what can be shared (saved, mirrored objects of one store,
+  with all they are related to, in no share yet); that a zone made for
+  objects is deleted again only when the service said it moved none of
+  them into it: an answer that was lost may have been a yes, and a zone
+  goes with its records.
+- **Does:** shares objects (a sync, a zone and its share, `MoveRecords`, a
+  sync), accepts shares, purges a zone or leaves it, saves a share; each on
+  the mirrors' queue, with no sync of another in between.
+- **Collaborates with:** the record API's operations, `FCLStoreShares`.
+
+### Store shares (`FCLStoreShares`)
+- **Knows:** the shares of one store's objects as the service last said
+  them, kept in a file beside it.
+- **Decides:** whether the user may write in a zone; that only shares of
+  Core Data's own zones are kept.
+
+### Store zones (`FCLStoreZones`), and the objects about theirs
+- **Does:** has a mirror's requests say that they are about all of Core
+  Data's zones, and each row they write which zone its object is for.
+- **Object knows:** the zone it is in, as the service said
+  (`NSManagedObject (FCLStoreZones)`), and what it is related to.
+- **Context does:** puts each new object with what it is related to: in its
+  store and its zone.
+
+### Zone-keeping resolver (`FCLZoneKeepingResolver`, an `ODataSyncResolving`)
+- **Decides:** that a row which was only moved to another zone is no
+  conflict; that the zone is the service's to say, whoever wins.
+- **Collaborates with:** the rule the entity or the engine names, which
+  settles the rest.
+
+### Amending transport (`FCLAmendingTransport`)
+- **Does:** has its amender (the device, a store's zones) add to each
+  request before it goes on.
 
 ### Store events (`FCLStoreEvents`), and the request for them (`FCLPersistentCloudKitContainerEventRequest`)
 - **Events know:** what was done for one store, the last hundred of each
@@ -306,7 +347,8 @@ In the admin app:
 - **Attribute does:** gives what it holds as a record's field has it (a
   file for a file's contents, a `CLLocation` for a point, in a list too),
   and a field's value as it holds one.
-- **Object knows:** its record name, record ID and record.
+- **Object knows:** its record name, record ID and record (in a database of
+  a scope: whose its zone is, is said in a shared one only).
 - **Object does:** names itself.
 
 ### Record (`FCLRecord`, `FCLRecordID`, `FCLRecordZoneID`, `FCLReference`, `FCLRecordZone`)
@@ -536,6 +578,19 @@ In the admin app:
 - **Message's class does:** encrypts content to a device's key.
 - **Collaborate with:** `FCLPushSystem` (one for each system).
 
+### Share (`FCLShare`, `FCLShareParticipant`, `FCLShareMetadata`; `FCLShareType`)
+- **Share knows:** what it is of, its people, its public permission, its
+  URL. **Decides:** that its owner stays in it, and that one added twice has
+  the new permission.
+- **Share's type does:** reads a row of the service's as a share, and
+  writes one as a row (the record type of shares, an `FCLRecordType`).
+- **Participant knows:** who they are (`FCLUserIdentity`), their role,
+  permission and acceptance.
+
+### Sharing operations (`FCLFetchShareMetadataOperation`, `FCLAcceptSharesOperation`, `FCLFetchShareParticipantsOperation`, the discovery operations)
+- **Do:** ask the container's service about a link or a person, each for
+  itself; say each one's outcome, and the operation's.
+
 ### Event (`FCLPersistentCloudKitContainerEvent`)
 - **Knows:** its type, store, start, end, and error.
 - **Makes:** the same event ended (`-eventEndedWithError:`); itself from
@@ -569,8 +624,9 @@ In the admin app:
   service's own: the application hands it on.)
 
 ### Server database (`FCLServerDatabase`)
-- **Knows:** its scope and name (private, public); its `ODataService` and
-  ODataSync's part of it.
+- **Knows:** its scope and name (private, public, shared); its
+  `ODataService` and ODataSync's part of it (a shared one's is its private
+  one's, whose store it serves).
 - **Knows also:** whether its rows are kept to their makers (a public
   database's are, unless the settings say otherwise).
 - **Does:** asks its store for a coordinator and makes the service at its
@@ -580,7 +636,8 @@ In the admin app:
   application's module, mounts the service at its root's path with the
   application's authenticator and metrics; answers readiness under its own
   name (two modules that both answered as "store" would be one answer).
-- **Makes:** the database of a scope (`+databaseWithScope:store:serviceRoot:error:`).
+- **Makes:** the database of a scope (`+databaseWithScope:store:serviceRoot:error:`),
+  and the shared one of a private one (`+databaseSharedOf:serviceRoot:`).
 - **Collaborates with:** `FCLServerStore`, `FCLOwnedSetHandler`,
   `ODataService`, `ODataSyncService`, `HSApplication`.
 
@@ -605,7 +662,8 @@ In the admin app:
   whatever its superclass lets it see); that a row a request makes is the
   request's, in the request's zone, and that none is made in a zone its
   owner has not (400); which deletions a delta tells (those whose history
-  kept the request's owner and zone).
+  kept the request's owner and zone, and for the default zone the records
+  moved into a share's).
 - **Does:** takes the place of the default handler of each set whose
   entity keeps an owner (`+serveOwnedSetsOfService:`), the server's own
   entities' sets with their own kinds.
@@ -624,6 +682,36 @@ In the admin app:
 - **Decides:** that a row sent under a name its owner has already takes
   that row's place; that a row which is no such thing is refused (400): a
   subscription asks `FCLServerSubscription`, a device the hub.
+
+### Shares' set (`FCLShareSetHandler`, an `FCLOwnedSetHandler`)
+- **Does:** has a share made, changed and ended as its owner asks; what it
+  may be, and who is in it, it asks the share's row.
+
+### Shared database's sets (`FCLSharedSetHandler`: `FCLSharedZoneSetHandler`, `FCLAcceptedShareSetHandler`)
+- **Decide:** which rows a request sees (those the accesses of its user
+  cover), that a row made is the owner's, in the share's zone, and that who
+  may only read writes nothing (403); that a user leaves a share by
+  deleting it.
+- **Version** what a user sees by the shares they accepted: when those
+  change, a delta link from before is answered 410.
+
+### Share at the server (`NSManagedObject (FCLServerShare)`, `FCLServerShareAccess`)
+- **Share's row decides:** whether it can be (a zone or a hierarchy, never
+  the default zone, no record in two); whether a user may join.
+- **Share's row does:** begins and ends: gives itself a secret, marks the
+  records it covers; takes the people its owner names.
+- **Its class finds** the share of a secret, of a record, of a zone.
+- **Access knows** what one share lets one user do, and which rows it
+  covers: a value, for a request.
+- **Record's row decides** (`FCLServerParent`) which share it is in by its
+  parent.
+
+### Server's directory (`FCLServerDirectory`, `NSManagedObject (FCLServerUser)`)
+- **User's row knows:** a subject, and the address and name their sign-in
+  gave. **Its class finds** one by an exact subject or address.
+- **Directory does:** notes who asks, before their request is answered
+  (`FCLNotingHandler`), and gives the shares an address was invited to to
+  whoever signs in with it.
 
 ### Server subscription (`FCLServerSubscription`)
 - **Knows:** what a row of `FCLSubscription` asks for, read: it holds no
@@ -678,7 +766,8 @@ In the admin app:
   before the rest so that it is keyed, owned and served as the app's
   own; 4: and, likewise, the users' subscriptions, `FCLSubscription`,
   owned in a public database too, and in a private one their devices,
-  `FCLPushDevice`).
+  `FCLPushDevice`; 5: and, in a private one, `FCLShare`, its people and the
+  users, and each record's parent and share).
 - **Model knows:** its zones' entity; nil where none are kept.
 - **Entity knows:** where its rows keep their owner (`fclOwner`, on its
   root: not served, kept in a deletion's history, indexed); nil in the
@@ -687,8 +776,13 @@ In the admin app:
 - **Row decides:** whether a user is the one who made it (a row no one is
   known to have made is anyone's).
 - **Row does:** notes that it was made, or changed, now and by whom.
+- **Row's class does:** moves records of the default zone into one a
+  container shares objects in (`FCLServerZones`), all or none.
 - **Request knows:** whose rows it asks for, of which zone (its
-  `FCL-Zone` header; none: the default zone), and from which device
+  `FCL-Zone` header; none: the default zone; `com.apple.coredata.cloudkit.*`:
+  the default zone and those a container shares objects in, at once), in
+  which zone a row it makes is to be (`FCL-New-Row-Zone`,
+  `FCL-New-Row-Zone-Owner`), and from which device
   (`FCL-Device`). The handlers note the device on the context that saves
   (`fcl_device`), where the watch finds it.
 - **A name decides:** whether it can name a zone
@@ -833,6 +927,93 @@ In the admin app:
    the service and delete them there once that user signed in again:
    `testAnotherUserSigningInOnADeviceNotToldTakesNothingOfTheFirst` guards
    it, with a device that keeps its store through the change.)
+
+## How sharing works
+
+A share gives other users of the same container (of the same tenant, where
+there are tenants) records of one user's private database. The records stay
+where they are and stay the owner's. Nothing is copied: the others see the
+same rows, through a third database.
+
+**What is kept** (the private database's store, from generation 5):
+
+- `FCLShare`, a row a share: its owner and zone, the record it is of (none:
+  the whole zone), its record name, its public permission, the secret its
+  URL ends in, and the fields an app gives it (title, thumbnail, type).
+- `FCLShareParticipant`, a row for each person of a share: who they are
+  (the sign-in's subject, or only the e-mail address they were invited by
+  until they come), their role, permission and acceptance.
+- `FCLUser`, the directory: each user who has signed in, with the name and
+  e-mail address their sign-in gave. Nobody lists it.
+- on each record, its parent (type and name), and the share it is in by
+  its hierarchy. The second is the server's, worked out when a share is
+  made or ended and when a record's parent changes, so that what a user
+  sees is one condition on the row and not a walk up its parents.
+
+**The shared database** (`<ServiceRoot>shared/`, `<ServiceRoot><tenant>/shared/`)
+is a service over the private database's coordinator. It has no store. Its
+sets' handler (`FCLSharedSetHandler`) shows the rows of the shares the
+request's user accepted: of the owner and zone of a share of a whole zone,
+or of a hierarchy's share. A row it makes is the share's owner's, in the
+share's zone, made by the user. What a read-only participant writes is
+refused, 403. Both databases' handlers use the one ODataSync engine, so
+that a row has one history whoever changes it.
+
+**Which zone a request is about** is said as in the private database, and
+whose it is besides (`FCL-Zone-Owner`). A zone's ID has its owner's name
+there, as Apple's has.
+
+**When what a user may see changes** (a share accepted, left, ended, its
+permission changed), the set's scope has another version. A delta link from
+before is answered 410; the device reads the sets whole again and drops
+what it no longer sees. `CKFetchDatabaseChangesOperation` compares the
+zones of its token with those there are now, and tells of those gone.
+
+**Who can be invited**: anyone, by an exact e-mail address or a user's
+record ID. An address no user is known by makes a participant all the same,
+with no user; the first one to sign in with that address is that
+participant. An address the sign-in says is not verified (`email_verified`
+false) is no one's. There is no list of users, and a tenant's directory is
+its own.
+
+**A share's link** is the app's own: the server's `ShareURL` setting (such
+as `notes://share/`) with the share's secret after it. With none set, the
+client makes it of the container's identifier
+(`cloudkit-<identifier>://share/<secret>`). No page is served for it: the
+system opens the app, which hands the URL to
+`CKFetchShareMetadataOperation`. Only the secret is read of it; which
+service to ask is the container's to know.
+
+**The container** keeps shared records as Apple's does. `shareManagedObjects:`
+makes a zone (`com.apple.coredata.cloudkit.share.<UUID>`) with a share of
+the whole of it, and has the service move the objects' rows there, with all
+they are related to, in one change. The owner's private store syncs the
+default zone and those zones; a store of the shared scope syncs the shared
+database. ODataSync knows nothing of zones: the mirror's transport adds to
+its requests that they are about all of Core Data's zones, and which zone
+each row it writes is for. Each row says which zone it is in and whose, and
+the device keeps that with the other row facts, which it never sends. An
+object made in a shared store goes to the zone of the objects it is related
+to; one related to none is refused by the service, and waits as an issue
+until the app says which share it is for.
+
+A move bumps the row's version, so the owner's other devices hear of it as
+of any change. One that changed the object meanwhile has a conflict that is
+none: the resolver keeps the change and takes the zone.
+
+**Who is told**: a change to a shared row is news of the private database
+to its owner, and of the shared one to the share's participants. The watch
+asks the row's share who they are.
+
+Where each responsibility goes:
+
+- **Whether a user sees or may change a row** is the share's and its
+  participant's to say (`FCLServerShare`); handler, watch and share link
+  ask it.
+- **Which people a lookup finds** is the directory's (`FCLServerUser`'s
+  class).
+- **What a share may be** (one zone or one hierarchy, no record in two
+  shares, not in the default zone as a whole) is the share's own check.
 
 ## How a sync runs
 

@@ -32,6 +32,7 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
   NSMutableURLRequest *request = [exchange.request mutableCopy];
   if (_user) [request setValue:_user forHTTPHeaderField:FCLTestUserHeader];
   if (_groups) [request setValue:_groups forHTTPHeaderField:FCLTestGroupsHeader];
+  for (NSString *header in _headers) [request setValue:_headers[header] forHTTPHeaderField:header];
   ODataExchange *sent = [[ODataExchange alloc] initWithRequest:request target:self action:@selector(sentDidFinish:)];
   sent.context = exchange;
   [ODataDefaultTransport() startExchange:sent];
@@ -563,6 +564,120 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
   NSError *error = [self save:note in:database];
   XCTAssertNil(error, @"%@ in %@: %@", title, name, error);
   return note;
+}
+
+#pragma mark Devices with several stores
+
+- (NSPersistentStoreDescription *)storeNamed:(NSString *)name of:(FCLContainer *)cloud scope:(FCLDatabaseScope)scope
+                               configuration:(NSString *)configuration
+{
+  NSPersistentStoreDescription *description = [NSPersistentStoreDescription persistentStoreDescriptionWithURL:[self temporaryURLNamed:name]];
+  description.configuration = configuration;
+  FCLPersistentCloudKitContainerOptions *options = [[FCLPersistentCloudKitContainerOptions alloc] initWithContainerIdentifier:cloud.containerIdentifier];
+  options.databaseScope = scope;
+  description.fclCloudKitContainerOptions = options;
+  return description;
+}
+
+- (NSPersistentStore *)store:(NSUInteger)number of:(FCLPersistentCloudKitContainer *)device
+{
+  return [device.persistentStoreCoordinator persistentStoreForURL:device.persistentStoreDescriptions[number].URL];
+}
+
+- (NSManagedObject *)noteTitled:(NSString *)title in:(NSPersistentStore *)store context:(NSManagedObjectContext *)context
+{
+  NSManagedObject *note = [NSEntityDescription insertNewObjectForEntityForName:@"Note" inManagedObjectContext:context];
+  if (store) [context assignObject:note toPersistentStore:store];
+  [note setValue:title forKey:@"title"];
+  return note;
+}
+
+- (void)saveContext:(NSManagedObjectContext *)context
+{
+  NSError *error = nil;
+  XCTAssertTrue([context save:&error], @"%@", error);
+}
+
+// The titles of one store's notes.
+- (NSArray<NSString *> *)titlesIn:(NSUInteger)number of:(FCLPersistentCloudKitContainer *)device
+{
+  NSManagedObjectContext *context = [device newBackgroundContext];
+  __block NSArray *titles = nil;
+  [context performBlockAndWait:^{
+    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Note"];
+    request.affectedStores = @[ [self store:number of:device] ];
+    request.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"title" ascending:YES] ];
+    titles = [[context executeFetchRequest:request error:NULL] valueForKey:@"title"];
+  }];
+  return titles;
+}
+
+- (NSManagedObjectID *)noteTitled:(NSString *)title inStore:(NSUInteger)number of:(FCLPersistentCloudKitContainer *)device
+{
+  NSManagedObjectContext *context = [device newBackgroundContext];
+  __block NSManagedObjectID *objectID = nil;
+  [context performBlockAndWait:^{
+    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Note"];
+    request.affectedStores = @[ [self store:number of:device] ];
+    request.predicate = [NSPredicate predicateWithFormat:@"title == %@", title];
+    objectID = [(NSManagedObject *)[context executeFetchRequest:request error:NULL].firstObject objectID];
+  }];
+  return objectID;
+}
+
+#pragma mark Sharing
+
+// Someone to add to a share, as a user of the container finds them.
+- (FCLShareParticipant *)participant:(FCLUserIdentityLookupInfo *)info foundBy:(FCLContainer *)cloud error:(NSError **)error
+{
+  FCLFetchShareParticipantsOperation *operation = [[FCLFetchShareParticipantsOperation alloc] initWithUserIdentityLookupInfos:@[ info ]];
+  __block FCLShareParticipant *found = nil;
+  __block NSError *failure = nil;
+  operation.perShareParticipantCompletionBlock = ^(FCLUserIdentityLookupInfo *each, FCLShareParticipant *participant, NSError *one) {
+    found = participant;
+    failure = one;
+  };
+  [cloud addOperation:operation];
+  [operation waitUntilFinished];
+  if (error) *error = failure;
+  return found;
+}
+
+- (FCLShareParticipant *)user:(NSString *)user foundBy:(FCLContainer *)cloud
+{
+  NSError *error = nil;
+  FCLRecordID *recordID = [[FCLRecordID alloc] initWithRecordName:user];
+  FCLShareParticipant *found = [self participant:[[FCLUserIdentityLookupInfo alloc] initWithUserRecordID:recordID] foundBy:cloud error:&error];
+  XCTAssertNotNil(found, @"%@: %@", user, error);
+  return found;
+}
+
+// A user who has signed in: their service knows them from then on.
+- (FCLContainer *)signedIn:(NSString *)user
+{
+  FCLContainer *cloud = [self cloudOfUser:user];
+  __block FCLRecordID *known = nil;
+  [cloud fetchUserRecordIDWithCompletionHandler:^(FCLRecordID *recordID, NSError *error) { known = recordID; }];
+  XCTAssertTrue([self waitFor:20 until:^BOOL { return known != nil; }]);
+  XCTAssertEqualObjects(known.recordName, user);
+  return cloud;
+}
+
+// What a share's link is of, to a user; nil, and why.
+- (FCLShareMetadata *)metadataOf:(NSURL *)url to:(FCLContainer *)cloud withRecord:(BOOL)withRecord error:(NSError **)error
+{
+  FCLFetchShareMetadataOperation *operation = [[FCLFetchShareMetadataOperation alloc] initWithShareURLs:@[ url ]];
+  operation.shouldFetchRootRecord = withRecord;
+  __block FCLShareMetadata *told = nil;
+  __block NSError *failure = nil;
+  operation.perShareMetadataBlock = ^(NSURL *each, FCLShareMetadata *metadata, NSError *one) {
+    told = metadata;
+    failure = one;
+  };
+  [cloud addOperation:operation];
+  [operation waitUntilFinished];
+  if (error) *error = failure;
+  return told;
 }
 
 @end

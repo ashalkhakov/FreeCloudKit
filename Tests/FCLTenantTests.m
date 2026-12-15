@@ -115,8 +115,12 @@ static NSString * const FCLTestAdministrator = @"root";
   // No one: how to sign in, and nothing else.
   XCTAssertEqual([self get:notes asUser:nil].status, (NSInteger)401);
   XCTAssertEqual([self get:@"acme/private/$metadata" asUser:nil].status, (NSInteger)200);
+  // What its users share is for them alone, as the rest of it.
+  XCTAssertEqual([self get:@"acme/shared/Notes" asUser:@"ann" groups:@"acme-staff"].status, (NSInteger)200);
+  XCTAssertEqual([self get:@"acme/shared/Notes" asUser:@"gus" groups:@"globex-staff"].status, (NSInteger)403);
+  XCTAssertEqual([self get:@"acme/shared/Notes" asUser:nil].status, (NSInteger)401);
   // Nothing else is under a tenant's name.
-  XCTAssertEqual([self get:@"acme/shared/Notes" asUser:@"ann" groups:@"acme-staff"].status, (NSInteger)404);
+  XCTAssertEqual([self get:@"acme/other/Notes" asUser:@"ann" groups:@"acme-staff"].status, (NSInteger)404);
   XCTAssertEqual([self get:@"acme/admin/Tenants" asUser:@"ann" groups:@"acme-staff"].status, (NSInteger)404);
 
   // The group changed: the users of the old one are out at once.
@@ -258,9 +262,9 @@ static NSString * const FCLTestAdministrator = @"root";
 
   FCLTestAnswer *moved = [self moveTenant:name to:storage];
   XCTAssertEqual(moved.status, (NSInteger)200, @"%@: %@", name, moved.message);
-  // Two notes and their folders in the private database, one and its
-  // folder in the public one.
-  XCTAssertEqualObjects([[moved.JSON objectForKey:@"value"] objectForKey:@"Rows"], @6, @"%@: %@", name, moved.JSON);
+  // Two notes and their folders in the private database, and the two users
+  // it knows; one note and its folder in the public one.
+  XCTAssertEqualObjects([[moved.JSON objectForKey:@"value"] objectForKey:@"Rows"], @8, @"%@: %@", name, moved.JSON);
   NSDictionary *row = [self administratorSends:@"GET" to:[NSString stringWithFormat:@"Tenants('%@')", name] body:nil].JSON;
   XCTAssertEqualObjects(row[@"StoreKind"], storage[@"StoreKind"], @"%@", name);
 
@@ -333,12 +337,12 @@ static NSString * const FCLTestAdministrator = @"root";
     NSDictionary *row = [self administratorSends:@"GET" to:[NSString stringWithFormat:@"Tenants('%@')", name] body:nil].JSON;
     XCTAssertEqualObjects(row[@"StoreLocation"], [self URL:server[2] withPassword:nil], @"%@", name);
 
-    // And back to files: the rows the devices added since (a note and its
-    // folder) are among them.
+    // And back to files: the eight rows, and those the devices added since
+    // (a note and its folder).
     NSString *folder = [self temporaryURLNamed:name].path;
     FCLTestAnswer *back = [self moveTenant:name to:(@{ @"StoreKind": @"sqlite", @"StoreLocation": folder })];
     XCTAssertEqual(back.status, (NSInteger)200, @"%@: %@", name, back.message);
-    XCTAssertEqualObjects([[back.JSON objectForKey:@"value"] objectForKey:@"Rows"], @8, @"%@: %@", name, back.JSON);
+    XCTAssertEqualObjects([[back.JSON objectForKey:@"value"] objectForKey:@"Rows"], @10, @"%@: %@", name, back.JSON);
     FCLPersistentCloudKitContainer *fresh = [self deviceOfUser:@"ann" groups:[name stringByAppendingString:@"-staff"] tenant:name
                                                      container:[name stringByAppendingString:@".fresh"] model:[self modelOfVersion:2]
                                                          scope:FCLDatabaseScopePrivate];

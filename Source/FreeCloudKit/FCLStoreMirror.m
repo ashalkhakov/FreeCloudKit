@@ -5,12 +5,19 @@
 #import "FCLStoreAccount.h"
 #import "FCLStoreEvents.h"
 #import "FCLPushListener.h"
+#import "FCLStoreShares.h"
+#import "FCLStoreZones.h"
 
 // What ODataSync keeps in a store's metadata: the name this device's
 // replica goes by in every version it wrote, and its count of changes.
 // They are the device's, whoever is signed in, and stay when the store is
 // emptied: the engine goes on as the replica it was.
 static NSString * const FCLEngineMetadataPrefix = @"ODataSync.";
+// Who its saves of what came down are by, with a remote's name after it;
+// and the entity whose rows are the deletions it remembers (entityType,
+// keyText).
+static NSString * const FCLEngineImportPrefix = @"ODataSync.down.";
+static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
 
 @interface FCLStoreMirror () <FCLPushListening>
 @property (atomic, readwrite) NSPersistentStore *store;
@@ -26,6 +33,11 @@ static NSString * const FCLEngineMetadataPrefix = @"ODataSync.";
   // whether the objects from before the cloud were named.
   ODataSyncRemote *_remote;
   BOOL _named;
+  FCLStoreZones *_zones;
+  // Objects the engine took out of a store of the shared database, as the
+  // service said: each its entity's name and its key as ODataSync writes
+  // it. Under @synchronized (_takenOut).
+  NSMutableArray<NSArray<NSString *> *> *_takenOut;
   // Under @synchronized (self): the sync that is due.
   BOOL _started;
   BOOL _stopped;
@@ -50,12 +62,23 @@ static NSString * const FCLEngineMetadataPrefix = @"ODataSync.";
   _kept = [[FCLStoreEvents alloc] initWithStoreURL:store.URL identifier:store.identifier ?: @""];
   _options = [options copy];
   _cloudContainer = [FCLContainer containerWithIdentifier:options.containerIdentifier];
+  _databaseScope = options.databaseScope;
+  _shares = [[FCLStoreShares alloc] initWithStoreURL:store.URL identifier:store.identifier ?: @""];
+  __weak FCLStoreMirror *weak = self;
+  _zones = [[FCLStoreZones alloc] initWithZonesOf:^NSDictionary<NSString *, FCLRecordZoneID *> *(NSArray<NSString *> *recordNames) {
+    return [weak zonesOfObjectsNamed:recordNames] ?: @{};
+  }];
+  _takenOut = [NSMutableArray array];
   _importInterval = 60;
   _exportDelay = 1;
   _queue = queue;
   NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
   _engine = [[ODataSyncEngine alloc] initWithCoordinator:coordinator];
   _engine.persistentStore = store;
+  [FCLZoneKeepingResolver settleConflictsOfEngine:_engine];
+  if (_databaseScope == FCLDatabaseScopeShared) {
+    [center addObserver:self selector:@selector(contextWillSave:) name:NSManagedObjectContextWillSaveNotification object:nil];
+  }
   [center addObserver:self selector:@selector(contextDidSave:) name:NSManagedObjectContextDidSaveNotification object:nil];
   [center addObserver:self selector:@selector(accountDidChange:) name:FCLAccountChangedNotification object:_cloudContainer];
   return self;
@@ -183,10 +206,17 @@ static NSString * const FCLEngineMetadataPrefix = @"ODataSync.";
 
 - (BOOL)syncAndWait:(NSError **)error
 {
+  return [self performAndWait:^BOOL(BOOL (^sync)(NSError **), NSError **failure) { return sync(failure); } error:error];
+}
+
+- (BOOL)performAndWait:(BOOL (^)(BOOL (^)(NSError **), NSError **))work error:(NSError **)error
+{
   __block BOOL done = NO;
   __block NSError *failure = nil;
   dispatch_sync(_queue, ^{
-    done = [self sync:&failure];
+    NSError *e = nil;
+    done = work(^BOOL(NSError **why) { return [self sync:why]; }, &e);
+    failure = e;
   });
   if (!done && error) *error = failure;
   return done;
@@ -236,10 +266,6 @@ static NSString * const FCLEngineMetadataPrefix = @"ODataSync.";
 {
   FCLContainer *cloud = _cloudContainer;
   FCLDatabaseScope scope = _options.databaseScope;
-  if (scope == FCLDatabaseScopeShared) {
-    if (error) *error = [NSError fcl_errorWithCode:FCLErrorBadDatabase message:@"FreeCloudKit does not mirror a shared database yet."];
-    return NO;
-  }
   NSURL *root = [cloud serviceRootForDatabaseScope:scope];
   if (!root) {
     if (error) {
@@ -252,7 +278,8 @@ static NSString * const FCLEngineMetadataPrefix = @"ODataSync.";
   ODataSyncRemote *remote = [ODataSyncRemote remoteWithServiceRoot:root];
   ODataConfiguration *configuration = [cloud configurationForDatabaseScope:scope];
   if (configuration) remote.configuration = configuration;
-  remote.transport = cloud.transportOfRequests;
+  // (A public database has no zones to speak of.)
+  remote.transport = scope == FCLDatabaseScopePublic ? cloud.transportOfRequests : [_zones transportOver:cloud.transportOfRequests];
   [_engine addRemote:remote];
   _remote = remote;
   return YES;
@@ -289,7 +316,90 @@ static NSString * const FCLEngineMetadataPrefix = @"ODataSync.";
   // Not emptied: what the coordinator has there now, to try again with.
   self.store = emptied ?: [_coordinator persistentStoreForURL:_storeURL] ?: store;
   _engine.persistentStore = self.store;
+  if (emptied) [_shares beginWithIdentifier:emptied.identifier ?: @""];
   return emptied != nil;
+}
+
+#pragma mark What is shared
+
+// Asked after each import. Not answered: what was known stays, and the
+// next import asks again.
+- (void)learnShares
+{
+  if (_databaseScope == FCLDatabaseScopePublic) return;
+  NSArray<FCLShare *> *shares = [[_cloudContainer databaseWithDatabaseScope:_databaseScope] sharesInZone:nil error:NULL];
+  if (shares) [_shares takeShares:shares];
+}
+
+// Of the store's objects of those names, those in a zone that is shared.
+- (NSDictionary<NSString *, FCLRecordZoneID *> *)zonesOfObjectsNamed:(NSArray<NSString *> *)recordNames
+{
+  NSMutableDictionary<NSString *, FCLRecordZoneID *> *zones = [NSMutableDictionary dictionary];
+  NSManagedObjectContext *context = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSPrivateQueueConcurrencyType];
+  context.persistentStoreCoordinator = _coordinator;
+  NSPersistentStore *store = self.store;
+  [context performBlockAndWait:^{
+    NSManagedObjectModel *model = self->_coordinator.managedObjectModel;
+    NSString *configuration = store.configurationName;
+    NSArray<NSEntityDescription *> *here = [model.configurations containsObject:configuration] ? [model entitiesForConfiguration:configuration] : model.entities;
+    for (NSEntityDescription *entity in [model fcl_mirroredEntities]) {
+      NSAttributeDescription *name = [entity fcl_recordNameAttribute];
+      if (entity.superentity || !name || !entity.attributesByName[FCLZoneAttribute] || ![here containsObject:entity]) continue;
+      NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:entity.name];
+      fetch.affectedStores = @[ store ];
+      fetch.predicate = [NSPredicate predicateWithFormat:@"%K != nil AND %K IN %@", FCLZoneAttribute, name.name, recordNames];
+      for (NSManagedObject *object in [context executeFetchRequest:fetch error:NULL]) {
+        zones[[object fcl_recordName]] = [object fcl_zoneIDInScope:self->_databaseScope];
+      }
+    }
+  }];
+  return zones;
+}
+
+// An object that goes from a store of the shared database because the
+// service shows it no more is not deleted: its share ended, or was left.
+// ODataSync takes every object gone for a deletion, and remembers it: the
+// same row, shared with the user again, would be answered with one. So
+// what it remembers of those is forgotten, once they are gone.
+- (void)contextWillSave:(NSNotification *)notification
+{
+  NSManagedObjectContext *context = notification.object;
+  if (context.persistentStoreCoordinator != _coordinator || !context.deletedObjects.count) return;
+  NSString *author = [context respondsToSelector:@selector(transactionAuthor)] ? context.transactionAuthor : nil;
+  if (![author hasPrefix:FCLEngineImportPrefix]) return;
+  NSPersistentStore *store = self.store;
+  for (NSManagedObject *object in context.deletedObjects) {
+    if (object.objectID.persistentStore != store) continue;
+    NSAttributeDescription *key = [object.entity fcl_recordNameAttribute];
+    NSString *name = [[object fcl_recordName] stringByReplacingOccurrencesOfString:@"'" withString:@"''"];
+    if (!name) continue;
+    @synchronized (_takenOut) {
+      [_takenOut addObject:@[ [object.entity fcl_rootEntity].name, [NSString stringWithFormat:@"%@='%@'", key.name, name] ]];
+    }
+  }
+}
+
+- (void)forgetTakenOut
+{
+  NSArray<NSArray<NSString *> *> *gone;
+  @synchronized (_takenOut) {
+    gone = [_takenOut copy];
+    [_takenOut removeAllObjects];
+  }
+  if (!gone.count) return;
+  NSManagedObjectContext *context = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSPrivateQueueConcurrencyType];
+  context.persistentStoreCoordinator = _coordinator;
+  [context performBlockAndWait:^{
+    // The bookkeeping's, as the engine's own saves are: none of the app's.
+    if ([context respondsToSelector:@selector(setTransactionAuthor:)]) context.transactionAuthor = FCLEngineImportPrefix;
+    for (NSArray<NSString *> *each in gone) {
+      NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:FCLEngineDeletionEntity];
+      fetch.affectedStores = @[ self.store ];
+      fetch.predicate = [NSPredicate predicateWithFormat:@"entityType == %@ AND keyText == %@", each[0], each[1]];
+      for (NSManagedObject *deletion in [context executeFetchRequest:fetch error:NULL]) [context deleteObject:deletion];
+    }
+    if (context.hasChanges) [context save:NULL];
+  }];
 }
 
 #pragma mark Whose rows are whose
@@ -307,12 +417,17 @@ static NSString * const FCLEngineMetadataPrefix = @"ODataSync.";
 
 - (BOOL)userMakesRows
 {
+  if (_options.databaseScope == FCLDatabaseScopeShared) return _shares.userWrites;
   if (_options.databaseScope != FCLDatabaseScopePublic) return YES;
   return ![[_cloudContainer accountForDatabaseScope:FCLDatabaseScopePublic] isEqual:FCLAccountOfNoOne];
 }
 
-- (BOOL)userChangesRowsMadeBy:(NSString *)creator
+- (BOOL)userChangesRowsOfZoneWithID:(FCLRecordZoneID *)zoneID madeBy:(NSString *)creator
 {
+  if (_options.databaseScope == FCLDatabaseScopeShared) {
+    // One in no share yet goes to whichever the user may write in.
+    return zoneID.zoneName.fcl_isCoreDataShareZoneName ? [_shares userWritesInZoneWithID:zoneID] : _shares.userWrites;
+  }
   if (!self.userMakesRows) return NO;
   return _options.databaseScope != FCLDatabaseScopePublic || !creator.length || [creator isEqualToString:self.store.fcl_userName ?: @""];
 }
@@ -361,6 +476,8 @@ static NSString * const FCLEngineMetadataPrefix = @"ODataSync.";
   }];
   if (!imported) return NO;
   [self learnUser];
+  [self learnShares];
+  [self forgetTakenOut];
   // What waits to be sent was collected as the import began; what the
   // service refused waits for the app (the engine's issues), not for this.
   if (engine.pendingChanges.count <= engine.issues.count) return YES;

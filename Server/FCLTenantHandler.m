@@ -73,7 +73,7 @@
   }
   FCLDatabaseScope scope = FCLDatabaseScopePrivate;
   if (![FCLServerDatabase scope:&scope isNamed:databaseName]) {
-    [reply failWithError:HSError(404, @"A tenant has a private and a public database, and nothing else.")];
+    [reply failWithError:HSError(404, @"A tenant has a private, a shared and a public database, and nothing else.")];
     return;
   }
   if (!tenant.isEnabled) {

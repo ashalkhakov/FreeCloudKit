@@ -62,14 +62,21 @@
   NSString *row = [NSString stringWithFormat:@"private/%@('%@')", [self setOf:@"Note" inDatabase:@"private"], [hers fcl_recordName]];
   XCTAssertEqual([self get:row asUser:@"alice"].status, (NSInteger)200);
   XCTAssertEqual([self get:row asUser:@"bob"].status, (NSInteger)404);
-  // Who owns a row is the server's to know: no answer names it.
-  FCLTestAnswer *answer = [self get:row asUser:@"alice"];
-  NSString *text = [[NSString alloc] initWithData:answer.data ?: [NSData data] encoding:NSUTF8StringEncoding];
-  XCTAssertTrue([text rangeOfString:@"Alice's"].location != NSNotFound, @"%@", text);
-  XCTAssertTrue([text rangeOfString:@"fclOwner" options:NSCaseInsensitiveSearch].location == NSNotFound, @"%@", text);
-  NSString *metadata = [[NSString alloc] initWithData:[self get:@"private/$metadata" asUser:nil].data ?: [NSData data] encoding:NSUTF8StringEncoding];
-  XCTAssertTrue([metadata rangeOfString:@"fclRecordName" options:NSCaseInsensitiveSearch].location != NSNotFound, @"%@", metadata);
-  XCTAssertTrue([metadata rangeOfString:@"fclOwner" options:NSCaseInsensitiveSearch].location == NSNotFound, @"%@", metadata);
+  // Who owns a row is the server's to say: whoever makes it, whatever they
+  // send of it, and it is not changed after.
+  NSDictionary *said = [self get:row asUser:@"alice"].JSON;
+  XCTAssertEqualObjects(said[@"Title"], @"Alice's");
+  XCTAssertEqualObjects(said[@"FclOwner"], @"alice");
+  NSString *notes = [@"private/" stringByAppendingString:[self setOf:@"Note" inDatabase:@"private"]];
+  NSString *gift = [notes stringByAppendingString:@"('gift')"];
+  FCLTestAnswer *made = [self send:@"POST" to:notes body:(@{ @"FclRecordName": @"gift", @"Title": @"A gift", @"FclOwner": @"alice" }) asUser:@"bob" groups:nil];
+  XCTAssertEqual(made.status, (NSInteger)201, @"%@", made.message);
+  XCTAssertEqual([self get:gift asUser:@"alice"].status, (NSInteger)404);
+  XCTAssertEqualObjects([[self get:gift asUser:@"bob"].JSON objectForKey:@"FclOwner"], @"bob");
+  [self send:@"PATCH" to:gift body:(@{ @"FclOwner": @"alice" }) asUser:@"bob" groups:nil];
+  XCTAssertEqual([self get:gift asUser:@"alice"].status, (NSInteger)404);
+  XCTAssertEqualObjects([[self get:gift asUser:@"bob"].JSON objectForKey:@"FclOwner"], @"bob");
+  XCTAssertEqual([self send:@"DELETE" to:gift body:nil asUser:@"bob" groups:nil].status, (NSInteger)204);
 
   // Her deletion is hers too: it takes nothing of his.
   [alice.viewContext deleteObject:hers];

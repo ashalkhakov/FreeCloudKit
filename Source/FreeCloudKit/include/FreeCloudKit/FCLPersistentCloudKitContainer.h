@@ -23,10 +23,13 @@
 // device alone, and its setup event says why.
 //
 // Each description with options of its own is mirrored, as with Apple's:
-// a store for the private database, one for the public (databaseScope).
+// a store for the private database, one for the public, one for what
+// others share with the user (databaseScope;
+// FCLPersistentCloudKitContainerSharing.h).
 // Of stores with the same entities, an object goes to the one it is
 // assigned to (-[NSManagedObjectContext assignObject:toPersistentStore:]),
-// or to the first in the order of the descriptions.
+// to that of an object it is related to, or to the first in the order of
+// the descriptions.
 //
 // A mirrored store holds one account's rows (one user's, at one
 // service). When the container's account is another (CKAccountChangedNotification:
@@ -59,7 +62,9 @@
 //   (docs/notifications.md), and is asked every importInterval besides.
 // - Past events are asked for (FCLPersistentCloudKitContainerEventRequest.h)
 //   through the container's own contexts.
-// - Sharing (CKShare) is not there yet.
+// - An object related to a shared one is shared with it only when it is
+//   made so: one that was there before is shared by
+//   -shareManagedObjects:toShare:completion:.
 
 #pragma once
 #import <FreeCloudKit/FCLDefines.h>

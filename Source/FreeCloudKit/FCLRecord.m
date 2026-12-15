@@ -6,6 +6,7 @@
 NSString * const FCLRecordZoneDefaultName = @"_defaultZone";
 NSString * const FCLCurrentUserDefaultName = @"__defaultOwner__";
 NSString * const FCLCoreDataZoneName = @"com.apple.coredata.cloudkit.zone";
+NSString * const FCLCoreDataShareZonePrefix = @"com.apple.coredata.cloudkit.share.";
 
 @implementation FCLRecordZoneID
 
@@ -161,6 +162,7 @@ static NSSet<Class> *FCLFieldClasses(void)
   // Who made it and who changed it last, as the service names them.
   NSString *_creator;
   NSString *_modifier;
+  BOOL _parentIsToBeSaved;
 }
 
 - (instancetype)initWithRecordType:(NSString *)recordType
@@ -206,6 +208,9 @@ static NSSet<Class> *FCLFieldClasses(void)
   _creationDate = [[coder decodeObjectOfClass:[NSDate class] forKey:@"created"] copy];
   _creator = [[coder decodeObjectOfClass:[NSString class] forKey:@"creator"] copy];
   _modifier = [[coder decodeObjectOfClass:[NSString class] forKey:@"modifier"] copy];
+  _parent = [[coder decodeObjectOfClass:[FCLReference class] forKey:@"parent"] copy];
+  _share = [[coder decodeObjectOfClass:[FCLReference class] forKey:@"share"] copy];
+  _parentIsToBeSaved = [coder decodeBoolForKey:@"parentChanged"];
   NSDictionary *values = [coder decodeObjectOfClasses:FCLFieldClasses() forKey:@"values"];
   NSArray *changed = [coder decodeObjectOfClasses:[NSSet setWithObjects:[NSArray class], [NSString class], nil] forKey:@"changed"];
   _values = [NSMutableDictionary dictionaryWithDictionary:[values isKindOfClass:[NSDictionary class]] ? values : @{}];
@@ -223,6 +228,9 @@ static NSSet<Class> *FCLFieldClasses(void)
   if (_creationDate) [coder encodeObject:_creationDate forKey:@"created"];
   if (_creator) [coder encodeObject:_creator forKey:@"creator"];
   if (_modifier) [coder encodeObject:_modifier forKey:@"modifier"];
+  if (_parent) [coder encodeObject:_parent forKey:@"parent"];
+  if (_share) [coder encodeObject:_share forKey:@"share"];
+  if (_parentIsToBeSaved) [coder encodeBool:YES forKey:@"parentChanged"];
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder
@@ -243,6 +251,9 @@ static NSSet<Class> *FCLFieldClasses(void)
   copy->_creationDate = [_creationDate copy];
   copy->_creator = [_creator copy];
   copy->_modifier = [_modifier copy];
+  copy->_parent = _parent;
+  copy->_share = _share;
+  copy->_parentIsToBeSaved = _parentIsToBeSaved;
   return copy;
 }
 
@@ -261,7 +272,53 @@ static NSSet<Class> *FCLFieldClasses(void)
   return _modifier ? [[FCLRecordID alloc] initWithRecordName:_modifier] : nil;
 }
 
+#pragma mark The record it is under
+
+- (void)setParent:(FCLReference *)parent
+{
+  if (parent == _parent || [parent isEqual:_parent]) return;
+  _parent = [parent copy];
+  _parentIsToBeSaved = YES;
+}
+
+- (void)setParentReferenceFromRecord:(FCLRecord *)parentRecord
+{
+  [self setParentReferenceFromRecordID:parentRecord.recordID];
+}
+
+- (void)setParentReferenceFromRecordID:(FCLRecordID *)parentRecordID
+{
+  self.parent = parentRecordID ? [[FCLReference alloc] initWithRecordID:parentRecordID action:FCLReferenceActionNone] : nil;
+}
+
 #pragma mark What a container and a database know of it
+
+- (NSString *)fcl_rowName
+{
+  return _recordID.recordName;
+}
+
+- (void)fcl_takeParent:(FCLReference *)parent share:(FCLReference *)share
+{
+  _parent = [parent copy];
+  _share = [share copy];
+  _parentIsToBeSaved = NO;
+}
+
+- (BOOL)fcl_parentIsToBeSaved
+{
+  return _parentIsToBeSaved;
+}
+
+- (void)fcl_parentIsOfType:(NSString *)recordType
+{
+  if (_parent) _parent = [[FCLReference alloc] initWithRecordID:[_parent.recordID fcl_IDOfType:recordType] action:_parent.referenceAction];
+}
+
+- (void)fcl_isSharedBy:(FCLShare *)share
+{
+  _share = [[FCLReference alloc] initWithRecord:share action:FCLReferenceActionNone];
+}
 
 - (void)fcl_setRecordChangeTag:(NSString *)tag
 {
@@ -300,6 +357,7 @@ static NSArray<NSString *> *FCLNamesReferredToBy(id value)
 {
   NSMutableSet<NSString *> *names = [NSMutableSet set];
   for (NSString *key in [self allKeys]) [names addObjectsFromArray:FCLNamesReferredToBy(self[key])];
+  if (_parent) [names addObject:_parent.recordID.recordName];
   return names;
 }
 
@@ -327,6 +385,7 @@ static NSArray<NSString *> *FCLNamesReferredToBy(id value)
 - (void)fcl_isAtServiceAs:(FCLRecord *)other
 {
   [self fcl_isAtService:other->_etag modified:other->_modificationDate created:other->_creationDate creator:other->_creator modifier:other->_modifier];
+  [self fcl_takeParent:other->_parent share:other->_share];
 }
 
 #pragma mark Fields

@@ -24,6 +24,9 @@ fcl-serve_OBJC_FILES = \
 	FCLServerDatabase.m \
 	FCLServerStore.m \
 	FCLServerModel.m \
+	FCLServerUser.m \
+	FCLServerShare.m \
+	FCLSharedSetHandler.m \
 	FCLOwnedSetHandler.m \
 	FCLServerSubscription.m \
 	FCLServerNotification.m \

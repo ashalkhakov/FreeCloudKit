@@ -9,7 +9,7 @@
 #import <ODataKit/ODataError.h>
 #import <ODataIncrementalStore/ODataClient.h>
 
-@class FCLDevice, FCLPushListener, FCLRecordSchema, FCLRecordType, FCLAnswer, ODataBatchPart;
+@class FCLShare, FCLDevice, FCLStoreMirror, FCLPushListener, FCLRecordSchema, FCLRecordType, FCLAnswer, ODataBatchPart;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -67,6 +67,17 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface FCLRecord ()
+// What its row at the service is called: its record's name, but for a
+// share of a whole zone, whose name every such share has.
+@property (nonatomic, readonly, copy) NSString *fcl_rowName;
+// The record it is under and the share it is in, as the service has them.
+- (void)fcl_takeParent:(nullable FCLReference *)parent share:(nullable FCLReference *)share;
+// Its parent was set since it was read or saved.
+@property (nonatomic, readonly) BOOL fcl_parentIsToBeSaved;
+// The same parent, its record's type known.
+- (void)fcl_parentIsOfType:(NSString *)recordType;
+// It is the record of that share from now on.
+- (void)fcl_isSharedBy:(FCLShare *)share;
 // A persistent container's: the object's version vector.
 - (void)fcl_setRecordChangeTag:(nullable NSString *)tag;
 // A database's. The ETag the service gave of the row; nil for a record
@@ -149,6 +160,24 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable instancetype)initWithKept:(id)kept;
 @end
 
+@interface NSManagedObject (FCLRecords)
+// The object as a record in a database of that scope (FCLModel.m).
+- (nullable FCLRecord *)fcl_recordInScope:(FCLDatabaseScope)scope;
+// What the service said of its row: nil for an entity that keeps no such
+// fact.
+- (nullable id)fcl_rowFact:(NSString *)name;
+@end
+
+@interface FCLPersistentCloudKitContainer ()
+// The mirrors of its stores, in the descriptions' order; and one store's,
+// nil for a store that is not mirrored.
+- (NSArray<FCLStoreMirror *> *)storeMirrors;
+- (nullable FCLStoreMirror *)mirrorOfStore:(NSPersistentStore *)store;
+// What an object of that ID is asked, on a context of its own; nil for one
+// that is not there.
+- (nullable id)ask:(nullable NSManagedObjectID *)objectID what:(id _Nullable (^)(NSManagedObject *object))what;
+@end
+
 // The account of a service that wants someone signed in, with nobody
 // signed in (-accountForDatabaseScope:).
 extern NSString * const FCLAccountOfNoOne;
@@ -172,6 +201,8 @@ extern NSString * const FCLAccountOfNoOne;
 // This device, as the container's server knows it, and the connection
 // held to hear of changes (FCLNotifications.m).
 @property (nonatomic, readonly) FCLDevice *device;
+// Where its own operations run (FCLSharing.m).
+@property (nonatomic, readonly) NSOperationQueue *queueOfOperations;
 @property (nonatomic, readonly) FCLPushListener *listener;
 @end
 
@@ -185,6 +216,11 @@ extern NSString * const FCLAccountOfNoOne;
 // A database's client: requests as whoever is signed in, sent the way
 // the container reaches its service. nil with no service for the scope.
 - (nullable ODataClient *)clientForDatabaseScope:(FCLDatabaseScope)scope;
+@end
+
+@interface FCLRecordZone ()
+// A zone as it is at the service: shared as a whole, or not.
+- (instancetype)initWithZoneID:(FCLRecordZoneID *)zoneID isShared:(BOOL)isShared;
 @end
 
 @interface FCLDatabase ()
@@ -206,30 +242,43 @@ extern NSString * const FCLAccountOfNoOne;
 - (nullable FCLRecordID *)userRecordID:(NSError **)error;
 // A page of rows: what a GET of the URL answers ({ value, @odata.nextLink }),
 // of at most pageSize rows when that is not 0.
-// zone: what the request names its zone by (FCLRecordSchema's
-// -nameSaidOfZone:); nil for the zones every database has.
-- (nullable NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize zone:(nullable NSString *)zone error:(NSError **)error;
+// zoneID: the zone the request is about; nil for none in particular.
+- (nullable NSDictionary *)pageAtURL:(NSURL *)url pageSize:(NSUInteger)pageSize zone:(nullable FCLRecordZoneID *)zoneID error:(NSError **)error;
 // The same; tracking: the service is asked to keep the place, and gives
 // with the last page the link its changes go on from.
 - (nullable NSDictionary *)pageAtURL:(NSURL *)url
                             pageSize:(NSUInteger)pageSize
-                                zone:(nullable NSString *)zone
+                                zone:(nullable FCLRecordZoneID *)zoneID
                             tracking:(BOOL)tracking
                                error:(NSError **)error;
 // Every record of one of the server's own types (FCLRecordSchema.h): the
 // user's. nil, and why, when the service could not be asked.
 - (nullable NSArray<FCLRecord *> *)recordsOfType:(FCLRecordType *)type error:(NSError **)error;
-// The record zones the user made, by name: each as the record the service
-// keeps of it. None for a service that keeps no zones. nil, and why,
-// when the service could not be asked.
+// The record zones the user made, or that others share with the user, by
+// their keys (FCLRecordSchema's -keyOfZone:): each as the record the
+// service keeps of it. None for a service that keeps no zones. nil, and
+// why, when the service could not be asked.
 - (nullable NSDictionary<NSString *, FCLRecord *> *)zonesMade:(NSError **)error;
 // Of those zones, each the database has not: CKErrorZoneNotFound, by its
 // ID. (The service is asked once, and only when one of them may be a
 // zone the user made.) nil, and why, when it could not be asked.
 - (nullable NSDictionary<FCLRecordZoneID *, NSError *> *)errorsOfZonesWithIDs:(NSArray<FCLRecordZoneID *> *)zoneIDs error:(NSError **)error;
+// The shares in a zone, or (nil) all the user's, or in a shared database
+// all the user is in; none for a service that keeps none. nil, and why,
+// when the service could not be asked.
+- (nullable NSArray<FCLShare *> *)sharesInZone:(nullable FCLRecordZoneID *)zoneID error:(NSError **)error;
+// What a function or an action of the service's answers, as JSON. nil, and
+// why: CKErrorUnknownItem for a 404.
+- (nullable NSDictionary *)answerOfFunction:(NSString *)call error:(NSError **)error;
+- (nullable NSDictionary *)answerOfAction:(NSString *)action body:(NSDictionary *)body error:(NSError **)error;
 // Whether the database has that zone; NO, and CKErrorZoneNotFound or why
 // the service could not be asked.
 - (BOOL)hasZoneWithID:(FCLRecordZoneID *)zoneID error:(NSError **)error;
+@end
+
+@interface FCLOperation ()
+// The container it asks; nil, and why, for one that was cancelled.
+- (nullable FCLContainer *)container:(NSError **)error;
 @end
 
 @interface FCLDatabaseOperation ()
@@ -244,6 +293,7 @@ extern NSString * const FCLAccountOfNoOne;
 - (instancetype)initForZoneNamed:(nullable NSString *)zoneName scope:(FCLDatabaseScope)scope;
 @property (nonatomic, readonly, copy, nullable) NSString *zoneName;
 @property (nonatomic, readonly) FCLDatabaseScope scope;
+// (A zone here is its key: FCLRecordSchema's -keyOfZone:.)
 // Whether it is a place in that zone's changes (nil: the database's own).
 - (BOOL)isOfZoneNamed:(nullable NSString *)zoneName scope:(FCLDatabaseScope)scope;
 // Where a record type's changes go on: the service's link. nil: from the

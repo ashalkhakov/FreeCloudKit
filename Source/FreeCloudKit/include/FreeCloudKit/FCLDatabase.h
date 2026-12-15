@@ -25,8 +25,13 @@
 // Note, and Core Data's, where it is of type CD_Note. Neither is made or
 // deleted. A private database has besides the zones its user made
 // (FCLZones.h), each with records of its own.
-// A shared database there is none: its operations fail with
-// CKErrorBadDatabase.
+//
+// The shared database has none of those: its zones are other users', who
+// share them, or records in them, with this one (FCLShare.h), each named
+// with its owner's ownerName. They come when a share is accepted, and go
+// when it ends. Deleting one there is the user leaving the shares in it.
+// With a server that has no shared database (an older one), its
+// operations fail with CKErrorBadDatabase.
 
 #pragma once
 #import <FreeCloudKit/FCLRecord.h>
@@ -53,7 +58,12 @@ typedef NS_OPTIONS(NSUInteger, FCLRecordZoneCapabilities) {
 // (CKModifyRecordsOperation's atomic). Unlike CloudKit's default zone,
 // which is not, the default zone here is. FetchChanges: its changes are
 // told from a change token on (FCLChanges.h), the default zone's too.
+// Sharing and ZoneWideSharing: a zone the user made; records of the
+// default zone are not shared.
 @property (nonatomic, readonly) FCLRecordZoneCapabilities capabilities;
+// The share of the whole zone; nil: there is none. Of a zone fetched, or
+// saved.
+@property (nonatomic, readonly, copy, nullable) FCLReference *share;
 @end
 
 @interface FCLDatabase : NSObject

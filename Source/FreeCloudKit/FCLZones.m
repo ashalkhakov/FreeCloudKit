@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #import "FCLRecordSchema.h"
+#import "FCLShareType.h"
 
 @implementation FCLModifyRecordZonesOperation
 
@@ -19,12 +20,31 @@
   return self;
 }
 
+// In a shared database a zone is another user's: deleted there, it is the
+// user who leaves what is shared of it.
+- (NSError *)leaveZone:(FCLRecordZoneID *)zoneID schema:(FCLRecordSchema *)schema
+{
+  NSError *failure = nil;
+  NSArray<FCLShare *> *shares = [self.database sharesInZone:zoneID error:&failure];
+  NSMutableArray<NSDictionary *> *requests = [NSMutableArray array];
+  for (FCLShare *share in shares) {
+    NSDictionary *request = [schema.shareType requestDeletingName:share.fcl_rowName error:&failure];
+    if (!request) return failure;
+    [requests addObject:[schema request:request aboutZone:zoneID]];
+  }
+  if (!shares) return failure;
+  NSArray<FCLAnswer *> *answers = requests.count ? [self.database answersTo:requests together:NO error:&failure] : @[];
+  if (!answers) return failure;
+  for (FCLAnswer *answer in answers) if (!answer.wasTaken && answer.status != 404) return answer.error;
+  return nil;
+}
+
 // Why the database keeps no zones of its user's.
 - (NSError *)errorOfNoZonesKept
 {
   NSString *why = self.database.databaseScope == FCLDatabaseScopePrivate
                       ? @"This database's server keeps no record zones: its stores were made before it did."
-                      : @"Only a private database has record zones of its user's.";
+                      : @"A record zone is made in the private database.";
   return [NSError fcl_errorWithCode:FCLErrorServerRejectedRequest message:why];
 }
 
@@ -52,8 +72,8 @@
   NSMutableArray<FCLRecordZoneID *> *subjects = [NSMutableArray array];
   for (FCLRecordZone *zone in saves) {
     FCLRecordZoneID *zoneID = zone.zoneID;
-    if ([schema zoneWithID:zoneID] || made[zoneID.zoneName] || errors[zoneID] || [subjects containsObject:zoneID]) continue;
-    if (!type) {
+    if ([schema zoneWithID:zoneID] || made[[schema keyOfZone:zoneID]] || errors[zoneID] || [subjects containsObject:zoneID]) continue;
+    if (!type || schema.scope == FCLDatabaseScopeShared) {
       errors[zoneID] = [self errorOfNoZonesKept];
       continue;
     }
@@ -76,7 +96,11 @@
   for (FCLRecordZoneID *zoneID in deletes) {
     if (errors[zoneID] || [subjects containsObject:zoneID]) continue;
     NSError *each = nil;
-    FCLRecord *kept = made[zoneID.zoneName];
+    if (schema.scope == FCLDatabaseScopeShared) {
+      errors[zoneID] = made[[schema keyOfZone:zoneID]] ? [self leaveZone:zoneID schema:schema] : [NSError fcl_errorOfNoZone:zoneID];
+      continue;
+    }
+    FCLRecord *kept = made[[schema keyOfZone:zoneID]];
     NSDictionary *request = nil;
     if ([schema zoneWithID:zoneID]) each = [NSError fcl_errorOfInvalidArguments:@"The zone %@ is the database's own, and is not deleted.", zoneID.zoneName];
     else if (!kept) each = [NSError fcl_errorOfNoZone:zoneID];
@@ -153,19 +177,26 @@
     if (completion) completion(nil, failure);
     return;
   }
+  // Which of them are shared as a whole.
+  NSArray<FCLShare *> *shares = made.count ? [self.database sharesInZone:nil error:&failure] : @[];
+  if (!shares) {
+    if (completion) completion(nil, failure);
+    return;
+  }
+  NSMutableSet<NSString *> *shared = [NSMutableSet set];
+  for (FCLShare *share in shares) if (!share.fcl_rootRecordID) [shared addObject:[schema keyOfZone:share.recordID.zoneID]];
   NSMutableArray<FCLRecordZoneID *> *zoneIDs = [NSMutableArray array];
   if (_recordZoneIDs) {
     for (FCLRecordZoneID *zoneID in _recordZoneIDs) if (![zoneIDs containsObject:zoneID]) [zoneIDs addObject:zoneID];
   } else {
     for (FCLRecordZone *zone in schema.zones) [zoneIDs addObject:zone.zoneID];
-    for (NSString *name in [made.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
-      [zoneIDs addObject:[[FCLRecordZoneID alloc] initWithZoneName:name ownerName:FCLCurrentUserDefaultName]];
-    }
+    for (NSString *key in [made.allKeys sortedArrayUsingSelector:@selector(compare:)]) [zoneIDs addObject:[schema zoneIDOfKey:key]];
   }
   NSMutableDictionary<FCLRecordZoneID *, FCLRecordZone *> *zones = [NSMutableDictionary dictionary];
   NSMutableDictionary<FCLRecordZoneID *, NSError *> *errors = [NSMutableDictionary dictionary];
   for (FCLRecordZoneID *zoneID in zoneIDs) {
-    FCLRecordZone *zone = [schema zoneWithID:zoneID] ?: (made[zoneID.zoneName] ? [[FCLRecordZone alloc] initWithZoneID:zoneID] : nil);
+    NSString *key = [schema keyOfZone:zoneID];
+    FCLRecordZone *zone = [schema zoneWithID:zoneID] ?: (made[key] ? [[FCLRecordZone alloc] initWithZoneID:zoneID isShared:[shared containsObject:key]] : nil);
     if (zone) zones[zoneID] = zone;
     else errors[zoneID] = [NSError fcl_errorOfNoZone:zoneID];
     if (_perRecordZoneCompletionBlock) _perRecordZoneCompletionBlock(zoneID, zone, errors[zoneID]);
