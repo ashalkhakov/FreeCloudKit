@@ -27,6 +27,9 @@ NS_ASSUME_NONNULL_BEGIN
 // device's own, and go to the first account it syncs as. Written with the
 // store's next save.
 @property (nonatomic, copy, nullable, setter=fcl_setAccount:) NSString *fcl_account;
+// Who the service takes that account's user for, as its rows' makers are
+// named; nil until it was asked. Goes with the account.
+@property (nonatomic, copy, nullable, setter=fcl_setUserName:) NSString *fcl_userName;
 // Whether its rows are to go before it syncs as that account: it is
 // somebody's, and not theirs. An account nobody can say (nil) is none to
 // go for.

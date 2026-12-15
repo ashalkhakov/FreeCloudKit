@@ -75,10 +75,13 @@ static NSArray<NSString *> *FCLStoreFiles(NSURL *url)
 // FreeCloudKit's attributes and ODataSync's entities, less those entities
 // ODataSync has gained since (the store has none of them; the migration
 // adds them).
-- (NSManagedObjectModel *)versionAsMirrored:(NSManagedObjectModel *)version metadata:(NSDictionary *)metadata
+// rowFacts: whether it kept what the service says of each row, as a
+// container's store does now.
+- (NSManagedObjectModel *)versionAsMirrored:(NSManagedObjectModel *)version rowFacts:(BOOL)rowFacts metadata:(NSDictionary *)metadata
 {
   NSSet *own = [NSSet setWithArray:[version.entities valueForKey:@"name"]];
   [version fcl_prepareForCloudKitInConfiguration:_configuration];
+  if (rowFacts) [version fcl_keepRowFactsInConfiguration:_configuration];
   [ODataSyncEngine addBookkeepingToModel:version configuration:_configuration];
   NSDictionary *hashes = metadata[NSStoreModelVersionHashesKey];
   if (![hashes isKindOfClass:[NSDictionary class]]) return version;
@@ -112,8 +115,9 @@ static NSArray<NSString *> *FCLStoreFiles(NSURL *url)
       *mirrored = NO;
       return asItIs;
     }
-    NSManagedObjectModel *made = [self versionAsMirrored:ODataSyncModelAtURL(url, NULL) metadata:metadata];
-    if ([made isConfiguration:_configuration compatibleWithStoreMetadata:metadata]) {
+    for (NSNumber *rowFacts in @[ @YES, @NO ]) {
+      NSManagedObjectModel *made = [self versionAsMirrored:ODataSyncModelAtURL(url, NULL) rowFacts:rowFacts.boolValue metadata:metadata];
+      if (![made isConfiguration:_configuration compatibleWithStoreMetadata:metadata]) continue;
       *mirrored = YES;
       return made;
     }

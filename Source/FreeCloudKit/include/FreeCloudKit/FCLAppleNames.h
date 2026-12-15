@@ -167,7 +167,7 @@
 #define CKErrorAssetNotAvailable FCLErrorAssetNotAvailable
 #define CKErrorAccountTemporarilyUnavailable FCLErrorAccountTemporarilyUnavailable
 
-// Core Data's NSPersistentCloudKitContainer.h, ...Options.h, ...Event.h
+// Core Data's NSPersistentCloudKitContainer.h, ...Options.h, ...Event.h, ...EventRequest.h
 #define NSPersistentCloudKitContainer FCLPersistentCloudKitContainer
 #define NSPersistentCloudKitContainerOptions FCLPersistentCloudKitContainerOptions
 #define cloudKitContainerOptions fclCloudKitContainerOptions
@@ -178,6 +178,11 @@
 #define NSPersistentCloudKitContainerEventTypeImport FCLPersistentCloudKitContainerEventTypeImport
 #define NSPersistentCloudKitContainerEventTypeExport FCLPersistentCloudKitContainerEventTypeExport
 #define NSPersistentCloudKitContainerEventChangedNotification FCLPersistentCloudKitContainerEventChangedNotification
+#define NSPersistentCloudKitContainerEventRequest FCLPersistentCloudKitContainerEventRequest
+#define NSPersistentCloudKitContainerEventResult FCLPersistentCloudKitContainerEventResult
+#define NSPersistentCloudKitContainerEventResultType FCLPersistentCloudKitContainerEventResultType
+#define NSPersistentCloudKitContainerEventResultTypeEvents FCLPersistentCloudKitContainerEventResultTypeEvents
+#define NSPersistentCloudKitContainerEventResultTypeCountEvents FCLPersistentCloudKitContainerEventResultTypeCountEvents
 // Core Data exports these and declares them in no header: source that
 // declares them itself, or names them by their text, meets FreeCloudKit's.
 #define NSCloudKitMirroringDelegateWillResetSyncNotificationName FCLPersistentCloudKitContainerWillResetSyncNotification

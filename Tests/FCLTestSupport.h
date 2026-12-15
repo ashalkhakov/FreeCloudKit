@@ -52,6 +52,8 @@ FOUNDATION_EXPORT NSManagedObjectModel *FCLTestModel(void);
 // The same of another model than the test model, mirrored as the options say.
 - (FCLPersistentCloudKitContainer *)deviceWithModel:(NSManagedObjectModel *)model storeURL:(NSURL *)url
                                             options:(FCLPersistentCloudKitContainerOptions *)options;
+// One with a store for each description.
+- (FCLPersistentCloudKitContainer *)deviceWithModel:(NSManagedObjectModel *)model descriptions:(NSArray<NSPersistentStoreDescription *> *)descriptions;
 - (void)sync:(FCLPersistentCloudKitContainer *)device;
 // A device the test is done with (its sync ended): let go of, as an app
 // that quits lets go of its container.

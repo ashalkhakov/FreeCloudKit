@@ -40,7 +40,7 @@ vectors): what it writes is, to the sync, a change made at the service.
 
 | Role | Here |
 |---|---|
-| **Information holder** knows facts and answers questions about them | `FCLRecord`, `FCLRecordID`, `FCLRecordZoneID`, `FCLReference`, `FCLRecordZone`, `FCLQuery`, `FCLQueryCursor`, `FCLAnswer` (what a service answered one request), `FCLRecordType` (how a type's records are rows), `FCLPersistentCloudKitContainerOptions`, `FCLPersistentCloudKitContainerEvent`; a model, an entity and an object about the cloud (the `FCLModel` categories); a store about whose rows it holds (`NSPersistentStore (FCLStoreAccount)`); `FCLSubscription` and its kinds, `FCLNotificationInfo`, `FCLNotification` and its kinds, `FCLPushKey`. Server: `FCLServerSubscription` (what fires it, what it says), `FCLServerNotification`, `FCLPushDevice`; `FCLServerConfiguration` (the settings: where the model, the stores and each database are); a model and an entity about being served (`FCLServerModel`); a request about whose rows it asks for (`ODataRequest (FCLOwner)`); `FCLTenant` (a tenant: its name, its group, where it is kept) and `FCLStorage` (one storage, the server's own or a tenant's: its kind, its place, what is wrong with it). App: `FCATenant` |
+| **Information holder** knows facts and answers questions about them | `FCLRecord`, `FCLRecordID`, `FCLRecordZoneID`, `FCLReference`, `FCLRecordZone`, `FCLQuery`, `FCLQueryCursor`, `FCLAnswer` (what a service answered one request), `FCLRecordType` (how a type's records are rows), `FCLPersistentCloudKitContainerOptions`, `FCLPersistentCloudKitContainerEvent`; a model, an entity and an object about the cloud (the `FCLModel` categories); a store about whose rows it holds (`NSPersistentStore (FCLStoreAccount)`); `FCLStoreEvents` (what was done for a store) and the request that asks of it; `FCLSubscription` and its kinds, `FCLNotificationInfo`, `FCLNotification` and its kinds, `FCLPushKey`. Server: `FCLServerSubscription` (what fires it, what it says), `FCLServerNotification`, `FCLPushDevice`; `FCLServerConfiguration` (the settings: where the model, the stores and each database are); a model and an entity about being served (`FCLServerModel`); a request about whose rows it asks for (`ODataRequest (FCLOwner)`); `FCLTenant` (a tenant: its name, its group, where it is kept) and `FCLStorage` (one storage, the server's own or a tenant's: its kind, its place, what is wrong with it). App: `FCATenant` |
 | **Structurer** keeps objects and the links between them | `FCLContainer`'s registry (one container for an identifier) and its databases (one for a scope); `FCLRecordSchema` (a database's record types and zones); `FCLRecordSearch` (which ID is looked for where, and which record each was); a coordinator about one of its stores emptied (`NSPersistentStoreCoordinator (FCLStoreAccount)`). Server: `FCLTenantRegistry` (the tenants, and each as it is served now); `FCLServerTenant` (a tenant's two databases, opened when asked for); `FCLPushBoard` (what a user's devices were told, and which of them wait) |
 | **Service provider** does one kind of work on request | `FCLStoreMigration` (a store brought to the container's model), `NSError (FCLError)` and `NSError (FCLRecordErrors)` (an error in CloudKit's terms). Server: `FCLServerStore` and `FCLServerSQLStore` (a database's store opened, brought to the model first); `FCLTenantMove` (one database copied from a store to another). Both: `FCLPushMessage` (a message encrypted). App: `FCAStore` (the admin API as a Core Data store, saved and reverted), `FCAUpdater` |
 | **Coordinator** passes events between others | `FCLPersistentCloudKitContainer` (the stack, its stores, their mirrors). Server: `FCLServer` (the settings' databases, the registry and the admin API made, and handed to HTTPServerKit as modules); `FCLPushHub` (a save's news passed to the boards and the senders). App: `FCAAppController` (one server at a time: the panel, then its tenants' window) |
@@ -49,8 +49,8 @@ vectors): what it writes is, to the sync, a change made at the service.
 
 ## Where a responsibility goes
 
-- **What the cloud needs of a model** (the three attributes, which
-  entities are mirrored, which attribute keeps a record's name, whether an
+- **What the cloud needs of a model** (the three attributes, what a device
+  keeps of what the service says of a row, which entities are mirrored, which attribute keeps a record's name, whether an
   entity only comes down, whether a service could serve it) is the model's
   and the entity's: `NSManagedObjectModel (FCLModel)`,
   `NSEntityDescription (FCLModel)`, and their `FCLSchema` categories.
@@ -75,14 +75,23 @@ vectors): what it writes is, to the sync, a change made at the service.
   How a store is emptied (let go of, its file emptied, loaded again) is
   its coordinator's (`NSPersistentStoreCoordinator (FCLStoreAccount)`).
   When that is done (in a sync's setup, before the service is given to the
-  engine), what of the engine's stays in the store (the device's replica),
-  and telling the app, is `FCLStoreMirror`'s: the reset is a step of a
-  sync, and the mirror is who decides those.
+  engine), and what of the engine's stays in the store (the device's
+  replica), is `FCLStoreMirror`'s: the reset is a step of a sync, and the
+  mirror is who decides those. That the container's other stores of that
+  account go with it, in their order, and the app is told once, is the
+  container's, which alone knows them all.
+- **Which store a new object goes to**, when the app has not said, is the
+  container's: the first of its descriptions whose configuration has the
+  entity.
+- **Whether the user may change an object** is asked of the entity (does it
+  go up at all), then of the store's mirror (may the user make rows there,
+  and change one that user made). Who made a row is the object's to say
+  (`-fcl_creator`), who the user is at the service the store's metadata.
 - **Whether a store has to be migrated, and from which model** is
   `FCLStoreMigration`'s, and so is how a store from before the cloud gets
   its objects sent (written as new).
 - **The container** coordinates: it makes the model ready (asking the
-  model), builds the stack, asks the migration, makes a mirror for the
+  model), builds the stack, asks the migration, makes a mirror for each
   mirrored store, and passes `setNeedsSync` and the intervals on. It
   decides no rule of syncing.
 - **What an ODataSync or network error is in CloudKit's terms** is the
@@ -212,14 +221,20 @@ In the admin app:
 
 ### Persistent container (`FCLPersistentCloudKitContainer`, Core Data's `NSPersistentCloudKitContainer`)
 - **Knows:** the app's model and its own copy made ready; its coordinator
-  and contexts; which description is mirrored; its mirror; the compiled
-  models a store may be from.
+  and contexts; which descriptions are mirrored, and their order; a mirror
+  for each, and the queue their syncs share; the compiled models a store
+  may be from.
+- **Decides:** which store an object assigned to none goes to.
 - **Does:** builds its own stack when a description asks for a mirror (a
-  plain `NSPersistentContainer` otherwise); loads stores, migrating the
-  mirrored one first; answers records by object ID (asking the object);
+  plain `NSPersistentContainer` otherwise); loads stores, migrating each
+  mirrored one first; as a context saves, gives each new object its store
+  and its record's name, before any engine stamps it; has every store of
+  another account emptied, telling the app before and after; answers
+  records by object ID (asking the object), past events (asking the
+  mirrors), what the user may change (asking the entity and the mirror);
   checks the schema (asking the model and the cloud container).
 - **Collaborates with:** `FCLStoreMigration`, `FCLStoreMirror`,
-  `FCLContainer`, the `FCLModel` categories.
+  `FCLStoreContext`, `FCLContainer`, the `FCLModel` categories.
 
 ### Store mirror (`FCLStoreMirror`)
 - **Knows:** its store (another object once it was emptied), the store's
@@ -230,18 +245,30 @@ In the admin app:
   `exportDelay`, every `importInterval`, an account change, on request),
   and that a sync is setup once, then import, then export when something
   waits to be sent; that setup, with a store of another account than the
-  container's, empties it first.
-- **Does:** names each object a save inserts (before the engine stamps
-  it); runs one sync at a time on its own queue; tells each step as an
-  event, begun and ended, with its error in CloudKit's terms; has the
-  store emptied, telling before and after, and writes whose it then is.
-- **Collaborates with:** `ODataSyncEngine`, `FCLContainer`, the store and
-  its coordinator (`FCLStoreAccount`), the container (its events' and
+  container's, has it emptied first; whether the user makes rows in its
+  database, and changes one that user made.
+- **Does:** runs one sync at a time on the queue its container's mirrors
+  share; tells each step as an event, begun and ended, with its error in
+  CloudKit's terms, and has it kept; empties its store when its owner says,
+  and writes whose it then is; after an export, has the process's other
+  stores of that database told.
+- **Collaborates with:** `ODataSyncEngine` (its own, of its store alone),
+  `FCLContainer`, the store and its coordinator (`FCLStoreAccount`),
+  `FCLStoreEvents`, its owner, the container (its events' and
   notifications' object).
+
+### Store events (`FCLStoreEvents`), and the request for them (`FCLPersistentCloudKitContainerEventRequest`)
+- **Events know:** what was done for one store, the last hundred of each
+  type, kept in a file beside it.
+- **Request decides:** which events it asks for, and in what order; makes
+  its result.
+- **A container's context** (`FCLStoreContext`) answers such a request,
+  asking its container for the events; Core Data knows nothing of it.
 
 ### Store about its account (`NSPersistentStore (FCLStoreAccount)`, `NSPersistentStoreCoordinator (FCLStoreAccount)`)
 - **Store knows:** the account its rows are of (its metadata; none for a
-  store that never synced as anyone).
+  store that never synced as anyone), and the name the service has for
+  that account's user.
 - **Store decides:** whether its rows are to go before it syncs as an
   account: it is somebody's, and not theirs. An account nobody can say is
   none to go for.
@@ -511,7 +538,8 @@ In the admin app:
 
 ### Event (`FCLPersistentCloudKitContainerEvent`)
 - **Knows:** its type, store, start, end, and error.
-- **Makes:** the same event ended (`-eventEndedWithError:`).
+- **Makes:** the same event ended (`-eventEndedWithError:`); itself from
+  what was kept of it.
 
 ### Server application (`FCLServer`, an `HSApplication`; `fcl-serve` is `HSMain` with it)
 - **Knows:** its configuration; its databases, the private one then the

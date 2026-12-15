@@ -1,6 +1,7 @@
 // Copyright (C) 2026 FreeCloudKit contributors
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
+#import "FCLPushListener.h"
 #import "FCLRecordSchema.h"
 
 // How many requests one $batch carries.
@@ -192,7 +193,13 @@ static const NSUInteger FCLBatchSize = 100;
     }
     NSMutableDictionary<NSString *, ODataBatchPart *> *byID = [NSMutableDictionary dictionary];
     for (ODataBatchPart *part in parts) if (part.contentID) byID[part.contentID] = part;
-    for (NSDictionary *item in items) [answers addObject:[[FCLAnswer alloc] initWithPart:byID[item[@"id"]]]];
+    BOOL changed = NO;
+    for (NSDictionary *item in items) {
+      FCLAnswer *answer = [[FCLAnswer alloc] initWithPart:byID[item[@"id"]]];
+      if (answer.wasTaken && ![item[@"method"] isEqual:@"GET"]) changed = YES;
+      [answers addObject:answer];
+    }
+    if (changed) [_container.listener databaseDidChangeHere:_databaseScope by:nil];
   }
   return answers;
 }

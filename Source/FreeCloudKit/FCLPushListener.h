@@ -32,6 +32,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)addListener:(id<FCLPushListening>)listener;
 - (void)removeListener:(id<FCLPushListening>)listener;
 @property (atomic) BOOL receivesNotifications;
+// Something of this process changed a database: the service does not tell
+// it back to this device, so those who listen are told here, but for the
+// one that did it.
+- (void)databaseDidChangeHere:(FCLDatabaseScope)scope by:(nullable id)changer;
 // The account or the service is another: asked of it now.
 - (void)accountDidChange;
 @end

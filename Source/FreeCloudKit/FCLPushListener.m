@@ -80,6 +80,13 @@ static const NSTimeInterval FCLListenRetryLongest = 60;
   }
 }
 
+- (void)databaseDidChangeHere:(FCLDatabaseScope)scope by:(id)changer
+{
+  for (id<FCLPushListening> listener in [self listeners]) {
+    if (listener != changer) [listener databaseDidChange:scope];
+  }
+}
+
 - (BOOL)receivesNotifications
 {
   __block BOOL receives = NO;

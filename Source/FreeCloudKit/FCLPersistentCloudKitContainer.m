@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #import "FCLInternal.h"
+#import "FCLStoreEvents.h"
 #import "FCLStoreMigration.h"
 #import "FCLStoreMirror.h"
 
@@ -85,6 +86,27 @@ static NSString * const FCLOptionsKey = @"FCLPersistentCloudKitContainerOptions"
   return ended;
 }
 
+- (instancetype)initWithKept:(id)kept
+{
+  if (![kept isKindOfClass:[NSDictionary class]]) return nil;
+  NSString *identifier = kept[@"identifier"], *store = kept[@"store"];
+  NSDate *began = kept[@"began"], *ended = kept[@"ended"];
+  NSUUID *uuid = [identifier isKindOfClass:[NSString class]] ? [[NSUUID alloc] initWithUUIDString:identifier] : nil;
+  if (!uuid || ![store isKindOfClass:[NSString class]] || ![began isKindOfClass:[NSDate class]] || ![ended isKindOfClass:[NSDate class]]) return nil;
+  self = [self initWithType:[kept[@"type"] integerValue] storeIdentifier:store];
+  if (!self) return nil;
+  _identifier = uuid;
+  _startDate = began;
+  _endDate = ended;
+  NSDictionary *error = kept[@"error"];
+  if ([error isKindOfClass:[NSDictionary class]] && [error[@"domain"] isKindOfClass:[NSString class]]) {
+    _error = [NSError errorWithDomain:error[@"domain"] code:[error[@"code"] integerValue]
+                             userInfo:@{ NSLocalizedDescriptionKey: [NSString stringWithFormat:@"%@", error[@"why"]] }];
+  }
+  _succeeded = _error == nil;
+  return self;
+}
+
 - (id)copyWithZone:(NSZone *)zone
 {
   return self;
@@ -101,6 +123,9 @@ static NSString * const FCLOptionsKey = @"FCLPersistentCloudKitContainerOptions"
 
 #pragma mark The container
 
+@interface FCLPersistentCloudKitContainer () <FCLStoreMirrorOwner>
+@end
+
 @implementation FCLPersistentCloudKitContainer {
   NSManagedObjectModel *_appModel;
   NSURL *_appModelURL;
@@ -108,11 +133,18 @@ static NSString * const FCLOptionsKey = @"FCLPersistentCloudKitContainerOptions"
   // the app's own (super's) when no store is mirrored, else this one.
   BOOL _made;
   BOOL _mirrors;
-  NSString *_mirroredConfiguration;
+  // The configurations the model was made ready for; the default one's
+  // name is empty.
+  NSSet<NSString *> *_mirroredConfigurations;
   NSManagedObjectModel *_model;
   NSPersistentStoreCoordinator *_coordinator;
   NSManagedObjectContext *_viewContext;
-  FCLStoreMirror *_mirror;
+  // Under @synchronized (self): the descriptions as they were loaded, in
+  // the app's order, and the mirrors of those that are mirrored, in the
+  // same. The mirrors' syncs go one at a time, on a queue they share.
+  NSArray<NSPersistentStoreDescription *> *_loaded;
+  NSArray<FCLStoreMirror *> *_storeMirrors;
+  dispatch_queue_t _syncQueue;
   NSTimeInterval _importInterval;
   NSTimeInterval _exportDelay;
 }
@@ -142,6 +174,8 @@ static NSString * const FCLOptionsKey = @"FCLPersistentCloudKitContainerOptions"
   _appModel = model;
   _importInterval = 60;
   _exportDelay = 1;
+  _storeMirrors = @[];
+  _syncQueue = dispatch_queue_create("FreeCloudKit.mirror", DISPATCH_QUEUE_SERIAL);
   // As Apple's does for an app entitled to a container: an app that names
   // its container (Info.plist) has its default store mirrored there.
   NSBundle *bundle = [NSBundle mainBundle];
@@ -156,38 +190,56 @@ static NSString * const FCLOptionsKey = @"FCLPersistentCloudKitContainerOptions"
 
 - (void)dealloc
 {
-  [_mirror stop];
+  [[NSNotificationCenter defaultCenter] removeObserver:self];
+  for (FCLStoreMirror *mirror in _storeMirrors) [mirror stop];
 }
 
 #pragma mark The stack
 
-- (NSPersistentStoreDescription *)mirroredDescription
+- (NSArray<NSPersistentStoreDescription *> *)mirroredDescriptions
 {
+  NSMutableArray *mirrored = [NSMutableArray array];
   for (NSPersistentStoreDescription *description in self.persistentStoreDescriptions) {
-    if (description.fclCloudKitContainerOptions) return description;
+    if (description.fclCloudKitContainerOptions) [mirrored addObject:description];
   }
-  return nil;
+  return mirrored;
 }
 
-// The model made ready for the store the descriptions say is mirrored, and
-// a coordinator and view context of it; with none mirrored, the app's own
-// stack as NSPersistentContainer made it.
+// The model made ready for the stores the descriptions say are mirrored,
+// and a coordinator and view context of it; with none mirrored, the app's
+// own stack as NSPersistentContainer made it.
 - (void)makeStack
 {
   @synchronized (self) {
     if (_made) return;
     _made = YES;
-    NSPersistentStoreDescription *mirrored = [self mirroredDescription];
-    if (!mirrored || !_appModel) return;
+    NSArray<NSPersistentStoreDescription *> *mirrored = [self mirroredDescriptions];
+    if (!mirrored.count || !_appModel) return;
     _mirrors = YES;
-    _mirroredConfiguration = [mirrored fcl_configuration];
+    NSMutableSet<NSString *> *configurations = [NSMutableSet set];
+    for (NSPersistentStoreDescription *description in mirrored) [configurations addObject:[description fcl_configuration] ?: @""];
+    _mirroredConfigurations = configurations;
     _model = [_appModel fcl_editableCopy];
-    [_model fcl_prepareForCloudKitInConfiguration:_mirroredConfiguration];
-    [ODataSyncEngine addBookkeepingToModel:_model configuration:_mirroredConfiguration];
+    for (NSString *name in configurations) {
+      NSString *configuration = name.length ? name : nil;
+      [_model fcl_prepareForCloudKitInConfiguration:configuration];
+      [_model fcl_keepRowFactsInConfiguration:configuration];
+    }
+    for (NSString *name in configurations) [ODataSyncEngine addBookkeepingToModel:_model configuration:name.length ? name : nil];
     _coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:_model];
-    _viewContext = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
-    _viewContext.persistentStoreCoordinator = _coordinator;
+    // Before any engine's own observer of saves: an object has its store
+    // and its record name when the engine stamps it.
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(contextWillSave:) name:NSManagedObjectContextWillSaveNotification object:nil];
+    _viewContext = [self newContextWithConcurrencyType:NSMainQueueConcurrencyType];
   }
+}
+
+- (NSManagedObjectContext *)newContextWithConcurrencyType:(NSManagedObjectContextConcurrencyType)type
+{
+  FCLStoreContext *context = [[FCLStoreContext alloc] initWithConcurrencyType:type];
+  context.persistentStoreCoordinator = _coordinator;
+  context.container = self;
+  return context;
 }
 
 - (NSManagedObjectModel *)managedObjectModel
@@ -212,9 +264,7 @@ static NSString * const FCLOptionsKey = @"FCLPersistentCloudKitContainerOptions"
 {
   [self makeStack];
   if (!_mirrors) return [super newBackgroundContext];
-  NSManagedObjectContext *context = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSPrivateQueueConcurrencyType];
-  context.persistentStoreCoordinator = _coordinator;
-  return context;
+  return [self newContextWithConcurrencyType:NSPrivateQueueConcurrencyType];
 }
 
 - (void)performBackgroundTask:(void (^)(NSManagedObjectContext *))block
@@ -237,9 +287,12 @@ static NSString * const FCLOptionsKey = @"FCLPersistentCloudKitContainerOptions"
   [self makeStack];
   // Descriptions that ask for a mirror the stack was not made for (set
   // after it was first used) are answered below, each with its error.
-  if (!_mirrors && ![self mirroredDescription]) {
+  if (!_mirrors && ![self mirroredDescriptions].count) {
     [super loadPersistentStoresWithCompletionHandler:handler];
     return;
+  }
+  @synchronized (self) {
+    _loaded = [self.persistentStoreDescriptions copy];
   }
   for (NSPersistentStoreDescription *description in self.persistentStoreDescriptions) {
     void (^add)(void) = ^{
@@ -280,12 +333,12 @@ static NSError *FCLLoadError(NSString *message)
   BOOL mirrored = NO;
   if (cloud) {
     @synchronized (self) {
-      mirrored = _mirrors && !_mirror && (configuration == _mirroredConfiguration || [configuration isEqual:_mirroredConfiguration]);
+      mirrored = _mirrors && [_mirroredConfigurations containsObject:configuration ?: @""];
     }
     if (!mirrored) {
       if (error) {
-        *error = FCLLoadError(@"FreeCloudKit mirrors one store of a container, whose cloudKitContainerOptions are set before the "
-                              @"container's model, coordinator or contexts are first asked for.");
+        *error = FCLLoadError(@"FreeCloudKit mirrors a store whose cloudKitContainerOptions are set before the container's model, "
+                              @"coordinator or contexts are first asked for.");
       }
       return NO;
     }
@@ -299,7 +352,7 @@ static NSError *FCLLoadError(NSString *message)
     [[NSFileManager defaultManager] createDirectoryAtURL:[url URLByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:NULL];
   }
   if (mirrored) {
-    FCLStoreMigration *migration = [[FCLStoreMigration alloc] initWithStoreURL:url model:_model configuration:_mirroredConfiguration];
+    FCLStoreMigration *migration = [[FCLStoreMigration alloc] initWithStoreURL:url model:_model configuration:configuration];
     migration.modelURLs = [self knownModelURLs];
     if (![migration migrate:error]) return NO;
   }
@@ -307,24 +360,106 @@ static NSError *FCLLoadError(NSString *message)
                                                                                   options:options error:error];
   if (!store) return NO;
   if (mirrored) {
-    FCLStoreMirror *mirror = [[FCLStoreMirror alloc] initWithOwner:self coordinator:_coordinator store:store options:cloud];
+    FCLStoreMirror *mirror = [[FCLStoreMirror alloc] initWithOwner:self coordinator:_coordinator store:store options:cloud queue:_syncQueue];
     @synchronized (self) {
       mirror.importInterval = _importInterval;
       mirror.exportDelay = _exportDelay;
-      _mirror = mirror;
+      // In the descriptions' order, whichever was loaded first.
+      NSArray<NSURL *> *order = [_loaded valueForKey:@"URL"];
+      NSMutableArray<FCLStoreMirror *> *mirrors = [_storeMirrors mutableCopy];
+      NSUInteger at = 0;
+      while (at < mirrors.count && [order indexOfObject:mirrors[at].storeURL] < [order indexOfObject:url]) at++;
+      [mirrors insertObject:mirror atIndex:at];
+      _storeMirrors = [mirrors copy];
     }
     [mirror start];
   }
   return YES;
 }
 
+#pragma mark What is saved
+
+// What an app made and assigned to no store goes to the first one that
+// takes it, in the order of the descriptions: Core Data's own rule, by
+// the order its stores were loaded in, which a store emptied for another
+// account and loaded again would change. And each object has its record's
+// name from its first save.
+- (void)contextWillSave:(NSNotification *)notification
+{
+  NSManagedObjectContext *context = notification.object;
+  if (context.persistentStoreCoordinator != _coordinator) return;
+  NSArray<NSPersistentStoreDescription *> *loaded;
+  @synchronized (self) {
+    loaded = _loaded;
+  }
+  for (NSManagedObject *object in context.insertedObjects) {
+    if (loaded.count > 1 && !context.parentContext && !object.objectID.persistentStore) {
+      NSPersistentStore *store = [self firstStoreOf:loaded forEntity:object.entity];
+      if (store) [context assignObject:object toPersistentStore:store];
+    }
+    [object fcl_nameRecord];
+  }
+}
+
+- (NSPersistentStore *)firstStoreOf:(NSArray<NSPersistentStoreDescription *> *)descriptions forEntity:(NSEntityDescription *)entity
+{
+  for (NSPersistentStoreDescription *description in descriptions) {
+    NSString *configuration = [description fcl_configuration];
+    if (configuration && ![[_model entitiesForConfiguration:configuration] containsObject:entity]) continue;
+    NSPersistentStore *store = description.URL ? [_coordinator persistentStoreForURL:description.URL] : nil;
+    if (store) return store;
+  }
+  return nil;
+}
+
 #pragma mark Syncing
 
-- (FCLStoreMirror *)mirror
+- (NSArray<FCLStoreMirror *> *)storeMirrors
 {
   @synchronized (self) {
-    return _mirror;
+    return _storeMirrors;
   }
+}
+
+- (FCLStoreMirror *)mirrorOfStore:(NSPersistentStore *)store
+{
+  for (FCLStoreMirror *mirror in [self storeMirrors]) {
+    if (mirror.store == store) return mirror;
+  }
+  return nil;
+}
+
+// On the mirrors' queue. Each store of somebody else's, in their order,
+// before any of them syncs: a user's rows go together.
+- (BOOL)emptyStoresOfOtherAccounts:(NSError **)error
+{
+  NSMutableArray<FCLStoreMirror *> *others = [NSMutableArray array];
+  for (FCLStoreMirror *mirror in [self storeMirrors]) {
+    if (mirror.holdsRowsOfAnotherAccount) [others addObject:mirror];
+  }
+  if (!others.count) return YES;
+  NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+  [center postNotificationName:FCLPersistentCloudKitContainerWillResetSyncNotification object:self];
+  NSError *failure = nil;
+  NSUInteger emptied = 0;
+  for (FCLStoreMirror *mirror in others) {
+    NSError *e = nil;
+    if ([mirror emptyStore:&e]) emptied++;
+    else if (!failure) failure = e;
+  }
+  if (emptied) [center postNotificationName:FCLPersistentCloudKitContainerDidResetSyncNotification object:self];
+  if (emptied == others.count) return YES;
+  if (error) *error = failure;
+  return NO;
+}
+
+- (NSArray<FCLPersistentCloudKitContainerEvent *> *)eventsOfStores:(NSArray<NSPersistentStore *> *)stores
+{
+  NSMutableArray<FCLPersistentCloudKitContainerEvent *> *events = [NSMutableArray array];
+  for (FCLStoreMirror *mirror in [self storeMirrors]) {
+    if (!stores || [stores containsObject:mirror.store]) [events addObjectsFromArray:mirror.events];
+  }
+  return [events sortedArrayUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"startDate" ascending:YES] ]];
 }
 
 - (NSTimeInterval)importInterval
@@ -338,7 +473,7 @@ static NSError *FCLLoadError(NSString *message)
 {
   @synchronized (self) {
     _importInterval = interval;
-    _mirror.importInterval = interval;
+    for (FCLStoreMirror *mirror in _storeMirrors) mirror.importInterval = interval;
   }
 }
 
@@ -353,31 +488,45 @@ static NSError *FCLLoadError(NSString *message)
 {
   @synchronized (self) {
     _exportDelay = delay;
-    _mirror.exportDelay = delay;
+    for (FCLStoreMirror *mirror in _storeMirrors) mirror.exportDelay = delay;
   }
 }
 
 - (void)setNeedsSync
 {
-  [[self mirror] setNeedsSyncAfter:0];
+  for (FCLStoreMirror *mirror in [self storeMirrors]) [mirror setNeedsSyncAfter:0];
 }
 
 - (BOOL)syncAndWait:(NSError **)error
 {
-  FCLStoreMirror *mirror = [self mirror];
-  return !mirror || [mirror syncAndWait:error];
+  // Each store, whatever came of those before it; the first one's error.
+  NSError *failure = nil;
+  BOOL synced = YES;
+  for (FCLStoreMirror *mirror in [self storeMirrors]) {
+    NSError *e = nil;
+    if ([mirror syncAndWait:&e]) continue;
+    if (synced) failure = e;
+    synced = NO;
+  }
+  if (!synced && error) *error = failure;
+  return synced;
 }
 
 - (ODataSyncEngine *)syncEngine
 {
-  return [self mirror].engine;
+  return [self storeMirrors].firstObject.engine;
+}
+
+- (ODataSyncEngine *)syncEngineForStore:(NSPersistentStore *)store
+{
+  return [self mirrorOfStore:store].engine;
 }
 
 - (FCLContainer *)cloudContainer
 {
-  FCLStoreMirror *mirror = [self mirror];
+  FCLStoreMirror *mirror = [self storeMirrors].firstObject;
   if (mirror) return mirror.cloudContainer;
-  NSString *identifier = [self mirroredDescription].fclCloudKitContainerOptions.containerIdentifier;
+  NSString *identifier = [self mirroredDescriptions].firstObject.fclCloudKitContainerOptions.containerIdentifier;
   return identifier ? [FCLContainer containerWithIdentifier:identifier] : nil;
 }
 
@@ -430,20 +579,31 @@ static NSError *FCLLoadError(NSString *message)
   return recordIDs;
 }
 
-// What the entity says: one that only comes down is the service's to change.
+// What the entity says (one that only comes down is the service's to
+// change), then the store; then, of a row already at the service, whose it is.
 - (BOOL)canUpdateRecordForManagedObjectWithID:(NSManagedObjectID *)objectID
 {
-  return ![objectID.entity fcl_comesDownOnly];
+  if ([objectID.entity fcl_comesDownOnly]) return NO;
+  NSPersistentStore *store = objectID.persistentStore;
+  FCLStoreMirror *mirror = store ? [self mirrorOfStore:store] : nil;
+  if (store && ![self canModifyManagedObjectsInStore:store]) return NO;
+  if (!mirror || objectID.isTemporaryID) return YES;
+  return [mirror userChangesRowsMadeBy:[self ask:objectID what:^id(NSManagedObject *object) {
+    return [object fcl_creator];
+  }]];
 }
 
+// Whoever may change a record may delete it.
 - (BOOL)canDeleteRecordForManagedObjectWithID:(NSManagedObjectID *)objectID
 {
-  return ![objectID.entity fcl_comesDownOnly];
+  return [self canUpdateRecordForManagedObjectWithID:objectID];
 }
 
 - (BOOL)canModifyManagedObjectsInStore:(NSPersistentStore *)store
 {
-  return !store.isReadOnly;
+  if (store.isReadOnly) return NO;
+  FCLStoreMirror *mirror = [self mirrorOfStore:store];
+  return !mirror || mirror.userMakesRows;
 }
 
 #pragma mark The schema
@@ -463,11 +623,17 @@ static NSError *FCLLoadError(NSString *message)
   // The model says what it lacks; the cloud's container gives the service's side.
   NSArray<NSString *> *problems = [_model fcl_problemsForCloudKit];
   if (!problems.count && !(options & FCLPersistentCloudKitContainerSchemaInitializationOptionsDryRun)) {
-    FCLPersistentCloudKitContainerOptions *cloud = [self mirroredDescription].fclCloudKitContainerOptions;
-    NSData *metadata = [[FCLContainer containerWithIdentifier:cloud.containerIdentifier] metadataForDatabaseScope:cloud.databaseScope error:error];
-    if (!metadata) return NO;
-    problems = [_model fcl_problemsWithServiceMetadata:metadata error:error];
-    if (!problems) return NO;
+    // Each database a store is mirrored in: one server has one model for
+    // them all, another container's has its own.
+    NSMutableOrderedSet<NSString *> *all = [NSMutableOrderedSet orderedSet];
+    for (NSPersistentStoreDescription *description in [self mirroredDescriptions]) {
+      FCLPersistentCloudKitContainerOptions *cloud = description.fclCloudKitContainerOptions;
+      NSData *metadata = [[FCLContainer containerWithIdentifier:cloud.containerIdentifier] metadataForDatabaseScope:cloud.databaseScope error:error];
+      NSArray<NSString *> *some = metadata ? [_model fcl_problemsWithServiceMetadata:metadata error:error] : nil;
+      if (!some) return NO;
+      [all addObjectsFromArray:some];
+    }
+    problems = all.array;
   }
   if (!problems.count) return YES;
   if (error) {

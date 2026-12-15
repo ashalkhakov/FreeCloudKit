@@ -1,5 +1,5 @@
 // FCLPersistentCloudKitContainer — Core Data's NSPersistentCloudKitContainer:
-// a persistent container whose store is mirrored in the cloud.
+// a persistent container whose stores are mirrored in the cloud.
 // Copyright (C) 2026 FreeCloudKit contributors
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //
@@ -22,7 +22,13 @@
 // With no service named, or nobody signed in, the store works on the
 // device alone, and its setup event says why.
 //
-// The mirrored store holds one account's rows (one user's, at one
+// Each description with options of its own is mirrored, as with Apple's:
+// a store for the private database, one for the public (databaseScope).
+// Of stores with the same entities, an object goes to the one it is
+// assigned to (-[NSManagedObjectContext assignObject:toPersistentStore:]),
+// or to the first in the order of the descriptions.
+//
+// A mirrored store holds one account's rows (one user's, at one
 // service). When the container's account is another (CKAccountChangedNotification:
 // somebody else signed in, the user signed out, the service is another),
 // the store is emptied before it syncs again, as Apple's is when the
@@ -35,14 +41,13 @@
 // What differs from Apple's:
 //
 // - The model the container works with is its own: a copy of the app's
-//   made ready for the cloud (FCLModel.h: three attributes on each
+//   made ready for the cloud (FCLModel.h: a few attributes on each
 //   mirrored entity, and ODataSync's own entities). Take entities from
 //   container.managedObjectModel, or by name from a context. A store made
 //   before is brought to it when it is loaded.
-// - The store descriptions say which store is mirrored, so set their
+// - The store descriptions say which stores are mirrored, so set their
 //   cloudKitContainerOptions before first asking the container for its
-//   model, coordinator or contexts (which make the model ready). One store
-//   of a container is mirrored.
+//   model, coordinator or contexts (which make the model ready).
 // - A store emptied for another account is emptied in its file and loaded
 //   again, not its objects deleted one by one: no context is told of
 //   deletions to merge, the objects it holds are no longer in a store, and
@@ -52,8 +57,9 @@
 // - No push service is used: the service tells of changes over a
 //   connection the container holds while the app runs
 //   (docs/notifications.md), and is asked every importInterval besides.
-// - Sharing (CKShare) and the events' history (NSPersistentCloudKitContainerEventRequest)
-//   are not there yet.
+// - Past events are asked for (FCLPersistentCloudKitContainerEventRequest.h)
+//   through the container's own contexts.
+// - Sharing (CKShare) is not there yet.
 
 #pragma once
 #import <FreeCloudKit/FCLDefines.h>
@@ -108,8 +114,9 @@ typedef NS_ENUM(NSInteger, FCLPersistentCloudKitContainerEventType) {
 FCL_EXPORT NSNotificationName const FCLPersistentCloudKitContainerEventChangedNotification;
 FCL_EXPORT NSString * const FCLPersistentCloudKitContainerEventUserInfoKey;
 
-// The mirrored store is about to be emptied, and was, because the
-// container's account is another than the one whose rows it holds. Their
+// The mirrored stores are about to be emptied, and were, because the
+// container's account is another than the one whose rows they hold: told
+// once for all of the container's. Their
 // object: the container. On the thread the sync runs on, as the events
 // (inside its setup event): an app resets its contexts on their own
 // queues. Before the first, the objects of before can still be read;
@@ -147,9 +154,14 @@ typedef NS_OPTIONS(NSUInteger, FCLPersistentCloudKitContainerSchemaInitializatio
 - (NSDictionary<NSManagedObjectID *, FCLRecord *> *)recordsForManagedObjectIDs:(NSArray<NSManagedObjectID *> *)managedObjectIDs;
 - (nullable FCLRecordID *)recordIDForManagedObjectID:(NSManagedObjectID *)managedObjectID;
 - (NSDictionary<NSManagedObjectID *, FCLRecordID *> *)recordIDsForManagedObjectIDs:(NSArray<NSManagedObjectID *> *)managedObjectIDs;
-// Whether what the user changes is sent: YES for a mirrored store's
-// objects that go up (the service may still refuse one: an issue of
-// syncEngine's), and for a store of the device's alone.
+// Whether the service takes what the user changes: NO for an entity that
+// only comes down; YES for an object not sent yet, one of the private
+// database, and one of a store of the device's alone. In the public
+// database a record is its creator's to change and delete, and nothing is
+// anybody's who is not signed in. Answered from what the store knows, so
+// not after a server's own rules, should it have others (fcl-serve's
+// PublicWriters and PublicPermissions): what it refuses all the same is an
+// issue of the store's syncEngine.
 - (BOOL)canUpdateRecordForManagedObjectWithID:(NSManagedObjectID *)objectID;
 - (BOOL)canDeleteRecordForManagedObjectWithID:(NSManagedObjectID *)objectID;
 - (BOOL)canModifyManagedObjectsInStore:(NSPersistentStore *)store;
@@ -172,15 +184,17 @@ typedef NS_OPTIONS(NSUInteger, FCLPersistentCloudKitContainerSchemaInitializatio
 - (void)setNeedsSync;
 // The same now, waited for, on the calling thread (not the main thread of
 // an app with a user): a command-line tool, a test. NO, and the error in
-// CloudKit's terms, when the service could not be synced with; YES with
-// no mirrored store.
+// CloudKit's terms, when the service of one of the stores could not be
+// synced with; YES with no mirrored store.
 - (BOOL)syncAndWait:(NSError **)error;
-// The mirrored store's ODataSync engine, once it is loaded: its resolvers
+// The (first) mirrored store's ODataSync engine, once it is loaded: its resolvers
 // (how conflicts are settled), what waits to be sent (pendingChanges),
 // what the service refused (issues). The same one, with what the app set
 // on it, after the store was emptied for another account.
 @property (nonatomic, readonly, strong, nullable) ODataSyncEngine *syncEngine;
-// The container the mirrored store syncs with.
+// That of one of several; nil for a store that is not mirrored.
+- (nullable ODataSyncEngine *)syncEngineForStore:(NSPersistentStore *)store;
+// The container the (first) mirrored store syncs with.
 @property (nonatomic, readonly, strong, nullable) FCLContainer *cloudContainer;
 
 @end

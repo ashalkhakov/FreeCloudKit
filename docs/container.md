@@ -83,6 +83,50 @@ setting), the container cannot find out who the user is. The app sets
 cannot tell that the user changed, and keeps the previous user's local
 data.
 
+## Several stores
+
+A container can sync a store with each of its databases. Give it a
+description for each, as with Apple's container:
+
+```objc
+NSPersistentStoreDescription *mine = container.persistentStoreDescriptions.firstObject;
+NSPersistentStoreDescription *everyones = [mine copy];
+everyones.URL = [[mine.URL URLByDeletingLastPathComponent] URLByAppendingPathComponent:@"Public.sqlite"];
+mine.cloudKitContainerOptions = [[NSPersistentCloudKitContainerOptions alloc] initWithContainerIdentifier:identifier];
+everyones.cloudKitContainerOptions = [[NSPersistentCloudKitContainerOptions alloc] initWithContainerIdentifier:identifier];
+everyones.cloudKitContainerOptions.databaseScope = CKDatabaseScopePublic;
+container.persistentStoreDescriptions = @[ mine, everyones ];
+```
+
+- The stores can hold the same entities, or each a configuration of the
+  model (`configuration`). A store with no options stays on the device.
+- A new object goes to the first store, in the order of the descriptions,
+  that holds its entity. `-[NSManagedObjectContext
+  assignObject:toPersistentStore:]` puts it in another.
+- Objects in different stores cannot have a relationship to each other.
+  That is Core Data's rule.
+- `-syncAndWait:` and `-setNeedsSync` sync every store, one after the
+  other. `syncEngine` is the first store's engine;
+  `-syncEngineForStore:` gives each one's.
+
+## What the user may change
+
+`-canUpdateRecordForManagedObjectWithID:`,
+`-canDeleteRecordForManagedObjectWithID:` and
+`-canModifyManagedObjectsInStore:` answer as Apple's do, from what the
+store knows, without asking the server:
+
+| Object | Can be changed |
+|---|---|
+| In the private database, or in a store that does not sync | yes |
+| In the public database, made by the user or not uploaded yet | yes |
+| In the public database, made by someone else | no |
+| In the public database, with nobody signed in | no |
+
+They follow CloudKit's rule, which is the server's default. They do not
+know of a server set to other rules (`PublicWriters`,
+`PublicPermissions`; [server guide](server.md#who-sees-what)).
+
 ## When it syncs
 
 The server tells the container when another device has saved, over a
@@ -100,6 +144,11 @@ Each setup, import and export is reported as an
 `NSPersistentCloudKitContainerEventChangedNotification`, as on Apple's
 platforms. A failed event carries an error in `CKErrorDomain`.
 
+Past events can be fetched with `NSPersistentCloudKitContainerEventRequest`.
+The last hundred of each type are kept for each store, in a file next to it
+(`.<store>.events`). Execute the request in a context the container made:
+`viewContext`, `-newBackgroundContext` or `-performBackgroundTask:`.
+
 When two devices change the same object, the later change wins, as with
 CloudKit. `container.syncEngine` is the underlying ODataSync engine and
 accepts other conflict resolvers.
@@ -108,7 +157,8 @@ accepts other conflict resolvers.
 
 A synced store holds one user's data from one server. When a different
 user signs in, the user signs out, or the server address changes, the
-container empties the local store before it syncs again. The next import
+container empties the local store (each of them, if it has several) before
+it syncs again. The next import
 downloads the new user's data. Apple's container does the same when the
 iCloud account changes.
 
@@ -126,13 +176,14 @@ iCloud account changes.
 ## Differences from Apple's container
 
 - **The container uses its own copy of your model.** Each synced entity
-  gets three extra attributes (`fclRecordName`, `fclVersions`,
-  `fclModified`), and ODataSync's bookkeeping entities are added. Get
+  gets extra attributes (`fclRecordName`, `fclVersions`, `fclModified`, and
+  who made and changed the record, and when, as the server says), and
+  ODataSync's bookkeeping entities are added. Get
   entity descriptions from `container.managedObjectModel`, or by name from
   a context, not from the model object you created.
 - **Set `cloudKitContainerOptions` first**, before you ask the container
   for its model, coordinator or contexts.
-- **One store per container syncs, and it must be SQLite.**
+- **A synced store must be SQLite.**
 - **An existing store is migrated when it is loaded.** The old file is kept
   next to it with `.old` appended. Its objects get new object IDs, because
   they are rewritten as new objects so that the first sync uploads them.
@@ -152,5 +203,4 @@ iCloud account changes.
   create.** It compares the app's model with the server's and reports what
   does not match.
 
-Not implemented: `CKShare`, and
-`NSPersistentCloudKitContainerEventRequest` (fetching past events).
+Not implemented: `CKShare`.

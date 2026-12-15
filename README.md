@@ -128,10 +128,11 @@ Apple's container: [the Core Data sync guide](docs/container.md).
 
 ## What works
 
-- **Core Data sync**: `NSPersistentCloudKitContainer` with private and
-  public database scopes, sync events
-  (`NSPersistentCloudKitContainerEventChangedNotification`),
-  `recordForManagedObjectID:` and `recordIDForManagedObjectID:`,
+- **Core Data sync**: `NSPersistentCloudKitContainer` with a store for the
+  private database, the public one, or both; sync events, as they happen
+  and fetched later (`NSPersistentCloudKitContainerEventRequest`);
+  `recordForManagedObjectID:` and `recordIDForManagedObjectID:`;
+  `canUpdateRecordForManagedObjectWithID:` and its relatives;
   last-writer-wins conflict resolution, and migration of a store the app
   already had.
 - **Records**: `CKDatabase` with `CKFetchRecordsOperation`,
@@ -174,15 +175,14 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   be fetched as a record.
 - **Next to Apple's CloudKit on macOS**: the classes are named `FCL…`, and
   Apple's names are `#define`s you can leave out, so one app can link both.
-- **Checked**: 90 tests on every push, on Linux (x86_64 and aarch64) and
+- **Checked**: 98 tests on every push, on Linux (x86_64 and aarch64) and
   macOS, including two users syncing through a real `fcl-serve`, the
   server and its tenants kept in PostgreSQL, MySQL and MariaDB servers
   (Linux), and FreeCloudKitAdmin driven against a real server.
 
 ## Limitations
 
-- **Not implemented**: `CKShare` and the shared database, user discovery,
-  `NSPersistentCloudKitContainerEventRequest`.
+- **Not implemented**: `CKShare` and the shared database, user discovery.
 - **Apple's push service is not tried end to end.** It is tested against a
   local stand-in, not with a real APNs key and device.
 - **A server tells only of changes it saved itself.** Several `fcl-serve`
@@ -190,9 +190,8 @@ Apple's container: [the Core Data sync guide](docs/container.md).
 - **Record types come from the server's model.** Saving a record does not
   create a new type or field, as it does in CloudKit's development
   environment.
-- **One SQLite store per container syncs**, and the container works on its
-  own copy of your model, with three attributes added to each synced
-  entity.
+- **A synced store is a SQLite store**, and the container works on its own
+  copy of your model, with a few attributes added to each synced entity.
 - **Server**: a database server (PostgreSQL, MySQL, MariaDB) can be used
   on GNUstep only, where FreeCoreData's SQL stores are marked
   experimental; the macOS build keeps SQLite files. FreeCloudKitAdmin

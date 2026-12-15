@@ -5,25 +5,50 @@
 // What Apple's Core Data calls a mirroring delegate: it owns the store's
 // ODataSync engine, finds the service (setup), brings down what changed
 // there (import) and sends up what changed here (export), when a save, a
-// timer, the account or the app says so, one at a time on a queue of its
-// own; and tells of each as an event. It keeps the store one account's:
-// when the container's is another, the store is emptied before it syncs
-// again (FCLStoreAccount.h).
+// timer, the account or the app says so, one at a time on a queue the
+// mirrors of one container share; and tells of each as an event, which it
+// keeps (FCLStoreEvents.h). It keeps the store one account's: when the
+// container's is another, its owner has it emptied, with the owner's
+// other stores of that account, before it syncs again (FCLStoreAccount.h).
 
 #pragma once
 #import "FCLInternal.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
+// Whose stores are mirrored.
+@protocol FCLStoreMirrorOwner <NSObject>
+// Those of its mirrors whose stores hold another account's rows have them
+// emptied, the app told before and after. On the mirrors' queue. NO, and
+// why, when one could not be.
+- (BOOL)emptyStoresOfOtherAccounts:(NSError **)error;
+@end
+
 @interface FCLStoreMirror : NSObject
-// For a store the coordinator has loaded. Events are told as owner's.
-- (instancetype)initWithOwner:(FCLPersistentCloudKitContainer *)owner coordinator:(NSPersistentStoreCoordinator *)coordinator
-                        store:(NSPersistentStore *)store options:(FCLPersistentCloudKitContainerOptions *)options NS_DESIGNATED_INITIALIZER;
+// For a store the coordinator has loaded. Events are told as owner's;
+// queue: a serial one, its owner's mirrors' own.
+- (instancetype)initWithOwner:(FCLPersistentCloudKitContainer<FCLStoreMirrorOwner> *)owner
+                  coordinator:(NSPersistentStoreCoordinator *)coordinator
+                        store:(NSPersistentStore *)store
+                      options:(FCLPersistentCloudKitContainerOptions *)options
+                        queue:(dispatch_queue_t)queue NS_DESIGNATED_INITIALIZER;
 - (instancetype)init FCL_UNAVAILABLE;
 @property (nonatomic, readonly) ODataSyncEngine *engine;
 @property (nonatomic, readonly) FCLContainer *cloudContainer;
 // The store: another object once it was emptied for another account.
 @property (atomic, readonly) NSPersistentStore *store;
+@property (nonatomic, readonly) NSURL *storeURL;
+// What was done for it, as it began.
+@property (nonatomic, readonly) NSArray<FCLPersistentCloudKitContainerEvent *> *events;
+// Whether it holds rows of an account that is not the container's now;
+// and the store emptied of them (on the queue): nobody's, until it syncs.
+@property (nonatomic, readonly) BOOL holdsRowsOfAnotherAccount;
+- (BOOL)emptyStore:(NSError **)error;
+// Whether the user may make rows in its database: not in the public one
+// with nobody signed in. And change or delete one that user made: in the
+// public database, only one's own, or one nobody is named for.
+@property (nonatomic, readonly) BOOL userMakesRows;
+- (BOOL)userChangesRowsMadeBy:(nullable NSString *)creator;
 // How often it asks by itself; with any at all, it also hears from the
 // service when another device saved (FCLPushListener.h), and syncs then.
 @property (nonatomic) NSTimeInterval importInterval;

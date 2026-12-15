@@ -308,6 +308,31 @@
 }
 
 // Subscriptions and what comes of them, as an app's code has them.
+- (void)testPastEventsAndPermissionsAreAskedForAsOfCoreData
+{
+  FCLAppleNamesStack *stack = [[FCLAppleNamesStack alloc] initWithModel:FCLTestModel() storeURL:[self temporaryURLNamed:@"one.sqlite"]
+                                                    containerIdentifier:self.containerIdentifier];
+  NSPersistentCloudKitContainer *container = stack.container;
+  NSFetchRequest *fetch = [NSPersistentCloudKitContainerEventRequest fetchRequestForEvents];
+  fetch.predicate = [NSPredicate predicateWithFormat:@"type == %d AND succeeded == YES", (int)NSPersistentCloudKitContainerEventTypeImport];
+  NSPersistentCloudKitContainerEventRequest *request = [NSPersistentCloudKitContainerEventRequest fetchEventsMatchingFetchRequest:fetch];
+  NSError *error = nil;
+  NSPersistentCloudKitContainerEventResult *result =
+      (NSPersistentCloudKitContainerEventResult *)[container.viewContext executeRequest:request error:&error];
+  XCTAssertEqual(result.resultType, NSPersistentCloudKitContainerEventResultTypeEvents);
+  NSArray<NSPersistentCloudKitContainerEvent *> *events = result.result;
+  XCTAssertGreaterThan(events.count, (NSUInteger)0, @"%@", error);
+  XCTAssertEqual(events.firstObject.type, NSPersistentCloudKitContainerEventTypeImport);
+  request.resultType = NSPersistentCloudKitContainerEventResultTypeCountEvents;
+  result = (NSPersistentCloudKitContainerEventResult *)[container.viewContext executeRequest:request error:&error];
+  XCTAssertEqualObjects(result.result, @[ @(events.count) ]);
+
+  NSManagedObject *note = [NSEntityDescription insertNewObjectForEntityForName:@"Note" inManagedObjectContext:container.viewContext];
+  XCTAssertTrue([container canUpdateRecordForManagedObjectWithID:note.objectID]);
+  XCTAssertTrue([container canDeleteRecordForManagedObjectWithID:note.objectID]);
+  XCTAssertTrue([container canModifyManagedObjectsInStore:container.persistentStoreCoordinator.persistentStores.firstObject]);
+}
+
 - (void)testSubscriptionsAreWrittenAsForCloudKit
 {
   CKQuerySubscription *subscription =

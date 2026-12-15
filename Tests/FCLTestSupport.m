@@ -222,19 +222,24 @@ NSManagedObjectModel *FCLTestModel(void)
 - (FCLPersistentCloudKitContainer *)deviceWithModel:(NSManagedObjectModel *)model storeURL:(NSURL *)url
                                             options:(FCLPersistentCloudKitContainerOptions *)options
 {
-  FCLPersistentCloudKitContainer *device = [[FCLPersistentCloudKitContainer alloc] initWithName:@"Notes" managedObjectModel:model];
   NSPersistentStoreDescription *description = [NSPersistentStoreDescription persistentStoreDescriptionWithURL:url];
   description.fclCloudKitContainerOptions = options;
-  device.persistentStoreDescriptions = @[ description ];
+  return [self deviceWithModel:model descriptions:@[ description ]];
+}
+
+- (FCLPersistentCloudKitContainer *)deviceWithModel:(NSManagedObjectModel *)model descriptions:(NSArray<NSPersistentStoreDescription *> *)descriptions
+{
+  FCLPersistentCloudKitContainer *device = [[FCLPersistentCloudKitContainer alloc] initWithName:@"Notes" managedObjectModel:model];
+  device.persistentStoreDescriptions = descriptions;
   device.importInterval = 0;
   device.exportDelay = 3600;
   __block NSError *failure = nil;
   __block NSUInteger loaded = 0;
   [device loadPersistentStoresWithCompletionHandler:^(NSPersistentStoreDescription *loadedDescription, NSError *error) {
-    failure = error;
+    if (error) failure = error;
     loaded++;
   }];
-  XCTAssertEqual(loaded, (NSUInteger)1);
+  XCTAssertEqual(loaded, descriptions.count);
   XCTAssertNil(failure, @"%@", failure);
   // The tests start from a store that has synced once, and so knows whose
   // it is; one that is about that first sync asks for it itself.

@@ -28,10 +28,11 @@
 //   [model fcl_prepareForCloudKitInConfiguration:nil];
 //   [ODataSyncService addBookkeepingToModel:model configuration:nil];
 //
-// A service may keep more of each row, which a device's model has not and
-// a database reads as the record's own (FCLRecord.h): fcl-serve does
-// (docs/server.md), in attributes of these names that it alone writes
-// (OData.computed) on each entity that derives from none:
+// A service may keep more of each row, which a database reads as the
+// record's own (FCLRecord.h) and a container's store keeps as the service
+// said it: fcl-serve does (docs/server.md), in attributes of these names
+// that it alone writes (OData.computed) on each entity that derives from
+// none:
 //
 //   fclCreationDate      Date, when the row was made
 //   fclModificationDate  Date, when it was last changed, by the service's clock
@@ -102,6 +103,11 @@ FCL_EXPORT NSString * const FCLAssetAnnotation;             // @"FreeCloudKit.As
 // Made ready (above): the entities of configuration (nil: all of them).
 // Before a coordinator uses the model. Done twice, it changes nothing more.
 - (void)fcl_prepareForCloudKitInConfiguration:(nullable NSString *)configuration;
+// The same entities given what the service says of each row (above, but
+// its zone), for a device to keep: a container does this to its model
+// besides, a server has its own. After the one before; done twice, it
+// changes nothing more.
+- (void)fcl_keepRowFactsInConfiguration:(nullable NSString *)configuration;
 // The entities a sync exchanges: those with an ODataSync.direction.
 - (NSArray<NSEntityDescription *> *)fcl_mirroredEntities;
 @end
@@ -154,6 +160,8 @@ FCL_EXPORT NSString * const FCLAssetAnnotation;             // @"FreeCloudKit.As
 // for each object it inserts.
 - (void)fcl_nameRecord;
 - (nullable FCLRecordID *)fcl_recordID;
+// Who made its row, as the service says; nil when it has not said.
+- (nullable NSString *)fcl_creator;
 // The object as a record (FCLRecord.h); nil with no record name.
 - (nullable FCLRecord *)fcl_record;
 @end

@@ -67,6 +67,7 @@ FreeCloudKit_OBJC_FILES = \
 	Source/FreeCloudKit/FCLModel.m \
 	Source/FreeCloudKit/FCLStoreMigration.m \
 	Source/FreeCloudKit/FCLStoreAccount.m \
+	Source/FreeCloudKit/FCLStoreEvents.m \
 	Source/FreeCloudKit/FCLStoreMirror.m \
 	Source/FreeCloudKit/FCLPersistentCloudKitContainer.m
 
@@ -89,7 +90,8 @@ FreeCloudKit_HEADER_FILES = \
 	FCLNotifications.h \
 	FCLPushMessage.h \
 	FCLModel.h \
-	FCLPersistentCloudKitContainer.h
+	FCLPersistentCloudKitContainer.h \
+	FCLPersistentCloudKitContainerEventRequest.h
 
 FreeCloudKit_HEADER_FILES_DIR = Source/FreeCloudKit/include/FreeCloudKit
 FreeCloudKit_HEADER_FILES_INSTALL_DIR = FreeCloudKit

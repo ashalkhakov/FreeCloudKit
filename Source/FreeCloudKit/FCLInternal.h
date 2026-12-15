@@ -145,6 +145,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithType:(FCLPersistentCloudKitContainerEventType)type storeIdentifier:(NSString *)storeIdentifier;
 // The same event, ended now: with the error, or well.
 - (instancetype)eventEndedWithError:(nullable NSError *)error;
+// One kept (FCLStoreEvents.h); nil for what is none.
+- (nullable instancetype)initWithKept:(id)kept;
 @end
 
 // The account of a service that wants someone signed in, with nobody

@@ -126,6 +126,10 @@ the fallback for a server that cannot tell it, or a connection that is down.
 With `importInterval` 0 the store syncs only when asked, and holds no
 connection.
 
+The server does not tell a device of its own changes. What the app itself
+saves through `CKDatabase`, or through another container in the same
+process, the store is told of within the app.
+
 ## What fires
 
 - **`CKQuerySubscription`**: a record of the type was created, changed or
