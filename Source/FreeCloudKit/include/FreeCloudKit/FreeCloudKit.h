@@ -14,5 +14,9 @@
 #import <FreeCloudKit/FCLOperation.h>
 #import <FreeCloudKit/FCLChanges.h>
 #import <FreeCloudKit/FCLZones.h>
+#import <FreeCloudKit/FCLSubscription.h>
+#import <FreeCloudKit/FCLNotification.h>
+#import <FreeCloudKit/FCLNotifications.h>
+#import <FreeCloudKit/FCLPushMessage.h>
 #import <FreeCloudKit/FCLModel.h>
 #import <FreeCloudKit/FCLPersistentCloudKitContainer.h>

@@ -11,6 +11,7 @@
 #import <HTTPServerKit/HTTPServerKit.h>
 #import "FCLTenant.h"
 #import "FCLServerDatabase.h"
+#import "FCLPushHub.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -25,9 +26,11 @@ NS_ASSUME_NONNULL_BEGIN
 // nil, with the error, when the store does not open.
 - (nullable FCLServerDatabase *)databaseOfTenantNamed:(NSString *)name scope:(FCLDatabaseScope)scope store:(FCLServerStore *)store
                                                 error:(NSError **)error;
+// Who tells the tenant's devices of what changes in its databases.
+- (FCLPushHub *)pushHubOfDatabases:(id<FCLPushHubDatabases>)databases;
 @end
 
-@interface FCLServerTenant : NSObject
+@interface FCLServerTenant : NSObject <FCLPushHubDatabases>
 - (instancetype)initWithName:(NSString *)name group:(NSString *)group enabled:(BOOL)enabled storage:(FCLStorage *)storage
                        maker:(id<FCLTenantDatabaseMaking>)maker NS_DESIGNATED_INITIALIZER;
 - (instancetype)init FCL_UNAVAILABLE;
@@ -46,7 +49,11 @@ NS_ASSUME_NONNULL_BEGIN
 // is not its to answer.
 - (BOOL)beginRequest;
 - (void)endRequest;
-// Closed: no request begins any more. YES when those under way have ended
+// Its devices that wait to be told something answered, and told nothing
+// more by this one: the tenant is served anew, or not at all.
+- (void)closePushHub;
+// Closed: no request begins any more, and the devices that wait are
+// answered. YES when those under way have ended
 // within that time.
 - (BOOL)closeAndWait:(NSTimeInterval)seconds;
 // Both stores opened, and what came of it: Ready (a boolean), and Private

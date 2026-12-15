@@ -9,7 +9,7 @@
 #import <ODataKit/ODataError.h>
 #import <ODataIncrementalStore/ODataClient.h>
 
-@class FCLRecordSchema, FCLAnswer, ODataBatchPart;
+@class FCLDevice, FCLPushListener, FCLRecordSchema, FCLRecordType, FCLAnswer, ODataBatchPart;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -134,6 +134,12 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, nullable) NSString *ETag;
 @end
 
+// A notification's info as the service keeps it: its properties, as JSON.
+@interface FCLNotificationInfo ()
+- (nullable NSString *)fcl_JSON;
++ (nullable FCLNotificationInfo *)fcl_infoOfJSON:(nullable id)text;
+@end
+
 @interface FCLPersistentCloudKitContainerEvent ()
 // One that begins now.
 - (instancetype)initWithType:(FCLPersistentCloudKitContainerEventType)type storeIdentifier:(NSString *)storeIdentifier;
@@ -158,6 +164,19 @@ extern NSString * const FCLAccountOfNoOne;
 // What a database's service says it serves (its $metadata), asked the way
 // the container reaches it, as whoever is signed in. On the calling thread.
 - (nullable NSData *)metadataForDatabaseScope:(FCLDatabaseScope)scope error:(NSError **)error;
+// How requests to its databases go: its transport (or the network), each
+// said to be from this device.
+@property (nonatomic, readonly) id<ODataTransport> transportOfRequests;
+// This device, as the container's server knows it, and the connection
+// held to hear of changes (FCLNotifications.m).
+@property (nonatomic, readonly) FCLDevice *device;
+@property (nonatomic, readonly) FCLPushListener *listener;
+@end
+
+@interface FCLContainer (FCLNotificationsReceived)
+// A notification came by the held connection: told to the app, on the
+// main thread.
+- (void)didReceiveNotification:(NSDictionary *)notification;
 @end
 
 @interface FCLContainer (FCLDatabases)
@@ -195,6 +214,9 @@ extern NSString * const FCLAccountOfNoOne;
                                 zone:(nullable NSString *)zone
                             tracking:(BOOL)tracking
                                error:(NSError **)error;
+// Every record of one of the server's own types (FCLRecordSchema.h): the
+// user's. nil, and why, when the service could not be asked.
+- (nullable NSArray<FCLRecord *> *)recordsOfType:(FCLRecordType *)type error:(NSError **)error;
 // The record zones the user made, by name: each as the record the service
 // keeps of it. None for a service that keeps no zones. nil, and why,
 // when the service could not be asked.

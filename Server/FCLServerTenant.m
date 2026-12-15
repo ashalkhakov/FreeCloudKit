@@ -12,6 +12,7 @@ static const NSTimeInterval FCLServerTenantRetryInterval = 5;
   NSMutableDictionary<NSNumber *, FCLServerDatabase *> *_databases;
   NSMutableDictionary<NSNumber *, NSError *> *_failures;
   NSMutableDictionary<NSNumber *, NSDate *> *_failed;
+  FCLPushHub *_hub;
   NSCondition *_requests;
   NSUInteger _underWay;
   BOOL _closed;
@@ -67,6 +68,8 @@ static const NSTimeInterval FCLServerTenantRetryInterval = 5;
     [_failures removeObjectForKey:@(scope)];
     [_failed removeObjectForKey:@(scope)];
     _databases[@(scope)] = database;
+    if (!_hub) _hub = [maker pushHubOfDatabases:self];
+    [database joinPushHub:_hub];
     return database;
   }
 }
@@ -88,11 +91,23 @@ static const NSTimeInterval FCLServerTenantRetryInterval = 5;
   [_requests unlock];
 }
 
+- (void)closePushHub
+{
+  FCLPushHub *hub;
+  @synchronized(self) {
+    hub = _hub;
+  }
+  [hub close];
+}
+
 - (BOOL)closeAndWait:(NSTimeInterval)seconds
 {
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
   [_requests lock];
   _closed = YES;
+  [_requests unlock];
+  [self closePushHub];
+  [_requests lock];
   while (_underWay && [_requests waitUntilDate:until]) {
   }
   BOOL ended = _underWay == 0;

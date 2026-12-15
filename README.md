@@ -147,6 +147,11 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   (`CLLocation`) with queries and sorts by distance; each
   record's creation and modification dates and the users who made and
   last changed it, also in queries; `fetchUserRecordIDWithCompletionHandler:`.
+- **Notifications**: `CKQuerySubscription`, `CKRecordZoneSubscription` and
+  `CKDatabaseSubscription`, told to the user's other devices over a
+  connection a running app holds, through UnifiedPush, or through Apple's
+  push service. A synced Core Data store imports as soon as another device
+  saves ([Notifications](docs/notifications.md)).
 - **Accounts**: `accountStatusWithCompletionHandler:` and
   `CKAccountChangedNotification`; sign-in with a user name and password or
   OpenID Connect's device flow; the local store is emptied when a different
@@ -169,18 +174,19 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   be fetched as a record.
 - **Next to Apple's CloudKit on macOS**: the classes are named `FCL…`, and
   Apple's names are `#define`s you can leave out, so one app can link both.
-- **Checked**: 77 tests on every push, on Linux (x86_64 and aarch64) and
+- **Checked**: 90 tests on every push, on Linux (x86_64 and aarch64) and
   macOS, including two users syncing through a real `fcl-serve`, the
   server and its tenants kept in PostgreSQL, MySQL and MariaDB servers
   (Linux), and FreeCloudKitAdmin driven against a real server.
 
 ## Limitations
 
-- **Not implemented**: subscriptions and push notifications,
-  `CKShare` and the shared database, user discovery,
+- **Not implemented**: `CKShare` and the shared database, user discovery,
   `NSPersistentCloudKitContainerEventRequest`.
-- **No push.** Devices poll the server: every 60 seconds by default, and
-  one second after each local save.
+- **Apple's push service is not tried end to end.** It is tested against a
+  local stand-in, not with a real APNs key and device.
+- **A server tells only of changes it saved itself.** Several `fcl-serve`
+  processes over one database do not tell each other's devices.
 - **Record types come from the server's model.** Saving a record does not
   create a new type or field, as it does in CloudKit's development
   environment.
@@ -251,6 +257,7 @@ flowchart LR
 - [Building](docs/building.md): dependencies, GNUstep, macOS, tests, CI
 - [Core Data sync](docs/container.md): setup, the server's address, signing in, account changes, differences from Apple's
 - [The record API](docs/records.md): what is implemented, how records map to the server's data, saving, querying
+- [Notifications](docs/notifications.md): subscriptions, and how they reach a device
 - [The server](docs/server.md): settings, who sees what, tenants and the admin app, model versions, writing your own server
 - [Design](docs/DESIGN.md): the objects and what each is responsible for
 

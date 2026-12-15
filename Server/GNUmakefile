@@ -25,6 +25,15 @@ fcl-serve_OBJC_FILES = \
 	FCLServerStore.m \
 	FCLServerModel.m \
 	FCLOwnedSetHandler.m \
+	FCLServerSubscription.m \
+	FCLServerNotification.m \
+	FCLPushBoard.m \
+	FCLPushDevice.m \
+	FCLPushWatch.m \
+	FCLPushHub.m \
+	FCLPushSender.m \
+	FCLWebPushSender.m \
+	FCLAPNsSender.m \
 	FCLStorage.m \
 	FCLTenant.m \
 	FCLServerTenant.m \

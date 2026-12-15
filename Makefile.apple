@@ -56,7 +56,8 @@ ODATAKIT_LIBS = $(addprefix -framework ,$(ODATAKIT))
 FLAGS = $(addprefix -arch ,$(ARCHS)) -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET) -fobjc-arc -fblocks -g -O1 \
 	-Wall -Wno-unused-parameter
 SOURCE = Source/FreeCloudKit
-SOURCES = $(wildcard $(SOURCE)/*.m)
+# (apple/: what is the system's own here, as gnustep/ is there.)
+SOURCES = $(wildcard $(SOURCE)/*.m) $(wildcard $(SOURCE)/apple/*.m)
 HEADERS = $(wildcard $(SOURCE)/include/FreeCloudKit/*.h)
 FRAMEWORK = $(BUILD)/FreeCloudKit.framework
 SERVER = $(wildcard Server/*.m)
@@ -87,7 +88,7 @@ $(FRAMEWORK): $(SOURCES) $(HEADERS) $(wildcard $(SOURCE)/*.h) $(SOURCE)/Info.pli
 	cp $(HEADERS) $@/Versions/A/Headers/
 	cp $(SOURCE)/Info.plist $@/Versions/A/Resources/Info.plist
 	$(CC) $(FLAGS) -dynamiclib -I$(SOURCE)/include -I$(SOURCE) $(ODATAKIT_FLAGS) $(SOURCES) \
-	  $(ODATAKIT_LIBS) -framework CoreData -framework CoreLocation -framework Foundation \
+	  $(ODATAKIT_LIBS) -framework CoreData -framework CoreLocation -framework Security -framework Foundation \
 	  -install_name @rpath/FreeCloudKit.framework/Versions/A/FreeCloudKit -o $@/Versions/A/FreeCloudKit || { rm -rf $@; exit 1; }
 	ln -s A $@/Versions/Current
 	ln -s Versions/Current/FreeCloudKit $@/FreeCloudKit

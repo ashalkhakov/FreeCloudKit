@@ -78,6 +78,16 @@ NS_ASSUME_NONNULL_BEGIN
 //                is older is deleted as requests come, and a place in it
 //                (a device's delta link, a change token) is answered 410
 //                (default 0: none is deleted)
+//   UnifiedPushServers  the push servers notifications may be sent
+//                through to devices that are not connected, as UnifiedPush
+//                has it: what an endpoint may begin with, URLs apart by
+//                spaces or commas (or a list). None: none is
+//   APNsKey      the file of an APNs authentication key (.p8), for
+//                Apple's devices; APNsKeyID its ID, APNsTeamID the
+//                team's, APNsTopic the apps it sends to, by bundle
+//                identifier (the first is a device's that names none)
+//   APNsServer   another address than Apple's push service, for a proxy
+//                or a test
 @interface FCLServerConfiguration : HSConfiguration
 @property (nonatomic, readonly, nullable) NSURL *modelURL;
 @property (nonatomic, readonly, nullable) NSURL *storeFolderURL;
@@ -107,9 +117,12 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, copy) NSString *tenantClaim;
 @property (nonatomic, readonly, copy) NSSet<NSString *> *administrators;
 @property (nonatomic, readonly) BOOL servesDefaultDatabases;
+// The push services it is set up to send through; none is none. nil, and
+// why, for settings that cannot be.
+- (nullable NSArray<id<FCLPushSending>> *)pushSenders:(NSError **)error;
 @end
 
-@interface FCLServer : HSApplication <FCLTenantDatabaseMaking>
+@interface FCLServer : HSApplication <FCLTenantDatabaseMaking, FCLPushHubDatabases>
 // Made by -prepare:, from the settings, before the modules are: the
 // private database, then the public one (none with DefaultDatabases NO).
 @property (nonatomic, readonly, copy) NSArray<FCLServerDatabase *> *databases;

@@ -41,6 +41,9 @@ From the property list `-Config` names, the environment (`FCL_PORT`,
 | `AllowAnonymousMetadata` | `NO`: `$metadata` too is refused to one not signed in. Default `YES`: a device reads there how to sign in |
 | `MaxPageSize`, `MaxPageBytes` | what one response holds, the rest a next link away |
 | `HistoryRetention` | seconds each store's history of changes is kept ([below](#history-and-a-new-version-of-the-model)). Default: all of it |
+| `UnifiedPushServers` | push servers notifications may be sent through, as URLs an endpoint may begin with, apart by spaces or commas ([Notifications](notifications.md#unifiedpush)). Default: none |
+| `APNsKey`, `APNsKeyID`, `APNsTeamID`, `APNsTopic` | sending through Apple's push service: the key's file (`.p8`), its ID, the team's ID, the apps' bundle identifiers ([Notifications](notifications.md#apples-push-service)) |
+| `APNsServer` | another address than Apple's push service, for a proxy or a test |
 | `TenantClaim` | where a sign-in says which tenants a user belongs to ([Tenants](#tenants)). Default `groups` |
 | `Administrators` | who may use the admin API: their sign-in's subjects, apart by spaces or commas |
 | `DefaultDatabases` | `NO`: only tenants are served, not the server's own two databases at the service root. Default `YES` |
@@ -109,7 +112,9 @@ answered 403. Two settings change that:
   says who reads, adds, changes and deletes what, in place of the rule
   above. A rule can use what the server keeps of a row, for example
   `update = ( { where = "fclCreator IN $user"; }, { where = "pinned == YES"; } );`.
-  A file that does not fit the model stops the server from starting.
+  A file that does not fit the model stops the server from starting. For
+  apps that subscribe to the public database it must also let users use
+  the entity `FCLSubscription` ([Notifications](notifications.md#what-it-says)).
 
 A row that no one is known to have made (written with no sign-in, or by a
 build of the server from before it kept this) is anyone's to change.
@@ -470,6 +475,12 @@ query's pages), and `$expand` of a to-one's key (references).
 `fcl-serve` and any ODataKit service do all of it. Whose a record is, is
 decided as for a device: by who asks (Who sees what, above).
 
+Subscriptions are rows of `FCLSubscription`, and the devices push services
+reach rows of `FCLPushDevice`, two entities `fcl-serve` adds to the model.
+A running app asks `Notifications(Since='…')`, a function of the private
+database whose answer waits until there is something to say. A service
+without them works for everything else: the devices poll it.
+
 ## What is not there
 
 - A database server on macOS: that build keeps SQLite files only, for the
@@ -483,4 +494,6 @@ decided as for a device: by who asks (Who sees what, above).
 - Deleting a removed or moved tenant's data: it is left where it was.
 - A way to give the rows no one owns to a user, or to move a user's rows
   to another subject.
+- Several server processes over one database telling each other's devices
+  of changes ([Notifications](notifications.md#limits)).
 - The shared database (`CKShare`), and ODataSync's peer tokens.

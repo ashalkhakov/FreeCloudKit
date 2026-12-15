@@ -41,6 +41,10 @@ ifneq ($(filter mingw% windows%,$(GNUSTEP_TARGET_OS)),)
 FreeCloudKit_CPPFLAGS += "-DFCL_EXPORT=__declspec(dllexport) extern"
 endif
 
+# What a push message is encrypted with (FCLPushSystem.h): GnuTLS, which
+# gnustep-base has too, and Nettle, which is GnuTLS's own.
+FCL_PUSH_LIBS = -lgnutls -lhogweed -lnettle -lgmp
+
 FreeCloudKit_NEEDS_GUI = no
 FreeCloudKit_OBJC_FILES = \
 	Source/FreeCloudKit/FCLError.m \
@@ -52,6 +56,13 @@ FreeCloudKit_OBJC_FILES = \
 	Source/FreeCloudKit/FCLOperation.m \
 	Source/FreeCloudKit/FCLChanges.m \
 	Source/FreeCloudKit/FCLZones.m \
+	Source/FreeCloudKit/FCLSubscription.m \
+	Source/FreeCloudKit/FCLNotification.m \
+	Source/FreeCloudKit/FCLNotifications.m \
+	Source/FreeCloudKit/FCLDevice.m \
+	Source/FreeCloudKit/FCLPushListener.m \
+	Source/FreeCloudKit/FCLPushMessage.m \
+	Source/FreeCloudKit/gnustep/FCLPushSystem.m \
 	Source/FreeCloudKit/FCLContainer.m \
 	Source/FreeCloudKit/FCLModel.m \
 	Source/FreeCloudKit/FCLStoreMigration.m \
@@ -73,6 +84,10 @@ FreeCloudKit_HEADER_FILES = \
 	FCLOperation.h \
 	FCLChanges.h \
 	FCLZones.h \
+	FCLSubscription.h \
+	FCLNotification.h \
+	FCLNotifications.h \
+	FCLPushMessage.h \
 	FCLModel.h \
 	FCLPersistentCloudKitContainer.h
 
@@ -80,7 +95,7 @@ FreeCloudKit_HEADER_FILES_DIR = Source/FreeCloudKit/include/FreeCloudKit
 FreeCloudKit_HEADER_FILES_INSTALL_DIR = FreeCloudKit
 FreeCloudKit_INCLUDE_DIRS = -ISource/FreeCloudKit/include -ISource/FreeCloudKit
 FreeCloudKit_LIBRARIES_DEPEND_UPON += -lODataSync -lODataService -lHTTPServerKit -lODataIncrementalStore -lOTelKit -lODataKit \
-	-lCoreData -ldispatch
+	-lCoreData -ldispatch $(FCL_PUSH_LIBS)
 
 -include GNUmakefile.preamble
 include $(GNUSTEP_MAKEFILES)/library.make

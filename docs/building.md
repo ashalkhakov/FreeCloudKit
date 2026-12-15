@@ -16,6 +16,7 @@ dependency:
 | [GCDWebServer](https://github.com/ashalkhakov/GCDWebServer) | GNUstep | The HTTP listener ODataKit's server links |
 | [gnustep-patches](https://github.com/ashalkhakov/gnustep-patches) | GNUstep | The patched GNUstep stack (clang, libobjc2) |
 | FreeCoreData's PostgreSQL and MySQL stores (`libpq`, `libmariadb`) | GNUstep | A tenant kept in a database server ([Tenants](server.md#tenants)) |
+| GnuTLS and Nettle (`libgnutls28-dev` brings both) | GNUstep | Encrypting push messages. macOS has its own |
 | [Sparkle](https://sparkle-project.org) | macOS | FreeCloudKitAdmin's updates; embedded in the app |
 
 [gnustep-release-actions](https://github.com/ashalkhakov/gnustep-release-actions)
@@ -82,7 +83,7 @@ installed.
 
 ## Tests
 
-`make check` runs 76 XCTest cases:
+`make check` runs 90 XCTest cases:
 
 - devices syncing with each other through a service running inside the test
   process;
@@ -90,6 +91,8 @@ installed.
 - devices and records against a real `fcl-serve` started on a loopback
   port, including two users who must not see each other's data, and
   record zones;
+- subscriptions and notifications: over held connections, and through
+  stand-ins for UnifiedPush and Apple's push service on loopback ports;
 - tenants: added through the admin API, used only by their group, kept
   apart, moved to other storage.
 

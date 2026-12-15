@@ -17,6 +17,12 @@
 //
 //   CurrentUser()   a function: the subject of who asks, as the rows'
 //                   creators are written; no content for no one
+//   Notifications(Since='...')   a function of the private database's:
+//                   what changed in both, and what notifications fired,
+//                   since what the last answer's Next said, for the device
+//                   that asks (FCL-Device). Held until there is something
+//                   to say, most of a minute at the longest
+//                   (FCLPushHub.h; docs/notifications.md)
 //
 // It is the application's module for that database: mounted at its root's
 // path, its store a readiness check under its own name. A tenant's
@@ -29,6 +35,8 @@
 #import <ODataSync/ODataSyncService.h>
 #import <FreeCloudKit/FreeCloudKit.h>
 #import "FCLServerStore.h"
+
+@class FCLPushHub;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -53,6 +61,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) BOOL keepsRowsToTheirCreators;
 // ODataSync's part of the service.
 @property (nonatomic, readonly) ODataSyncService *histories;
+// Who tells the users' devices of what changes in it: watched by it from
+// now on. Before the first request.
+- (void)joinPushHub:(FCLPushHub *)hub;
 // Given the application's sign-in and metrics, with no route of its own.
 // NO, with the error, when its service cannot declare its operations.
 - (BOOL)joinApplication:(HSApplication *)application error:(NSError **)error;

@@ -4,6 +4,9 @@
 #import "FCLServer.h"
 #import "FCLTenantHandler.h"
 #import "FCLServerModel.h"
+#import "FCLPushHub.h"
+#import "FCLWebPushSender.h"
+#import "FCLAPNsSender.h"
 
 // A setting that names a place: a URL, or a path, which is a file's (an
 // absolute one too, which on Windows, C:/cloud, would otherwise be read as
@@ -33,7 +36,8 @@ static NSError *FCLServerError(NSString *message)
                                                                  @"AllowAnonymousMetadata", @"MaxPageSize", @"MaxPageBytes", @"TenantClaim",
                                                                  @"Administrators", @"DefaultDatabases", @"StoreKind", @"StoreLocation", @"StoreSchema",
                                                                  @"StorePasswordEnvironment", @"PublicWriters", @"PublicPermissions", @"StoreGeneration",
-                                                                 @"HistoryRetention" ]];
+                                                                 @"HistoryRetention", @"UnifiedPushServers", @"APNsKey", @"APNsKeyID",
+                                                                 @"APNsTeamID", @"APNsTopic", @"APNsServer" ]];
 }
 
 - (NSURL *)modelURL
@@ -139,17 +143,53 @@ static NSError *FCLServerError(NSString *message)
 
 - (NSSet<NSString *> *)administrators
 {
-  id said = [self setting:@"Administrators"];
+  return [NSSet setWithArray:[self list:@"Administrators"]];
+}
+
+// A setting of several: a list, or one text with spaces or commas between.
+- (NSArray<NSString *> *)list:(NSString *)name
+{
+  id said = [self setting:name];
   if ([said isKindOfClass:[NSString class]]) {
     said = [said componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" ,"]];
   }
-  NSMutableSet *subjects = [NSMutableSet set];
-  if ([said isKindOfClass:[NSArray class]]) {
-    for (id each in said) {
-      if ([each isKindOfClass:[NSString class]] && [each length]) [subjects addObject:each];
-    }
+  NSMutableArray<NSString *> *several = [NSMutableArray array];
+  for (id each in [said isKindOfClass:[NSArray class]] ? said : @[]) {
+    if ([each isKindOfClass:[NSString class]] && [each length]) [several addObject:each];
   }
-  return subjects;
+  return several;
+}
+
+- (NSArray<id<FCLPushSending>> *)pushSenders:(NSError **)error
+{
+  NSMutableArray<id<FCLPushSending>> *senders = [NSMutableArray array];
+  NSMutableArray<NSURL *> *servers = [NSMutableArray array];
+  for (NSString *each in [self list:@"UnifiedPushServers"]) {
+    NSURL *url = [NSURL URLWithString:each];
+    if (!url.host.length || ![@[ @"https", @"http" ] containsObject:url.scheme.lowercaseString ?: @""]) {
+      if (error) *error = FCLServerError([NSString stringWithFormat:@"-UnifiedPushServers: %@ is no http or https URL", each]);
+      return nil;
+    }
+    [servers addObject:url];
+  }
+  if (servers.count) [senders addObject:[[FCLWebPushSender alloc] initWithServers:servers]];
+  NSString *file = [self text:@"APNsKey"], *keyID = [self text:@"APNsKeyID"], *teamID = [self text:@"APNsTeamID"];
+  NSArray<NSString *> *topics = [self list:@"APNsTopic"];
+  if (!file && !keyID && !teamID && !topics.count) return senders;
+  if (!file || !keyID || !teamID || !topics.count) {
+    if (error) *error = FCLServerError(@"-APNsKey, -APNsKeyID, -APNsTeamID and -APNsTopic go together: one of them is missing");
+    return nil;
+  }
+  NSError *failure = nil;
+  NSString *key = [NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:&failure];
+  FCLAPNsSender *apns = key ? [[FCLAPNsSender alloc] initWithKey:key keyID:keyID teamID:teamID topics:topics error:&failure] : nil;
+  if (!apns) {
+    if (error) *error = FCLServerError([NSString stringWithFormat:@"-APNsKey %@: %@", file, failure.localizedDescription]);
+    return nil;
+  }
+  if ([self text:@"APNsServer"]) apns.serverURL = [NSURL URLWithString:[self text:@"APNsServer"]];
+  [senders addObject:apns];
+  return senders;
 }
 
 - (BOOL)servesDefaultDatabases
@@ -161,6 +201,10 @@ static NSError *FCLServerError(NSString *message)
 
 @implementation FCLServer {
   FCLTenantHandler *_tenantHandler;
+  NSArray<id<FCLPushSending>> *_senders;
+  FCLPushHub *_hub;
+  // Under @synchronized (self): no device is kept waiting from now on.
+  BOOL _draining;
 }
 
 + (Class)configurationClass
@@ -269,6 +313,9 @@ static NSError *FCLServerError(NSString *message)
     if (error) *error = FCLServerError([NSString stringWithFormat:@"-ServiceRoot %@ is no URL", [configuration setting:@"ServiceRoot"]]);
     return NO;
   }
+  _senders = [configuration pushSenders:error];
+  if (!_senders) return NO;
+  _hub = [self pushHubOfDatabases:self];
   NSMutableArray *databases = [NSMutableArray array];
   for (NSNumber *each in configuration.servesDefaultDatabases ? @[ @(FCLDatabaseScopePrivate), @(FCLDatabaseScopePublic) ] : @[]) {
     FCLDatabaseScope scope = each.integerValue;
@@ -277,6 +324,7 @@ static NSError *FCLServerError(NSString *message)
     FCLServerDatabase *database = [self databaseWithScope:scope store:store serviceRoot:[configuration serviceRootForDatabaseScope:scope]
                                                 anonymous:YES error:error];
     if (!database) return NO;
+    [database joinPushHub:_hub];
     [databases addObject:database];
   }
   _databases = databases;
@@ -328,6 +376,34 @@ static NSError *FCLServerError(NSString *message)
                                               anonymous:NO error:error];
   if (!database || ![database joinApplication:self error:error]) return nil;
   return database;
+}
+
+#pragma mark Their devices
+
+- (FCLServerDatabase *)databaseWithScope:(FCLDatabaseScope)scope error:(NSError **)error
+{
+  return [self databaseWithScope:scope];
+}
+
+- (FCLPushHub *)pushHubOfDatabases:(id<FCLPushHubDatabases>)databases
+{
+  FCLPushHub *hub = [[FCLPushHub alloc] initWithDatabases:databases senders:_senders ?: @[]];
+  @synchronized(self) {
+    // (A tenant opened while the server stops: its devices do not wait.)
+    if (_draining) [hub close];
+  }
+  return hub;
+}
+
+// No request is kept waiting by a server that is to stop.
+- (void)drain
+{
+  [super drain];
+  @synchronized(self) {
+    _draining = YES;
+  }
+  [_hub close];
+  [_tenants closePushHubs];
 }
 
 - (BOOL)prepare:(NSError **)error

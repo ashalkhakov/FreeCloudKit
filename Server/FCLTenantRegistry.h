@@ -31,6 +31,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, weak, nullable) id<FCLTenantDatabaseMaking> maker;
 // The tenant of that name; nil when there is none.
 - (nullable FCLServerTenant *)tenantNamed:(NSString *)name;
+// The devices of every tenant served that wait to be told something
+// answered: the server is stopping.
+- (void)closePushHubs;
 // How many tenants there are.
 @property (nonatomic, readonly) NSUInteger count;
 // The tenant's data moved to other storage (FCLTenantMove.h), and its row

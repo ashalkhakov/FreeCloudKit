@@ -85,11 +85,13 @@ data.
 
 ## When it syncs
 
-There are no push notifications. The container polls:
+The server tells the container when another device has saved, over a
+connection the container holds, and it imports then
+([Notifications](notifications.md#core-data-stores)). It also syncs:
 
 | When | Setting | Default |
 |---|---|---|
-| Periodically, to fetch changes from the server | `importInterval` | 60 s |
+| Periodically, in case it was not told. 0: never, and it holds no connection either | `importInterval` | 60 s |
 | Shortly after each local save, to send it | `exportDelay` | 1 s |
 | When the app asks | `-setNeedsSync`, or `-syncAndWait:` to block until done | |
 

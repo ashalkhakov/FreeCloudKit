@@ -19,6 +19,9 @@ NSString * const FCLZoneAttribute = @"fclZone";
 NSString * const FCLZoneEntityName = @"FCLRecordZone";
 NSString * const FCLZoneNameAttribute = @"name";
 NSString * const FCLZoneHeader = @"FCL-Zone";
+NSString * const FCLSubscriptionEntityName = @"FCLSubscription";
+NSString * const FCLPushDeviceEntityName = @"FCLPushDevice";
+NSString * const FCLDeviceHeader = @"FCL-Device";
 NSString * const FCLAssetAnnotation = @"FreeCloudKit.Asset";
 
 // An optional String attribute of that name, to add to an entity.

@@ -16,6 +16,8 @@
 #pragma once
 #import <ODataSync/ODataSyncService.h>
 
+@class FCLPushHub;
+
 NS_ASSUME_NONNULL_BEGIN
 
 // A synced set of a database, in the store it is in now. A device's place
@@ -47,7 +49,7 @@ NS_ASSUME_NONNULL_BEGIN
 // the default zone's rows, as Core Data's mirror has one zone's at Apple.
 @interface FCLOwnedSetHandler : FCLSetHandler
 // Each set of the service whose entity keeps an owner given one of these
-// (the record zones' set one of FCLZoneSetHandler). Before
+// (the server's own entities' sets one of their own kind, below). Before
 // ODataSyncService is made of the service (it keeps a handler that is
 // already ODataSync's kind).
 + (void)serveOwnedSetsOfService:(ODataService *)service;
@@ -61,12 +63,36 @@ NS_ASSUME_NONNULL_BEGIN
 @interface FCLZoneSetHandler : FCLOwnedSetHandler
 @end
 
+// A set whose rows have a name of their user's own, one of each: a POST of
+// a name there is already takes the place of that row. A row sent is
+// looked at whole first, and refused (400) when it is no such thing.
+@interface FCLNamedRowSetHandler : FCLOwnedSetHandler
+// The attribute that is the name. Each kind's own.
+@property (nonatomic, readonly) NSString *nameAttribute;
+// What is wrong with a row of those values; nil: nothing. Each kind's own.
+- (nullable NSError *)problemWithRow:(NSDictionary<NSString *, id> *)values;
+@end
+
+// The set of the users' subscriptions (FCLServerSubscription.h), in a
+// private database and a public one.
+@interface FCLSubscriptionSetHandler : FCLNamedRowSetHandler
+@end
+
+// The set of the users' devices that a push service reaches. Who sends to
+// them says which it can.
+@interface FCLPushDeviceSetHandler : FCLNamedRowSetHandler
+@property (nonatomic, weak, nullable) FCLPushHub *hub;
++ (void)checkDevicesWithHub:(FCLPushHub *)hub inService:(ODataService *)service;
+@end
+
 @interface ODataRequest (FCLOwner)
 // Whose rows the request is about: its principal's subject. nil: no one's.
 - (nullable NSString *)fcl_owner;
 // The record zone it is about: what its FCL-Zone header names. nil: the
 // default zone.
 - (nullable NSString *)fcl_zone;
+// The device it is from, as its FCL-Device header names it. nil: not said.
+- (nullable NSString *)fcl_device;
 @end
 
 NS_ASSUME_NONNULL_END

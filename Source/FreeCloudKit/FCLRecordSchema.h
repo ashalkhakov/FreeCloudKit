@@ -40,6 +40,10 @@ NS_ASSUME_NONNULL_BEGIN
 // zone, its field "name" the zone's. nil: it keeps none. (No record type:
 // -typeNamed: has it not.)
 @property (nonatomic, readonly, nullable) FCLRecordType *zoneType;
+// The same of what it keeps of its users besides: their subscriptions,
+// and their devices that a push service reaches (a private database's).
+@property (nonatomic, readonly, nullable) FCLRecordType *subscriptionType;
+@property (nonatomic, readonly, nullable) FCLRecordType *pushDeviceType;
 // Whether an ID is of a zone a user may have made at this service: none
 // of the zones every database has, and the service keeps zones. Whether
 // the user did, the database says.
@@ -62,6 +66,10 @@ NS_ASSUME_NONNULL_BEGIN
 @interface FCLRecordType : NSObject
 - (instancetype)init FCL_UNAVAILABLE;
 @property (nonatomic, readonly, copy) NSString *name;
+// What the service calls it: without the prefix Core Data's name has.
+@property (nonatomic, readonly, copy) NSString *nameAtService;
+// What a type of that name at the service is called in a zone.
++ (NSString *)nameOfType:(NSString *)nameAtService inZone:(FCLRecordZoneID *)zoneID;
 // The zone its records are named in when nothing else says.
 @property (nonatomic, readonly, copy) FCLRecordZoneID *zoneID;
 
@@ -76,6 +84,9 @@ NS_ASSUME_NONNULL_BEGIN
 // CKErrorInvalidArguments, for a predicate or a sort the service cannot
 // be asked.
 - (nullable NSURL *)URLOfQuery:(FCLQuery *)query desiredKeys:(nullable NSArray<NSString *> *)desiredKeys error:(NSError **)error;
+// A predicate as the service is asked it: a $filter. nil with no error:
+// every record; nil, and CKErrorInvalidArguments, for one it cannot be.
+- (nullable NSString *)filterOfPredicate:(NSPredicate *)predicate error:(NSError **)error;
 // Where every record of the type (and of those derived from it) is read
 // from, for a service asked to keep the place: its changes go on from
 // the link it then gives.

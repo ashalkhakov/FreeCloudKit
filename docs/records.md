@@ -41,6 +41,7 @@ query.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"title" asce
 | `CKQuery`, `CKQueryCursor` | Both support `NSSecureCoding` |
 | `CKFetchRecordZoneChangesOperation`, `CKFetchDatabaseChangesOperation`, `CKServerChangeToken` | What changed since a token, see [Fetching changes](#fetching-changes) |
 | `CKRecordZone`, `CKModifyRecordZonesOperation`, `CKFetchRecordZonesOperation`, `saveRecordZone:`, `deleteRecordZoneWithID:`, `fetchAllRecordZonesWithCompletionHandler:`, `fetchRecordZoneWithID:` | Two zones every database has, and in the private database the zones the user creates, see [Zones](#zones) |
+| `CKQuerySubscription`, `CKRecordZoneSubscription`, `CKDatabaseSubscription`, `CKNotificationInfo`, `CKNotification`, `CKModifySubscriptionsOperation`, `CKFetchSubscriptionsOperation` | See [Notifications](notifications.md) |
 
 Completion blocks run on a background queue, as CloudKit's do.
 
@@ -441,5 +442,4 @@ changes.recordZoneFetchCompletionBlock = ^(CKRecordZoneID *zoneID, CKServerChang
 - **A database's save looks like a server-side change to synced devices.**
   If a device changed the same object, the later change wins.
 
-Not implemented: subscriptions and notifications (`CKQuerySubscription`),
-`CKShare` and the shared database, and user discovery.
+Not implemented: `CKShare` and the shared database, and user discovery.

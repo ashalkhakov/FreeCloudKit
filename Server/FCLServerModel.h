@@ -38,6 +38,10 @@
 //   3   and, in the private database, the record zones each user made:
 //       an entity of the server's own (FCLRecordZone; FCLModel.h has the
 //       names), a row a zone, owned as any other row is
+//   4   and, in both, what each user asked to be told of
+//       (FCLSubscription), and in the private one their devices that a
+//       push service reaches (FCLPushDevice): entities of the server's own
+//       too, their rows owned in a public database as well
 
 #pragma once
 
@@ -66,6 +70,9 @@ FOUNDATION_EXPORT const NSUInteger FCLServerModelGeneration;
 @end
 
 @interface NSEntityDescription (FCLServerModel)
+// Whether it is the server's own: its rows what it keeps of its users
+// (their zones, subscriptions and devices), not records.
+@property (nonatomic, readonly) BOOL fcl_isServersOwn;
 // Where its rows keep whose they are: its root's owner attribute. nil: its
 // rows are everyone's.
 - (nullable NSAttributeDescription *)fcl_ownerAttribute;

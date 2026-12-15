@@ -125,12 +125,13 @@ static Class FCLClassOfListElement(NSString *type)
   }
 }
 
-// Whether an entity's rows are the users' record zones, not records.
-- (BOOL)entityIsOfZones:(NSEntityDescription *)entity
+// Whether an entity is the server's own: its rows what it keeps of its
+// users (their record zones, their subscriptions), not records.
+- (BOOL)entityIsServersOwn:(NSEntityDescription *)entity
 {
   NSEntityDescription *root = entity;
   while (root.superentity) root = root.superentity;
-  return [root.name isEqualToString:FCLZoneEntityName];
+  return [@[ FCLZoneEntityName, FCLSubscriptionEntityName, FCLPushDeviceEntityName ] containsObject:root.name];
 }
 
 - (FCLRecordType *)typeNamed:(NSString *)recordType
@@ -142,13 +143,29 @@ static Class FCLClassOfListElement(NSString *type)
     entity = entities[[recordType substringFromIndex:FCLCoreDataPrefix.length]];
     prefix = FCLCoreDataPrefix;
   }
-  return entity && ![self entityIsOfZones:entity] ? [self typeOfEntity:entity prefix:prefix] : nil;
+  return entity && ![self entityIsServersOwn:entity] ? [self typeOfEntity:entity prefix:prefix] : nil;
 }
 
 - (FCLRecordType *)zoneType
 {
-  NSEntityDescription *zones = _model.entitiesByName[FCLZoneEntityName];
-  return zones.attributesByName[FCLZoneNameAttribute] ? [self typeOfEntity:zones prefix:@""] : nil;
+  return [self serversOwnTypeNamed:FCLZoneEntityName with:FCLZoneNameAttribute];
+}
+
+// A type of the server's own, if it has it: with that attribute.
+- (FCLRecordType *)serversOwnTypeNamed:(NSString *)name with:(NSString *)attribute
+{
+  NSEntityDescription *entity = _model.entitiesByName[name];
+  return entity.attributesByName[attribute] ? [self typeOfEntity:entity prefix:@""] : nil;
+}
+
+- (FCLRecordType *)subscriptionType
+{
+  return [self serversOwnTypeNamed:FCLSubscriptionEntityName with:@"subscriptionID"];
+}
+
+- (FCLRecordType *)pushDeviceType
+{
+  return [self serversOwnTypeNamed:FCLPushDeviceEntityName with:@"deviceID"];
 }
 
 // How a zone names records: the prefix of its types and fields. nil for
@@ -206,7 +223,7 @@ static Class FCLClassOfListElement(NSString *type)
   NSMutableArray<FCLRecordType *> *types = [NSMutableArray array];
   NSArray<NSEntityDescription *> *entities = [_model.entities sortedArrayUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES] ]];
   for (NSEntityDescription *entity in entities) {
-    if (entity.superentity || [self entityIsOfZones:entity]) continue;
+    if (entity.superentity || [self entityIsServersOwn:entity]) continue;
     FCLRecordType *type = [self typeOfEntity:entity prefix:prefix];
     if (type) [types addObject:type];
   }
@@ -313,6 +330,16 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
   NSPropertyDescription *property = field ? _fields[field] : nil;
   return [property isKindOfClass:[NSRelationshipDescription class]] && [(NSRelationshipDescription *)property isToMany]
              ? (NSRelationshipDescription *)property : nil;
+}
+
+- (NSString *)nameAtService
+{
+  return _entity.name;
+}
+
++ (NSString *)nameOfType:(NSString *)nameAtService inZone:(FCLRecordZoneID *)zoneID
+{
+  return [zoneID.zoneName isEqualToString:FCLCoreDataZoneName] ? [FCLCoreDataPrefix stringByAppendingString:nameAtService] : nameAtService;
 }
 
 - (FCLRecordZoneID *)zoneID
@@ -519,6 +546,18 @@ static NSAttributeDescription *FCLTextKeyOf(NSEntityDescription *entity, ODataPr
   NSURL *url = [self URLOfFetch:fetch desiredKeys:desiredKeys error:error];
   if (!url) return nil;
   return @{ @"method": @"GET", @"url": url.absoluteString, @"headers": @{ @"accept": @"application/json" } };
+}
+
+- (NSString *)filterOfPredicate:(NSPredicate *)predicate error:(NSError **)error
+{
+  NSPredicate *asked = [self predicateOfQueryPredicate:predicate error:error];
+  if (!asked || [asked isEqual:[NSPredicate predicateWithValue:YES]]) return nil;
+  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:_entity.name];
+  fetch.predicate = asked;
+  NSError *failure = nil;
+  ODataMutableQueryOptions *options = [_builder optionsForFetch:fetch entity:_entity error:&failure];
+  if (!options && error) *error = [NSError fcl_errorOfInvalidArguments:@"%@", failure.localizedDescription ?: @"The service cannot be asked that."];
+  return options.filter.description;
 }
 
 - (NSURL *)URLOfQuery:(FCLQuery *)query desiredKeys:(NSArray<NSString *> *)desiredKeys error:(NSError **)error

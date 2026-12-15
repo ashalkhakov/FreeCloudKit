@@ -6,7 +6,7 @@
 #import <ODataKit/ODataPropertyMapper.h>
 
 NSString * const FCLOwnerAttribute = @"fclOwner";
-const NSUInteger FCLServerModelGeneration = 3;
+const NSUInteger FCLServerModelGeneration = 4;
 
 // An attribute the server alone writes, or one said once.
 static NSAttributeDescription *FCLRowFact(NSString *name, NSAttributeType type, NSString *said)
@@ -21,11 +21,11 @@ static NSAttributeDescription *FCLRowFact(NSString *name, NSAttributeType type, 
 
 @implementation NSManagedObjectModel (FCLServerModel)
 
-// Each entity that derives from none given its owner, looked up by it:
-// every request of the private database asks for one owner's rows.
-- (void)fcl_addOwners
+// Each of those entities that derives from none given its owner, looked
+// up by it: every request of them asks for one owner's rows.
+- (void)fcl_addOwnersToEntities:(NSArray<NSEntityDescription *> *)entities
 {
-  for (NSEntityDescription *entity in self.entities) {
+  for (NSEntityDescription *entity in entities) {
     if (entity.superentity || entity.attributesByName[FCLOwnerAttribute]) continue;
     NSAttributeDescription *owner = [[NSAttributeDescription alloc] init];
     owner.name = FCLOwnerAttribute;
@@ -70,20 +70,56 @@ static NSAttributeDescription *FCLRowFact(NSString *name, NSAttributeType type, 
   }
 }
 
-// The entity of the record zones users make: a zone's name, said once
-// and kept in a deletion's history. Added before the model is made ready
-// as a container's, so it is keyed, owned and served as the app's own
-// entities are.
+// An entity of the server's own, with those attributes. Added before the
+// model is made ready as a container's, so it is keyed, owned and served
+// as the app's own entities are.
+- (void)fcl_addServersEntity:(NSString *)name attributes:(NSArray<NSAttributeDescription *> *)attributes
+{
+  if (self.entitiesByName[name]) return;
+  NSEntityDescription *entity = [[NSEntityDescription alloc] init];
+  entity.name = name;
+  entity.managedObjectClassName = @"NSManagedObject";
+  entity.properties = attributes;
+  self.entities = [self.entities arrayByAddingObject:entity];
+}
+
+// The record zones users make: a zone's name, said once and kept in a
+// deletion's history.
 - (void)fcl_addZoneEntity
 {
-  if (self.entitiesByName[FCLZoneEntityName]) return;
-  NSEntityDescription *zones = [[NSEntityDescription alloc] init];
-  zones.name = FCLZoneEntityName;
-  zones.managedObjectClassName = @"NSManagedObject";
   NSAttributeDescription *name = FCLRowFact(FCLZoneNameAttribute, NSStringAttributeType, ODataUserInfoImmutable);
   name.preservesValueInHistoryOnDeletion = YES;
-  zones.properties = @[ name ];
-  self.entities = [self.entities arrayByAddingObject:zones];
+  [self fcl_addServersEntity:FCLZoneEntityName attributes:@[ name ]];
+}
+
+// Attributes as a user's device sends them, by name.
+static NSArray<NSAttributeDescription *> *FCLPlainAttributes(NSDictionary<NSString *, NSNumber *> *types)
+{
+  NSMutableArray<NSAttributeDescription *> *attributes = [NSMutableArray array];
+  for (NSString *name in [types.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+    NSAttributeDescription *attribute = [[NSAttributeDescription alloc] init];
+    attribute.name = name;
+    attribute.attributeType = (NSAttributeType)types[name].unsignedIntegerValue;
+    attribute.optional = YES;
+    [attributes addObject:attribute];
+  }
+  return attributes;
+}
+
+- (void)fcl_addSubscriptionEntity
+{
+  NSNumber *text = @(NSStringAttributeType), *number = @(NSInteger32AttributeType);
+  [self fcl_addServersEntity:FCLSubscriptionEntityName
+                  attributes:FCLPlainAttributes(@{ @"subscriptionID": text, @"kind": number, @"recordType": text, @"zoneName": text, @"fires": number,
+                                                   @"filter": text, @"query": @(NSBinaryDataAttributeType), @"info": text })];
+}
+
+- (void)fcl_addPushDeviceEntity
+{
+  NSNumber *text = @(NSStringAttributeType);
+  [self fcl_addServersEntity:FCLPushDeviceEntityName
+                  attributes:FCLPlainAttributes(@{ @"deviceID": text, @"kind": text, @"address": text, @"publicKey": text, @"authSecret": text,
+                                                   @"environment": text, @"topic": text, @"container": text })];
 }
 
 // Whether its entities have owners already.
@@ -102,11 +138,19 @@ static NSAttributeDescription *FCLRowFact(NSString *name, NSAttributeType type, 
 
 - (void)fcl_prepareForServerDatabaseScope:(FCLDatabaseScope)scope generation:(NSUInteger)generation
 {
-  if (generation >= 3 && scope == FCLDatabaseScopePrivate) [self fcl_addZoneEntity];
+  BOOL kept = scope == FCLDatabaseScopePrivate;
+  if (generation >= 3 && kept) [self fcl_addZoneEntity];
+  if (generation >= 4) [self fcl_addSubscriptionEntity];
+  if (generation >= 4 && kept) [self fcl_addPushDeviceEntity];
   [self fcl_prepareForCloudKitInConfiguration:nil];
   // Before the bookkeeping's entities are there: the app's rows have
   // owners and their own dates, the bookkeeping's do not.
-  if (scope == FCLDatabaseScopePrivate && ![self fcl_hasOwners]) [self fcl_addOwners];
+  if (![self fcl_hasOwners]) {
+    // (A public database's rows are everyone's, but for what it keeps of
+    // each user.)
+    NSEntityDescription *subscriptions = self.entitiesByName[FCLSubscriptionEntityName];
+    [self fcl_addOwnersToEntities:kept ? self.entities : subscriptions ? @[ subscriptions ] : @[]];
+  }
   if (generation >= 2) [self fcl_addRowFacts];
   [ODataSyncService addBookkeepingToModel:self configuration:nil];
 }
@@ -135,9 +179,14 @@ static NSAttributeDescription *FCLRowFact(NSString *name, NSAttributeType type, 
   return [[self fcl_rootEntity].name isEqualToString:FCLZoneEntityName];
 }
 
+- (BOOL)fcl_isServersOwn
+{
+  return [@[ FCLZoneEntityName, FCLSubscriptionEntityName, FCLPushDeviceEntityName ] containsObject:[self fcl_rootEntity].name];
+}
+
 - (BOOL)fcl_keepsRowsInZones
 {
-  return !self.fcl_isOfRecordZones && [self fcl_rootEntity].attributesByName[FCLZoneAttribute] != nil;
+  return !self.fcl_isServersOwn && [self fcl_rootEntity].attributesByName[FCLZoneAttribute] != nil;
 }
 
 @end

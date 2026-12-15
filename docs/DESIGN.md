@@ -23,9 +23,10 @@ whose a row of the private database is.
 | `Source/FreeCloudKit/include/CloudKit/CloudKit.h` | `<CloudKit/CloudKit.h>` for GNUstep, installed there only |
 | `Source/FreeCloudKit/gnustep/CoreLocation/CoreLocation.h` | `<CoreLocation/CoreLocation.h>` for GNUstep, installed there only: `CLLocation` as `FCLLocation.h` has it. In no build's include path but the tests' on GNUstep, so that Apple's is found where there is one |
 | `Source/FreeCloudKit/` | the implementation; `FCLInternal.h` is what its files share |
-| `Server/` | `fcl-serve`: the application, its settings, a database, its store, the sets' handlers; `FCLServerModel` is what a model needs to be served. `FCLStorage` is where databases are kept, the server's own and a tenant's. The tenants: a tenant (`FCLTenant`), the registry, a tenant as it is served, the handler that routes to it, the admin API, a move |
+| `Source/FreeCloudKit/apple/`, `gnustep/` | what each system does its own way: the arithmetic of push messages' encryption (`FCLPushSystem.h`), by the Security framework and CommonCrypto, or by GnuTLS and Nettle |
+| `Server/` | `fcl-serve`: the application, its settings, a database, its store, the sets' handlers; `FCLServerModel` is what a model needs to be served. `FCLStorage` is where databases are kept, the server's own and a tenant's. The tenants: a tenant (`FCLTenant`), the registry, a tenant as it is served, the handler that routes to it, the admin API, a move. Notifications: a subscription as the server asks it, a database's watch, the hub, a user's board, the senders |
 | `Apps/Admin/` | FreeCloudKitAdmin, the desktop app over the admin API (`FCA…`): macOS and GNUstep, its windows and menus in XIBs |
-| `Tests/` | devices syncing, and a database's records read and saved (`FCLDatabaseTests`), through a service in the process, and through `fcl-serve` on a loopback port (`FCLServerTests`, `FCLZoneTests` and `FCLTenantTests`, on `FCLServerTestCase`, with `Notes.xcdatamodeld`, a model of two versions, and `Places.xcdatamodeld`, whose lists and locations a database can search); `admin-check.sh` drives FreeCloudKitAdmin against a server |
+| `Tests/` | devices syncing, and a database's records read and saved (`FCLDatabaseTests`), through a service in the process, and through `fcl-serve` on a loopback port (`FCLServerTests`, `FCLZoneTests`, `FCLNotificationTests` and `FCLTenantTests`, on `FCLServerTestCase`, with `Notes.xcdatamodeld`, a model of two versions, and `Places.xcdatamodeld`, whose lists and locations a database can search); `admin-check.sh` drives FreeCloudKitAdmin against a server |
 
 The classes are named `FCL…` on every platform, and Apple's names are
 `#define`s, so that the library can be linked beside Apple's CloudKit.
@@ -39,12 +40,12 @@ vectors): what it writes is, to the sync, a change made at the service.
 
 | Role | Here |
 |---|---|
-| **Information holder** knows facts and answers questions about them | `FCLRecord`, `FCLRecordID`, `FCLRecordZoneID`, `FCLReference`, `FCLRecordZone`, `FCLQuery`, `FCLQueryCursor`, `FCLAnswer` (what a service answered one request), `FCLRecordType` (how a type's records are rows), `FCLPersistentCloudKitContainerOptions`, `FCLPersistentCloudKitContainerEvent`; a model, an entity and an object about the cloud (the `FCLModel` categories); a store about whose rows it holds (`NSPersistentStore (FCLStoreAccount)`). Server: `FCLServerConfiguration` (the settings: where the model, the stores and each database are); a model and an entity about being served (`FCLServerModel`); a request about whose rows it asks for (`ODataRequest (FCLOwner)`); `FCLTenant` (a tenant: its name, its group, where it is kept) and `FCLStorage` (one storage, the server's own or a tenant's: its kind, its place, what is wrong with it). App: `FCATenant` |
-| **Structurer** keeps objects and the links between them | `FCLContainer`'s registry (one container for an identifier) and its databases (one for a scope); `FCLRecordSchema` (a database's record types and zones); `FCLRecordSearch` (which ID is looked for where, and which record each was); a coordinator about one of its stores emptied (`NSPersistentStoreCoordinator (FCLStoreAccount)`). Server: `FCLTenantRegistry` (the tenants, and each as it is served now); `FCLServerTenant` (a tenant's two databases, opened when asked for) |
-| **Service provider** does one kind of work on request | `FCLStoreMigration` (a store brought to the container's model), `NSError (FCLError)` and `NSError (FCLRecordErrors)` (an error in CloudKit's terms). Server: `FCLServerStore` and `FCLServerSQLStore` (a database's store opened, brought to the model first); `FCLTenantMove` (one database copied from a store to another). App: `FCAStore` (the admin API as a Core Data store, saved and reverted), `FCAUpdater` |
-| **Coordinator** passes events between others | `FCLPersistentCloudKitContainer` (the stack, its stores, their mirrors). Server: `FCLServer` (the settings' databases, the registry and the admin API made, and handed to HTTPServerKit as modules). App: `FCAAppController` (one server at a time: the panel, then its tenants' window) |
-| **Controller** decides what happens next | `FCLStoreMirror` (when a store syncs, and in which steps); the operations (`FCLFetchRecordsOperation`, `FCLModifyRecordsOperation`, `FCLQueryOperation`: what is asked in which order, and what each record's outcome is). Server: `FCLOwnedSetHandler` (which rows a request sees, and whose a new row is); `FCLTenantHandler` (whether a request is its tenant's to have, and which database answers it). App: `FCAConnectPanel`, `FCAMainWindowController`, `FCAMoveSheetController` (what the user asked for started, and its outcome shown; they decide nothing of tenants) |
-| **Interfacer** stands between the library and what is outside it | `FCLContainer` (the service and its account: where it is, how it is reached, who is signed in); `FCLDatabase` (one database's service: its `$metadata`, a batch of requests sent, a page read). Server: `FCLServerDatabase` (one database as HTTPServerKit's module and readiness check); `FCLAdminDatabase` (the registry as an OData service, for administrators) |
+| **Information holder** knows facts and answers questions about them | `FCLRecord`, `FCLRecordID`, `FCLRecordZoneID`, `FCLReference`, `FCLRecordZone`, `FCLQuery`, `FCLQueryCursor`, `FCLAnswer` (what a service answered one request), `FCLRecordType` (how a type's records are rows), `FCLPersistentCloudKitContainerOptions`, `FCLPersistentCloudKitContainerEvent`; a model, an entity and an object about the cloud (the `FCLModel` categories); a store about whose rows it holds (`NSPersistentStore (FCLStoreAccount)`); `FCLSubscription` and its kinds, `FCLNotificationInfo`, `FCLNotification` and its kinds, `FCLPushKey`. Server: `FCLServerSubscription` (what fires it, what it says), `FCLServerNotification`, `FCLPushDevice`; `FCLServerConfiguration` (the settings: where the model, the stores and each database are); a model and an entity about being served (`FCLServerModel`); a request about whose rows it asks for (`ODataRequest (FCLOwner)`); `FCLTenant` (a tenant: its name, its group, where it is kept) and `FCLStorage` (one storage, the server's own or a tenant's: its kind, its place, what is wrong with it). App: `FCATenant` |
+| **Structurer** keeps objects and the links between them | `FCLContainer`'s registry (one container for an identifier) and its databases (one for a scope); `FCLRecordSchema` (a database's record types and zones); `FCLRecordSearch` (which ID is looked for where, and which record each was); a coordinator about one of its stores emptied (`NSPersistentStoreCoordinator (FCLStoreAccount)`). Server: `FCLTenantRegistry` (the tenants, and each as it is served now); `FCLServerTenant` (a tenant's two databases, opened when asked for); `FCLPushBoard` (what a user's devices were told, and which of them wait) |
+| **Service provider** does one kind of work on request | `FCLStoreMigration` (a store brought to the container's model), `NSError (FCLError)` and `NSError (FCLRecordErrors)` (an error in CloudKit's terms). Server: `FCLServerStore` and `FCLServerSQLStore` (a database's store opened, brought to the model first); `FCLTenantMove` (one database copied from a store to another). Both: `FCLPushMessage` (a message encrypted). App: `FCAStore` (the admin API as a Core Data store, saved and reverted), `FCAUpdater` |
+| **Coordinator** passes events between others | `FCLPersistentCloudKitContainer` (the stack, its stores, their mirrors). Server: `FCLServer` (the settings' databases, the registry and the admin API made, and handed to HTTPServerKit as modules); `FCLPushHub` (a save's news passed to the boards and the senders). App: `FCAAppController` (one server at a time: the panel, then its tenants' window) |
+| **Controller** decides what happens next | `FCLStoreMirror` (when a store syncs, and in which steps); the operations (`FCLFetchRecordsOperation`, `FCLModifyRecordsOperation`, `FCLQueryOperation`: what is asked in which order, and what each record's outcome is). Server: `FCLOwnedSetHandler` (which rows a request sees, and whose a new row is); `FCLTenantHandler` (whether a request is its tenant's to have, and which database answers it); `FCLPushWatch` (which saves are news, and to whom). Client: `FCLPushListener` (when the service is asked for news). App: `FCAConnectPanel`, `FCAMainWindowController`, `FCAMoveSheetController` (what the user asked for started, and its outcome shown; they decide nothing of tenants) |
+| **Interfacer** stands between the library and what is outside it | `FCLContainer` (the service and its account: where it is, how it is reached, who is signed in); `FCLDatabase` (one database's service: its `$metadata`, a batch of requests sent, a page read); `FCLDevice` (this device, as the service knows it). Server: `FCLWebPushSender`, `FCLAPNsSender` (a push service); `FCLServerDatabase` (one database as HTTPServerKit's module and readiness check); `FCLAdminDatabase` (the registry as an OData service, for administrators) |
 
 ## Where a responsibility goes
 
@@ -105,6 +106,13 @@ vectors): what it writes is, to the sync, a change made at the service.
   order saves go in, what is taken together, what each record's outcome
   is, which blocks are told. It asks the type for each request and the
   database to send them.
+- **What a subscription asks for** is the subscription's, and so is how it
+  is the row the service keeps. **What a notification says** is read of its
+  dictionary by the notification's class alone.
+- **Which device a request is from** is `FCLDevice`'s: its transport says
+  so on every request, the sync engine's too, and nobody else sets that
+  header. **When the service is asked for news** is `FCLPushListener`'s;
+  what a store does about it is its mirror's.
 - **A free C function** is only for a value's arithmetic or what belongs
   to no object (`FCLStoreFiles`: a store's files by its URL).
 
@@ -156,6 +164,15 @@ At the server:
   is the registry's. **Copying a database** is `FCLTenantMove`'s, and
   **moving a tenant** (it closed, both databases copied, its row changed)
   the registry's, which the admin API's action only calls.
+- **Whether a change fires a subscription, and what the notification
+  says**, is the subscription's (`FCLServerSubscription`). **Which saves
+  are looked at, and whose subscriptions**, is the database's watch's.
+  **Which devices are told** (all the user's but the one that saved) is
+  decided where each kind of device is kept: the board's for those that
+  wait, the hub's for those a push service reaches.
+- **Whether a device can be sent to, the request that does it, and what
+  the push service's answer means** are the sender's. **Trying again, and
+  forgetting a device that is gone**, are the hub's, the same for each.
 - **Which store a delta link is of** is the set's handler's
   (`FCLSetHandler`): the link carries the store's identifier, and one of
   another store is answered 410.
@@ -451,6 +468,47 @@ In the admin app:
 - **Cursor knows:** the service's link to the next page, and the type and
   zone its records are named in. It archives.
 
+### Subscription (`FCLSubscription`: `FCLQuerySubscription`, `FCLRecordZoneSubscription`, `FCLDatabaseSubscription`; `FCLNotificationInfo`)
+- **Knows:** its ID; what it is about (a query, a zone, a type); when it
+  fires; what the notification is to show (its info). It archives.
+- **Does:** gives itself as the row the service keeps, its predicate as a
+  `$filter` (asked of the record type) and archived, to be read again;
+  its class makes one of a row.
+
+### Subscription operations (`FCLModifySubscriptionsOperation`, `FCLFetchSubscriptionsOperation`)
+- **Know:** what the app asked, and the blocks.
+- **Decide:** each subscription's outcome and error.
+- **Collaborate with:** `FCLDatabase` (the user's rows), `FCLRecordType`
+  (the requests).
+
+### Notification (`FCLNotification`: `FCLQueryNotification`, `FCLRecordZoneNotification`, `FCLDatabaseNotification`)
+- **Knows:** what fired, where, and what the system was to show, as its
+  dictionary says it. Its class decides which kind a dictionary is, or
+  that it is none.
+
+### Device (`FCLDevice`)
+- **Knows:** the running app's name, new each time; the name this device
+  is registered by and its push key, kept with the container's secrets.
+- **Does:** registers itself with the service (an APNs token, a
+  UnifiedPush endpoint) and takes itself off; opens a message encrypted to
+  it.
+- **Makes:** the transport that says which device each request is from.
+
+### Push listener (`FCLPushListener`)
+- **Knows:** who listens (stores' mirrors, held weakly; whether the app
+  receives notifications); how far the service has told.
+- **Decides:** when to ask: while anyone listens, again at once after an
+  answer, later and later after a failure, not at all where there is no
+  such function until the account changes.
+- **Does:** tells the mirrors which database changed (all, when it may
+  have missed something), and the container of each notification.
+
+### Push key and message (`FCLPushKey`, `FCLPushMessage`)
+- **Key knows:** its private and public halves and its secret. **Does:**
+  opens a message encrypted to it (RFC 8291).
+- **Message's class does:** encrypts content to a device's key.
+- **Collaborate with:** `FCLPushSystem` (one for each system).
+
 ### Event (`FCLPersistentCloudKitContainerEvent`)
 - **Knows:** its type, store, start, end, and error.
 - **Makes:** the same event ended (`-eventEndedWithError:`).
@@ -465,6 +523,9 @@ In the admin app:
   each service the settings that are its own (`AllowAnonymous`,
   `AllowAnonymousMetadata`, the page limits); warns when no sign-in is set;
   adds the databases as modules.
+- **Makes:** the push hub of its own databases and of each tenant's, with
+  the senders its settings say; closes them when it drains, so that no
+  held request keeps it from stopping.
 - **Lets a subclass:** change a database's service (`-configureDatabase:`).
 - **Collaborates with:** `FCLServerConfiguration`, `FCLServerStore`,
   `FCLServerDatabase`, HTTPServerKit.
@@ -475,7 +536,8 @@ In the admin app:
   `StoreLocation`, `StoreSchema`, the password from the environment; with
   none of them the folder) and what is wrong with those settings; the
   container's service root and each database's root under it; whether a
-  sign-in is set. (`HistoryRetention`, like the page limits, is the
+  sign-in is set; the push services it is set up to send through, and
+  what is wrong with those settings. (`HistoryRetention`, like the page limits, is the
   service's own: the application hands it on.)
 
 ### Server database (`FCLServerDatabase`)
@@ -517,8 +579,8 @@ In the admin app:
   owner has not (400); which deletions a delta tells (those whose history
   kept the request's owner and zone).
 - **Does:** takes the place of the default handler of each set whose
-  entity keeps an owner (`+serveOwnedSetsOfService:`), the zones' set
-  with a zone set.
+  entity keeps an owner (`+serveOwnedSetsOfService:`), the server's own
+  entities' sets with their own kinds.
 - **Collaborates with:** `ODataRequest (FCLOwner)`, the `FCLServerModel`
   category, ODataSync's handler (version vectors, deletions).
 
@@ -530,6 +592,55 @@ In the admin app:
 - **Collaborates with:** the service's other handlers,
   `NSString (FCLRecordZoneName)`.
 
+### Named rows' set (`FCLNamedRowSetHandler`: `FCLSubscriptionSetHandler`, `FCLPushDeviceSetHandler`)
+- **Decides:** that a row sent under a name its owner has already takes
+  that row's place; that a row which is no such thing is refused (400): a
+  subscription asks `FCLServerSubscription`, a device the hub.
+
+### Server subscription (`FCLServerSubscription`)
+- **Knows:** what a row of `FCLSubscription` asks for, read: it holds no
+  managed object, so any save's thread asks it. Whose it is.
+- **Decides:** whether it can be at all; whether a row's change fires it
+  (its zone, type, options and predicate; a predicate that cannot be
+  asked fires).
+- **Makes:** the notification, with what the database serves of the row
+  and no more.
+
+### Push watch (`FCLPushWatch`, one for each database)
+- **Knows:** the database's subscriptions by owner, read again when one is
+  saved and after a minute; which fired once and are done.
+- **Decides:** which changes are news (records' and zones', not the
+  server's bookkeeping), and to whom (a private row's owner; everyone, of
+  a public database); that a zone's or a database's subscription speaks
+  once a save; that where a permissions file rules, no field is told.
+- **Does:** works this out before a save, inside its context, and tells
+  it after.
+
+### Push hub (`FCLPushHub`, one for the server's databases and one for each tenant's)
+- **Knows:** a board for each user, the senders, whether it is closed.
+- **Does:** takes each save's news to the users' boards and devices; holds
+  a device's request at most 50 seconds; tries a push again when the
+  service asks; deletes the row of a device that is gone.
+- **Collaborates with:** `FCLPushWatch`, `FCLPushBoard`, `FCLPushSending`,
+  whoever has the databases (`FCLPushHubDatabases`: the server, a tenant).
+
+### Push board (`FCLPushBoard`, one for each user)
+- **Knows:** the last 200 things told, each with a number and the device
+  it came from; the requests that wait.
+- **Decides:** what a device that asks is told; that one which asks from
+  before what is kept, or from another board, has lost something.
+
+### Push senders (`FCLPushSender`: `FCLWebPushSender`, `FCLAPNsSender`)
+- **Know:** how to reach their push service (the servers allowed; the
+  key, the team and the apps).
+- **Decide:** whether a device can be sent to; what the service's answer
+  means (sent, later, the device is gone, refused).
+- **Do:** make the request and send it, following no redirect.
+
+### Server notification (`FCLServerNotification`)
+- **Knows:** what is told, in the form of Apple's dictionary.
+- **Does:** gives itself as JSON for a container, pruned to a limit.
+
 ### Model, entity, request at the server (`FCLServerModel`, `FCLOwner` categories)
 - **Model does:** makes itself ready to be served as a database of a
   scope, as a server of a generation did (1: the owner; 2: and what a
@@ -537,7 +648,9 @@ In the admin app:
   entity, served and the server's alone to write; 3: and, in a private
   database, an entity of the zones users make, `FCLRecordZone`, added
   before the rest so that it is keyed, owned and served as the app's
-  own).
+  own; 4: and, likewise, the users' subscriptions, `FCLSubscription`,
+  owned in a public database too, and in a private one their devices,
+  `FCLPushDevice`).
 - **Model knows:** its zones' entity; nil where none are kept.
 - **Entity knows:** where its rows keep their owner (`fclOwner`, on its
   root: not served, kept in a deletion's history, indexed); nil in the
@@ -546,8 +659,10 @@ In the admin app:
 - **Row decides:** whether a user is the one who made it (a row no one is
   known to have made is anyone's).
 - **Row does:** notes that it was made, or changed, now and by whom.
-- **Request knows:** whose rows it asks for, and of which zone (its
-  `FCL-Zone` header; none: the default zone).
+- **Request knows:** whose rows it asks for, of which zone (its
+  `FCL-Zone` header; none: the default zone), and from which device
+  (`FCL-Device`). The handlers note the device on the context that saves
+  (`fcl_device`), where the watch finds it.
 - **A name decides:** whether it can name a zone
   (`NSString (FCLRecordZoneName)`, the library's: the client asks it
   too).
@@ -707,7 +822,8 @@ In the admin app:
    (whole the first time, by delta after).
 4. **Export**, when something waits that the service has not refused:
    `-[ODataSyncEngine uploadToRemote:error:]`.
-5. With a service, the next sync is due after `importInterval`.
+5. With a service, the next sync is due after `importInterval`, or when
+   the service tells that another device saved.
 
 ## How an operation runs
 
@@ -746,6 +862,23 @@ On the database's queue (four operations at a time):
    service's next link a cursor.
 5. The per-record blocks are called in the order the app gave, then the
    completion block.
+
+## How a notification goes
+
+1. A request changes rows. The set's handler notes on the request's
+   context which device it is from; the service saves the context.
+2. Before the save the database's watch asks each changed row's owner's
+   subscriptions (in a public database, everyone's) whether it fires them,
+   and has those that do make their notifications while the row can still
+   be read.
+3. After the save the watch hands the hub the news: whose rows changed, in
+   which database, from which device, and the notifications.
+4. The hub puts them on the users' boards. A board answers the requests
+   that wait, but for the device the change came from. With push services
+   set up, the hub reads the user's devices and has each one's sender send.
+5. On the device the listener tells the mirrors of that database, which
+   sync, and the container, which posts each notification on the main
+   thread. A push service's notification comes to the app by its own way.
 
 ## What the engine asks of the store
 

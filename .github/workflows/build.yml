@@ -40,8 +40,9 @@ jobs:
       tag: ${{ inputs.tag }}
       library: true
       # FreeCoreData's stores: SQLite, which a mirrored store and the
-      # server's are, and PostgreSQL and MySQL, which a tenant's can be
-      extra-packages: libsqlite3-dev libpq-dev libmariadb-dev
+      # server's are, and PostgreSQL and MySQL, which a tenant's can be;
+      # GnuTLS (and Nettle with it), which push messages are encrypted with
+      extra-packages: libsqlite3-dev libpq-dev libmariadb-dev libgnutls28-dev
       # The servers the tenants' tests keep stores in (POSTGRES_URL,
       # MYSQL_URL, MARIADB_URL)
       databases: postgres mysql mariadb

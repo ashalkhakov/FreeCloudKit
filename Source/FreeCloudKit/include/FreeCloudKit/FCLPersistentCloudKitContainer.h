@@ -16,7 +16,9 @@
 //
 // The cloud is the container's OData service (FCLContainer.h), synced with
 // by ODataSync: an import brings down what changed there, an export sends
-// up what changed here, a little after each save and every importInterval.
+// up what changed here, a little after each save and every importInterval;
+// and another device's save is told of by the service as it happens, where
+// it is fcl-serve (docs/notifications.md), and imported then.
 // With no service named, or nobody signed in, the store works on the
 // device alone, and its setup event says why.
 //
@@ -47,8 +49,9 @@
 //   the store is another NSPersistentStore, with another identifier. An
 //   app that shows objects resets its contexts and fetches again at
 //   FCLPersistentCloudKitContainerDidResetSyncNotification.
-// - Nothing pushes: what changed in the cloud is asked for, every
-//   importInterval and at -setNeedsSync.
+// - No push service is used: the service tells of changes over a
+//   connection the container holds while the app runs
+//   (docs/notifications.md), and is asked every importInterval besides.
 // - Sharing (CKShare) and the events' history (NSPersistentCloudKitContainerEventRequest)
 //   are not there yet.
 
@@ -158,7 +161,8 @@ typedef NS_OPTIONS(NSUInteger, FCLPersistentCloudKitContainerSchemaInitializatio
 // model is recognised, to be brought to this one. Set before loading.
 @property (nonatomic, copy, nullable) NSArray<NSURL *> *modelURLs;
 // How often what changed at the service is asked for (seconds). Default:
-// 60; 0: only at -setNeedsSync and after a save.
+// 60; 0: only at -setNeedsSync and after a save, whatever the service
+// tells of meanwhile.
 @property (nonatomic) NSTimeInterval importInterval;
 // How long after a save its changes are sent (the saves of a moment go
 // together). Default: 1.

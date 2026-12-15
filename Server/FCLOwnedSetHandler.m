@@ -3,6 +3,9 @@
 
 #import "FCLOwnedSetHandler.h"
 #import "FCLServerModel.h"
+#import "FCLPushHub.h"
+#import "FCLPushWatch.h"
+#import "FCLServerSubscription.h"
 #import <ODataKit/ODataError.h>
 
 @implementation ODataRequest (FCLOwner)
@@ -14,7 +17,17 @@
 
 - (NSString *)fcl_zone
 {
-  NSString *named = [[self valueForHeader:FCLZoneHeader] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+  return [self fcl_valueNamedIn:FCLZoneHeader];
+}
+
+- (NSString *)fcl_device
+{
+  return [self fcl_valueNamedIn:FCLDeviceHeader];
+}
+
+- (NSString *)fcl_valueNamedIn:(NSString *)header
+{
+  NSString *named = [[self valueForHeader:header] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
   return named.length ? named : nil;
 }
 
@@ -54,6 +67,7 @@
 
 - (NSManagedObject *)insertObjectWithValues:(NSDictionary<NSString *, id> *)values request:(ODataRequest *)request reply:(ODataReply *)reply
 {
+  request.context.fcl_device = [request fcl_device];
   NSManagedObject *made = [super insertObjectWithValues:values request:request reply:reply];
   [made fcl_noteCreationBy:[request fcl_owner]];
   return made;
@@ -63,6 +77,7 @@
                             reply:(ODataReply *)reply
 {
   if (![self request:request mayChange:object reply:reply]) return nil;
+  request.context.fcl_device = [request fcl_device];
   NSManagedObject *updated = [super updateObject:object values:values request:request reply:reply];
   [updated fcl_noteChangeBy:[request fcl_owner]];
   return updated;
@@ -71,6 +86,7 @@
 - (void)deleteObject:(NSManagedObject *)object request:(ODataRequest *)request reply:(ODataReply *)reply
 {
   if (![self request:request mayChange:object reply:reply]) return;
+  request.context.fcl_device = [request fcl_device];
   [super deleteObject:object request:request reply:reply];
 }
 
@@ -93,7 +109,9 @@
   for (NSString *set in service.entitySets) {
     NSEntityDescription *entity = [service handlerForEntitySet:set].entity;
     if (!entity || ![entity fcl_ownerAttribute]) continue;
-    Class kind = entity.fcl_isOfRecordZones ? [FCLZoneSetHandler class] : self;
+    Class kind = entity.fcl_isOfRecordZones ? [FCLZoneSetHandler class]
+                 : [entity.name isEqualToString:FCLSubscriptionEntityName] ? [FCLSubscriptionSetHandler class]
+                 : [entity.name isEqualToString:FCLPushDeviceEntityName] ? [FCLPushDeviceSetHandler class] : self;
     [service setHandler:[[kind alloc] initWithEntity:entity] forEntitySet:set];
   }
 }
@@ -219,6 +237,92 @@ static NSString *FCLKept(NSDictionary *values, NSString *name)
     }
   }
   [super deleteObject:object request:request reply:reply];
+}
+
+@end
+
+@implementation FCLNamedRowSetHandler
+
+- (NSString *)nameAttribute
+{
+  [self doesNotRecognizeSelector:_cmd];
+  return @"";
+}
+
+- (NSError *)problemWithRow:(NSDictionary<NSString *, id> *)values
+{
+  [self doesNotRecognizeSelector:_cmd];
+  return nil;
+}
+
+- (NSManagedObject *)insertObjectWithValues:(NSDictionary<NSString *, id> *)values request:(ODataRequest *)request reply:(ODataReply *)reply
+{
+  NSError *problem = [self problemWithRow:values];
+  if (problem) {
+    [reply failWithError:problem];
+    return nil;
+  }
+  NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName:self.entity.name];
+  fetch.predicate = [NSCompoundPredicate andPredicateWithSubpredicates:@[ FCLRowsWhose(FCLOwnerAttribute, [request fcl_owner]),
+                                                                          FCLRowsWhose(self.nameAttribute, values[self.nameAttribute]) ]];
+  NSArray<NSManagedObject *> *last = [request.context executeFetchRequest:fetch error:NULL];
+  NSManagedObject *made = [super insertObjectWithValues:values request:request reply:reply];
+  for (NSManagedObject *row in made ? last : @[]) if (row != made) [request.context deleteObject:row];
+  return made;
+}
+
+- (NSManagedObject *)updateObject:(NSManagedObject *)object values:(NSDictionary<NSString *, id> *)values request:(ODataRequest *)request
+                            reply:(ODataReply *)reply
+{
+  NSMutableDictionary *whole = [[object dictionaryWithValuesForKeys:self.entity.attributesByName.allKeys] mutableCopy];
+  [whole addEntriesFromDictionary:values];
+  NSError *problem = [self problemWithRow:whole];
+  if (problem) {
+    [reply failWithError:problem];
+    return nil;
+  }
+  return [super updateObject:object values:values request:request reply:reply];
+}
+
+@end
+
+@implementation FCLSubscriptionSetHandler
+
+- (NSString *)nameAttribute
+{
+  return @"subscriptionID";
+}
+
+- (NSError *)problemWithRow:(NSDictionary<NSString *, id> *)values
+{
+  NSError *problem = nil;
+  // (What it can be does not hang on which database it is in.)
+  FCLServerSubscription *subscription = [[FCLServerSubscription alloc] initWithFields:values scope:FCLDatabaseScopePrivate service:self.service error:&problem];
+  return subscription ? nil : problem;
+}
+
+@end
+
+@implementation FCLPushDeviceSetHandler
+
++ (void)checkDevicesWithHub:(FCLPushHub *)hub inService:(ODataService *)service
+{
+  for (NSString *set in service.entitySets) {
+    ODataEntitySetHandler *handler = [service handlerForEntitySet:set];
+    if ([handler isKindOfClass:self]) ((FCLPushDeviceSetHandler *)handler).hub = hub;
+  }
+}
+
+- (NSString *)nameAttribute
+{
+  return @"deviceID";
+}
+
+- (NSError *)problemWithRow:(NSDictionary<NSString *, id> *)values
+{
+  FCLPushHub *hub = _hub;
+  NSString *problem = hub ? [hub problemWithDevice:[[FCLPushDevice alloc] initWithFields:values objectID:nil]] : @"This server sends no notifications.";
+  return problem ? ODataServiceError(400, problem) : nil;
 }
 
 @end

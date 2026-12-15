@@ -3,6 +3,9 @@
 
 #import "FCLServerDatabase.h"
 #import "FCLOwnedSetHandler.h"
+#import "FCLPushHub.h"
+#import "FCLPushWatch.h"
+#import <ODataKit/ODataError.h>
 
 // What a database answers besides its sets.
 @protocol FCLDatabaseFunctions <ODataFunctions>
@@ -14,6 +17,18 @@
 // with operations of its own passes on (ODataSyncService.h).
 @interface FCLDatabaseOperations : NSObject <FCLDatabaseFunctions, ODataSyncMergeActions, ODataSyncPeerTokenActions>
 @property (nonatomic, weak, nullable) ODataSyncService *histories;
+@property (atomic, weak, nullable) FCLPushHub *hub;
+@end
+
+// What a private database answers besides.
+@protocol FCLPrivateDatabaseFunctions <ODataFunctions>
+// Notifications(Since=...): what there is to tell the device that asks.
+- (nullable NSDictionary *)notificationsWithSince:(nullable NSString *)since reply:(ODataReply *)reply;
+@end
+
+// (A service's operations are those of the protocols its object's class
+// itself adopts: all are named again.)
+@interface FCLPrivateDatabaseOperations : FCLDatabaseOperations <FCLPrivateDatabaseFunctions, FCLDatabaseFunctions, ODataSyncMergeActions, ODataSyncPeerTokenActions>
 @end
 
 @implementation FCLDatabaseOperations
@@ -30,6 +45,8 @@
 
 - (NSDictionary *)mergeAttributesWithReplica:(NSString *)replica items:(NSArray *)items reply:(ODataReply *)reply
 {
+  // (It saves the request's context itself.)
+  reply.request.context.fcl_device = [reply.request fcl_device];
   return [_histories mergeAttributesWithReplica:replica items:items reply:reply];
 }
 
@@ -40,8 +57,25 @@
 
 @end
 
+@implementation FCLPrivateDatabaseOperations
+
+- (NSDictionary *)notificationsWithSince:(NSString *)since reply:(ODataReply *)reply
+{
+  FCLPushHub *hub = self.hub;
+  if (!hub) {
+    [reply failWithError:ODataServiceError(404, @"This server tells devices nothing.")];
+    return nil;
+  }
+  [hub answer:reply toDevice:[reply.request fcl_device] ofUser:[reply.request fcl_owner] since:since];
+  return nil;
+}
+
+@end
+
 @implementation FCLServerDatabase {
   ODataServiceStoreCheck *_storeCheck;
+  FCLDatabaseOperations *_operations;
+  FCLPushHub *_hub;
 }
 
 + (NSString *)nameOfScope:(FCLDatabaseScope)scope
@@ -75,7 +109,8 @@
   // The owners' handlers, and the database's own operations, before
   // ODataSync's part, which keeps them.
   [FCLOwnedSetHandler serveOwnedSetsOfService:_service];
-  FCLDatabaseOperations *operations = [[FCLDatabaseOperations alloc] init];
+  FCLDatabaseOperations *operations = scope == FCLDatabaseScopePrivate ? [[FCLPrivateDatabaseOperations alloc] init] : [[FCLDatabaseOperations alloc] init];
+  _operations = operations;
   _service.serviceOperations = operations;
   _histories = [[ODataSyncService alloc] initWithService:_service];
   operations.histories = _histories;
@@ -90,6 +125,14 @@
 {
   _keepsRowsToTheirCreators = keeps;
   [FCLSetHandler keepRowsToTheirCreators:keeps inService:_service];
+}
+
+- (void)joinPushHub:(FCLPushHub *)hub
+{
+  _hub = hub;
+  _operations.hub = hub;
+  [FCLPushDeviceSetHandler checkDevicesWithHub:hub inService:_service];
+  [hub watchDatabase:self];
 }
 
 #pragma mark The application's module

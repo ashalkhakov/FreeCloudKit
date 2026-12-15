@@ -245,26 +245,36 @@ static const NSUInteger FCLBatchSize = 100;
 
 #pragma mark The zones its user made
 
-- (NSDictionary<NSString *, FCLRecord *> *)zonesMade:(NSError **)error
+- (NSArray<FCLRecord *> *)recordsOfType:(FCLRecordType *)type error:(NSError **)error
 {
-  FCLRecordSchema *schema = [self schema:error];
-  if (!schema) return nil;
-  FCLRecordType *type = schema.zoneType;
-  NSMutableDictionary<NSString *, FCLRecord *> *made = [NSMutableDictionary dictionary];
-  NSURL *url = type ? [type URLOfChangesWithDesiredKeys:nil error:error] : nil;
-  if (type && !url) return nil;
+  NSMutableArray<FCLRecord *> *records = [NSMutableArray array];
+  NSURL *url = [type URLOfChangesWithDesiredKeys:nil error:error];
+  if (!url) return nil;
   FCLRecordZoneID *zoneID = [FCLRecordZone defaultRecordZone].zoneID;
   while (url) {
     NSDictionary *page = [self pageAtURL:url pageSize:0 zone:nil error:error];
     if (!page) return nil;
     id rows = page[@"value"];
     for (NSDictionary *row in [rows isKindOfClass:[NSArray class]] ? rows : @[]) {
-      FCLRecord *zone = [type recordOfRow:row zoneID:zoneID];
-      NSString *name = zone[FCLZoneNameAttribute];
-      if ([name isKindOfClass:[NSString class]] && name.length) made[name] = zone;
+      FCLRecord *record = [type recordOfRow:row zoneID:zoneID];
+      if (record) [records addObject:record];
     }
     id link = page[@"@odata.nextLink"] ?: page[@"@nextLink"];
     url = [link isKindOfClass:[NSString class]] ? [NSURL URLWithString:link relativeToURL:url].absoluteURL : nil;
+  }
+  return records;
+}
+
+- (NSDictionary<NSString *, FCLRecord *> *)zonesMade:(NSError **)error
+{
+  FCLRecordSchema *schema = [self schema:error];
+  if (!schema) return nil;
+  NSArray<FCLRecord *> *zones = schema.zoneType ? [self recordsOfType:schema.zoneType error:error] : @[];
+  if (!zones) return nil;
+  NSMutableDictionary<NSString *, FCLRecord *> *made = [NSMutableDictionary dictionary];
+  for (FCLRecord *zone in zones) {
+    NSString *name = zone[FCLZoneNameAttribute];
+    if ([name isKindOfClass:[NSString class]] && name.length) made[name] = zone;
   }
   return made;
 }

@@ -43,6 +43,25 @@
 // an entity of its own (FCLRecordZone), a row for each zone, its name the
 // zone's. A request says which zone it is about in a header (FCL-Zone;
 // none: the default zone), and has that zone's rows and no others.
+//
+// Of each user it keeps besides, in entities of its own (docs/notifications.md):
+//
+//   FCLSubscription   what they asked to be told of (FCLSubscription.h), a
+//     row for each, in each database: subscriptionID; kind (CKSubscriptionType);
+//     recordType, the entity it is about (none: all); zoneName, the record zone
+//     (none: all); fires (CKQuerySubscriptionOptions); filter, a $filter of
+//     the entity's rows; query, the CKQuery archived; info, the
+//     CKNotificationInfo's properties as JSON
+//   FCLPushDevice     in a private database, the devices a push service
+//     reaches: deviceID; kind (apns, webpush); address, the device token in
+//     hexadecimal or the endpoint; publicKey and authSecret, of a webpush
+//     device (FCLPushMessage.h), in base64; environment (development or
+//     production) and topic, of an apns one; container, the container's
+//     identifier
+//
+// A request says which device sent it in a header (FCL-Device): the name
+// it is registered by for push, if it is, then a slash, and a name of the
+// running app's own. What it changes is not told back to it.
 
 #pragma once
 #import <FreeCloudKit/FCLDefines.h>
@@ -66,6 +85,10 @@ FCL_EXPORT NSString * const FCLZoneAttribute;               // @"fclZone"
 FCL_EXPORT NSString * const FCLZoneEntityName;              // @"FCLRecordZone"
 FCL_EXPORT NSString * const FCLZoneNameAttribute;           // @"name"
 FCL_EXPORT NSString * const FCLZoneHeader;                  // @"FCL-Zone"
+// What it keeps of its users besides, and the header that names a device.
+FCL_EXPORT NSString * const FCLSubscriptionEntityName;      // @"FCLSubscription"
+FCL_EXPORT NSString * const FCLPushDeviceEntityName;        // @"FCLPushDevice"
+FCL_EXPORT NSString * const FCLDeviceHeader;                // @"FCL-Device"
 // The annotation a service's $metadata has on a Binary property that is a
 // file (CKAsset): what a model made ready for the cloud says of each
 // Binary attribute kept outside its store.

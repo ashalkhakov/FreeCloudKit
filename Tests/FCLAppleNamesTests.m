@@ -307,4 +307,38 @@
   XCTAssertEqualObjects(inAZone.recordID.zoneID, trips.zoneID);
 }
 
+// Subscriptions and what comes of them, as an app's code has them.
+- (void)testSubscriptionsAreWrittenAsForCloudKit
+{
+  CKQuerySubscription *subscription =
+      [[CKQuerySubscription alloc] initWithRecordType:@"Note" predicate:[NSPredicate predicateWithFormat:@"pinned == YES"]
+                                       subscriptionID:@"pinned"
+                                              options:CKQuerySubscriptionOptionsFiresOnRecordCreation | CKQuerySubscriptionOptionsFiresOnRecordUpdate];
+  CKNotificationInfo *info = [[CKNotificationInfo alloc] init];
+  info.alertBody = @"A note was pinned";
+  info.shouldSendContentAvailable = YES;
+  info.desiredKeys = @[ @"title" ];
+  subscription.notificationInfo = info;
+  CKRecordZoneID *zoneID = [[CKRecordZoneID alloc] initWithZoneName:@"Trips" ownerName:CKCurrentUserDefaultName];
+  CKSubscription *ofZone = [[CKRecordZoneSubscription alloc] initWithZoneID:zoneID subscriptionID:@"trips"];
+  CKSubscription *ofDatabase = [[CKDatabaseSubscription alloc] initWithSubscriptionID:@"all"];
+  XCTAssertEqual(subscription.subscriptionType, CKSubscriptionTypeQuery);
+  XCTAssertEqual(ofZone.subscriptionType, CKSubscriptionTypeRecordZone);
+  XCTAssertEqual(ofDatabase.subscriptionType, CKSubscriptionTypeDatabase);
+  CKModifySubscriptionsOperation *save = [[CKModifySubscriptionsOperation alloc] initWithSubscriptionsToSave:@[ subscription, ofZone, ofDatabase ]
+                                                                                     subscriptionIDsToDelete:nil];
+  save.modifySubscriptionsCompletionBlock = ^(NSArray<CKSubscription *> *saved, NSArray<CKSubscriptionID> *deleted, NSError *error) {};
+  XCTAssertEqual(save.subscriptionsToSave.count, (NSUInteger)3);
+  XCTAssertNotNil([CKFetchSubscriptionsOperation fetchAllSubscriptionsOperation]);
+
+  NSDictionary *userInfo = @{ @"aps": @{ @"alert": @{ @"body": @"A note was pinned" } },
+                              @"ck": @{ @"ce": @2, @"nid": @"1", @"cid": @"iCloud.org.example.Notes",
+                                        @"qry": @{ @"sid": @"pinned", @"rid": @"n1", @"zid": @"_defaultZone", @"zoid": @"_defaultOwner", @"fo": @1, @"dbs": @2 } } };
+  CKNotification *notification = [CKNotification notificationFromRemoteNotificationDictionary:userInfo];
+  XCTAssertEqual(notification.notificationType, CKNotificationTypeQuery);
+  CKQueryNotification *query = (CKQueryNotification *)notification;
+  XCTAssertEqual(query.queryNotificationReason, CKQueryNotificationReasonRecordCreated);
+  XCTAssertEqualObjects(query.recordID.recordName, @"n1");
+}
+
 @end

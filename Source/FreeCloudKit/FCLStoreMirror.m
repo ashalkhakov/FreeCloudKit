@@ -3,6 +3,7 @@
 
 #import "FCLStoreMirror.h"
 #import "FCLStoreAccount.h"
+#import "FCLPushListener.h"
 
 // What ODataSync keeps in a store's metadata: the name this device's
 // replica goes by in every version it wrote, and its count of changes.
@@ -10,7 +11,7 @@
 // emptied: the engine goes on as the replica it was.
 static NSString * const FCLEngineMetadataPrefix = @"ODataSync.";
 
-@interface FCLStoreMirror ()
+@interface FCLStoreMirror () <FCLPushListening>
 @property (atomic, readwrite) NSPersistentStore *store;
 @end
 
@@ -24,7 +25,9 @@ static NSString * const FCLEngineMetadataPrefix = @"ODataSync.";
   ODataSyncRemote *_remote;
   BOOL _named;
   // Under @synchronized (self): the sync that is due.
+  BOOL _started;
   BOOL _stopped;
+  NSTimeInterval _importInterval;
   BOOL _due;
   NSTimeInterval _dueAt;
   NSUInteger _generation;
@@ -65,6 +68,7 @@ static NSString * const FCLEngineMetadataPrefix = @"ODataSync.";
     _stopped = YES;
     _generation++;
   }
+  [_cloudContainer.listener removeListener:self];
 }
 
 #pragma mark Saves, and the account
@@ -100,7 +104,45 @@ static NSString * const FCLEngineMetadataPrefix = @"ODataSync.";
 
 - (void)start
 {
+  @synchronized (self) {
+    _started = YES;
+  }
+  [self listenIfAsked];
   [self setNeedsSyncAfter:0];
+}
+
+- (NSTimeInterval)importInterval
+{
+  @synchronized (self) {
+    return _importInterval;
+  }
+}
+
+- (void)setImportInterval:(NSTimeInterval)interval
+{
+  @synchronized (self) {
+    _importInterval = interval;
+  }
+  [self listenIfAsked];
+}
+
+// A store that asks by itself hears of changes too; one that syncs only
+// when told does not.
+- (void)listenIfAsked
+{
+  BOOL listens;
+  @synchronized (self) {
+    listens = _started && !_stopped && _importInterval > 0;
+  }
+  if (listens) [_cloudContainer.listener addListener:self];
+  else [_cloudContainer.listener removeListener:self];
+}
+
+// Another device saved, or may have: synced now, not when importInterval
+// says.
+- (void)databaseDidChange:(FCLDatabaseScope)scope
+{
+  if (scope == _options.databaseScope) [self setNeedsSyncAfter:0];
 }
 
 - (void)setNeedsSyncAfter:(NSTimeInterval)delay
@@ -198,7 +240,7 @@ static NSString * const FCLEngineMetadataPrefix = @"ODataSync.";
   ODataSyncRemote *remote = [ODataSyncRemote remoteWithServiceRoot:root];
   ODataConfiguration *configuration = [cloud configurationForDatabaseScope:scope];
   if (configuration) remote.configuration = configuration;
-  remote.transport = cloud.transport;
+  remote.transport = cloud.transportOfRequests;
   [_engine addRemote:remote];
   _remote = remote;
   return YES;

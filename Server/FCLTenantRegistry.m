@@ -58,9 +58,23 @@ static NSError *FCLTenantRegistryError(NSInteger status, NSString *message)
 {
   NSManagedObjectContext *saved = notification.object;
   if (saved.persistentStoreCoordinator != _coordinator) return;
+  // Those who served are asked no more, and their databases are opened
+  // anew: a device that waits there would hear nothing.
+  for (FCLServerTenant *tenant in [self takeServed]) [tenant closePushHub];
+}
+
+- (NSArray<FCLServerTenant *> *)takeServed
+{
   @synchronized(self) {
+    NSArray<FCLServerTenant *> *served = _served.allValues;
     [_served removeAllObjects];
+    return served;
   }
+}
+
+- (void)closePushHubs
+{
+  for (FCLServerTenant *tenant in [self takeServed]) [tenant closePushHub];
 }
 
 - (FCLServerTenant *)tenantNamed:(NSString *)name

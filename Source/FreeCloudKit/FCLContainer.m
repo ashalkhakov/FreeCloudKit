@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #import "FCLInternal.h"
+#import "FCLDevice.h"
+#import "FCLPushListener.h"
 #import <ODataIncrementalStore/ODataClient.h>
 
 NSNotificationName const FCLAccountChangedNotification = @"CKAccountChanged";
@@ -78,6 +80,8 @@ static NSURL *FCLServiceRootOf(id said)
   NSMutableArray *_asking;
   // Its databases, each made when first asked for.
   NSMutableDictionary<NSNumber *, FCLDatabase *> *_databases;
+  FCLDevice *_device;
+  FCLPushListener *_listener;
 }
 
 #pragma mark CloudKit's
@@ -256,6 +260,27 @@ static NSURL *FCLServiceRootOf(id said)
   }
 }
 
+- (FCLDevice *)device
+{
+  @synchronized (self) {
+    if (!_device) _device = [[FCLDevice alloc] initWithContainer:self];
+    return _device;
+  }
+}
+
+- (id<ODataTransport>)transportOfRequests
+{
+  return [self.device transportOver:self.transport];
+}
+
+- (FCLPushListener *)listener
+{
+  @synchronized (self) {
+    if (!_listener) _listener = [[FCLPushListener alloc] initWithContainer:self];
+    return _listener;
+  }
+}
+
 #pragma mark The account
 
 - (id<ODataSecretStoring>)secrets
@@ -387,7 +412,7 @@ static NSURL *FCLServiceRootOf(id said)
   ODataConfiguration *configuration = [self configurationForDatabaseScope:scope];
   if (!configuration) return nil;
   ODataClient *client = [[ODataClient alloc] initWithConfiguration:configuration];
-  client.transport = self.transport;
+  client.transport = self.transportOfRequests;
   return client;
 }
 
@@ -409,6 +434,11 @@ static NSURL *FCLServiceRootOf(id said)
 // Told on the main thread, as CloudKit tells it.
 - (void)accountDidChange
 {
+  FCLPushListener *listener;
+  @synchronized (self) {
+    listener = _listener;
+  }
+  [listener accountDidChange];
   if ([NSThread isMainThread]) {
     [[NSNotificationCenter defaultCenter] postNotificationName:FCLAccountChangedNotification object:self];
   } else {

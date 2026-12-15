@@ -24,7 +24,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) FCLContainer *cloudContainer;
 // The store: another object once it was emptied for another account.
 @property (atomic, readonly) NSPersistentStore *store;
-@property (atomic) NSTimeInterval importInterval;
+// How often it asks by itself; with any at all, it also hears from the
+// service when another device saved (FCLPushListener.h), and syncs then.
+@property (nonatomic) NSTimeInterval importInterval;
 @property (atomic) NSTimeInterval exportDelay;
 // Set up, then a first sync, soon; from then on its own.
 - (void)start;
