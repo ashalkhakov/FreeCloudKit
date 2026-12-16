@@ -24,6 +24,7 @@
 #import <FreeCloudKit/FCLSyncEngine.h>
 #import <FreeCloudKit/FCLSyncEngineEvent.h>
 #import <FreeCloudKit/FCLModel.h>
+#import <FreeCloudKit/FCLSchema.h>
 #import <FreeCloudKit/FCLPersistentCloudKitContainer.h>
 #import <FreeCloudKit/FCLPersistentCloudKitContainerEventRequest.h>
 #import <FreeCloudKit/FCLPersistentCloudKitContainerSharing.h>

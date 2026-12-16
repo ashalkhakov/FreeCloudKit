@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #import "FCLServer.h"
-#import "FCLTenantHandler.h"
+#import "FCLConsole.h"
+#import "FCLContainerHandler.h"
+#import "FCLRegisters.h"
 #import "FCLServerModel.h"
 #import "FCLPushHub.h"
 #import "FCLWebPushSender.h"
@@ -34,10 +36,11 @@ static NSError *FCLServerError(NSString *message)
 {
   return [[super knownSettings] arrayByAddingObjectsFromArray:@[ @"Model", @"StoreURL", @"ServiceRoot", @"AllowAnonymous",
                                                                  @"AllowAnonymousMetadata", @"MaxPageSize", @"MaxPageBytes", @"TenantClaim",
-                                                                 @"Administrators", @"DefaultDatabases", @"StoreKind", @"StoreLocation", @"StoreSchema",
+                                                                 @"Administrators", @"ContainerCreators", @"DefaultDatabases", @"StoreKind", @"StoreLocation", @"StoreSchema",
                                                                  @"StorePasswordEnvironment", @"PublicWriters", @"PublicPermissions", @"ShareURL", @"StoreGeneration",
                                                                  @"HistoryRetention", @"UnifiedPushServers", @"APNsKey", @"APNsKeyID",
-                                                                 @"APNsTeamID", @"APNsTopic", @"APNsServer" ]];
+                                                                 @"APNsTeamID", @"APNsTopic", @"APNsServer", @"Console", @"ConsoleFolder",
+                                                                 @"ConsoleClientID" ]];
 }
 
 - (NSURL *)modelURL
@@ -60,9 +63,10 @@ static NSError *FCLServerError(NSString *message)
   return [NSURL URLWithString:root];
 }
 
-- (NSURL *)serviceRootForDatabaseScope:(FCLDatabaseScope)scope
+- (NSURL *)serviceRootOfContainer:(FCLServerContainer *)container scope:(FCLDatabaseScope)scope
 {
-  return [NSURL URLWithString:[self.serviceRoot.absoluteString stringByAppendingFormat:@"%@/", [FCLServerDatabase nameOfScope:scope]]];
+  NSString *path = [container.path stringByAppendingFormat:@"%@/", [FCLServerDatabase nameOfScope:scope]];
+  return [NSURL URLWithString:[self.serviceRoot.absoluteString stringByAppendingString:path]];
 }
 
 - (NSString *)text:(NSString *)name
@@ -112,10 +116,19 @@ static NSError *FCLServerError(NSString *message)
   return !said || [NSURL URLWithString:said].scheme.length ? nil : [NSString stringWithFormat:@"-ShareURL %@ is no URL: it is the app's, such as notes://share/", said];
 }
 
-- (NSURL *)publicPermissionsURL
+- (NSURL *)publicPermissionsURLOfContainerNamed:(NSString *)identifier
 {
   NSString *path = [self text:@"PublicPermissions"];
-  return path ? [NSURL fileURLWithPath:path] : nil;
+  BOOL folder = NO;
+  if (![[NSFileManager defaultManager] fileExistsAtPath:path ?: @"" isDirectory:&folder] || !folder) {
+    return path && !identifier ? [NSURL fileURLWithPath:path] : nil;
+  }
+  if (!identifier) return nil;
+  NSArray<NSString *> *files = [[[NSFileManager defaultManager] contentsOfDirectoryAtPath:path error:NULL] sortedArrayUsingSelector:@selector(compare:)];
+  for (NSString *file in files) {
+    if ([file.stringByDeletingPathExtension isEqualToString:identifier]) return [NSURL fileURLWithPath:[path stringByAppendingPathComponent:file]];
+  }
+  return nil;
 }
 
 - (NSString *)storageProblem
@@ -142,20 +155,23 @@ static NSError *FCLServerError(NSString *message)
   return [self setting:@"TrustedUserHeader"] || [self setting:@"JWTIssuer"] || [self setting:@"IntrospectionEndpoint"];
 }
 
-- (NSURL *)serviceRootOfTenantNamed:(NSString *)name scope:(FCLDatabaseScope)scope
-{
-  return [NSURL URLWithString:[self.serviceRoot.absoluteString stringByAppendingFormat:@"%@/%@/", name, [FCLServerDatabase nameOfScope:scope]]];
-}
-
 - (NSString *)tenantClaim
 {
   NSString *said = [self setting:@"TenantClaim"];
   return [said isKindOfClass:[NSString class]] && said.length ? said : @"groups";
 }
 
-- (NSSet<NSString *> *)administrators
+- (FCLAdministration *)administration
 {
-  return [NSSet setWithArray:[self list:@"Administrators"]];
+  BOOL everyone = [[self text:@"ContainerCreators"].lowercaseString isEqualToString:@"everyone"];
+  return [[FCLAdministration alloc] initWithAdministrators:[NSSet setWithArray:[self list:@"Administrators"]] everyoneAddsContainers:everyone
+                                           asksWhoIsAsking:self.asksWhoIsAsking loopbackOnly:self.bindToLocalhost];
+}
+
+- (NSString *)containerCreatorsProblem
+{
+  NSString *said = [self text:@"ContainerCreators"].lowercaseString;
+  return !said || [@[ @"administrators", @"everyone" ] containsObject:said] ? nil : @"ContainerCreators is administrators or everyone.";
 }
 
 // A setting of several: a list, or one text with spaces or commas between.
@@ -204,6 +220,23 @@ static NSError *FCLServerError(NSString *message)
   return senders;
 }
 
+- (NSURL *)consoleFolderURL
+{
+  if (![self flag:@"Console" otherwise:YES]) return nil;
+  return [self text:@"ConsoleFolder"] ? FCLServerURL([self text:@"ConsoleFolder"]) : [FCLConsole installedFolder];
+}
+
+- (NSString *)consoleProblem
+{
+  NSURL *folder = self.consoleFolderURL;
+  return !folder || [FCLConsole isInFolder:folder] ? nil : [NSString stringWithFormat:@"-ConsoleFolder %@ has no admin app in it (index.html)", folder.path];
+}
+
+- (NSString *)consoleClientID
+{
+  return [self text:@"ConsoleClientID"] ?: @"fcl-admin";
+}
+
 - (BOOL)servesDefaultDatabases
 {
   return [self flag:@"DefaultDatabases" otherwise:YES];
@@ -212,9 +245,12 @@ static NSError *FCLServerError(NSString *message)
 @end
 
 @implementation FCLServer {
-  FCLTenantHandler *_tenantHandler;
+  // The container of -Model, whose databases are modules.
+  FCLServerContainer *_first;
+  FCLContainerHandler *_containerHandler;
+  // nil: the app for a browser is not served.
+  FCLConsole *_console;
   NSArray<id<FCLPushSending>> *_senders;
-  FCLPushHub *_hub;
   // Under @synchronized (self): no device is kept waiting from now on.
   BOOL _draining;
 }
@@ -245,31 +281,12 @@ static NSError *FCLServerError(NSString *message)
                                                              : [[FCLServerConfiguration alloc] initWithSettings:given.settings];
 }
 
-// A database over a store, served at a root, as the settings have its
-// service. anonymous: whether a request that names no one may be answered
-// where the settings say so (never a tenant's).
-- (FCLServerDatabase *)databaseWithScope:(FCLDatabaseScope)scope store:(FCLServerStore *)store serviceRoot:(NSURL *)serviceRoot
-                               anonymous:(BOOL)anonymous error:(NSError **)error
+// What the settings say of a container's database. Never of a tenant's, and
+// never of a shared one (nothing is shared with no one), that a request that
+// names no one is answered.
+- (BOOL)applySettingsTo:(FCLServerDatabase *)database of:(FCLServerContainer *)container error:(NSError **)error
 {
-  if ([store needsMigration]) {
-    [[HSLog sharedLog] log:HSLogLevelInfo component:[NSProcessInfo processInfo].processName
-                   message:[NSString stringWithFormat:@"bringing %@ to the model's current version", store.place] fields:nil];
-  }
-  FCLServerDatabase *database = [FCLServerDatabase databaseWithScope:scope store:store serviceRoot:serviceRoot error:error];
-  return database && [self applySettingsTo:database anonymous:anonymous error:error] ? database : nil;
-}
-
-// The shared database that goes with a private one; nil: its store is of
-// an older generation, and keeps no shares.
-- (FCLServerDatabase *)databaseSharedOf:(FCLServerDatabase *)private serviceRoot:(NSURL *)serviceRoot error:(NSError **)error
-{
-  FCLServerDatabase *database = [FCLServerDatabase databaseSharedOf:private serviceRoot:serviceRoot];
-  // (Nothing is shared with no one.)
-  return database && [self applySettingsTo:database anonymous:NO error:error] ? database : nil;
-}
-
-- (BOOL)applySettingsTo:(FCLServerDatabase *)database anonymous:(BOOL)anonymous error:(NSError **)error
-{
+  BOOL anonymous = !container.tenantName && database.scope != FCLDatabaseScopeShared;
   FCLServerConfiguration *configuration = [self settings];
   ODataService *service = database.service;
   if (anonymous && [configuration setting:@"AllowAnonymous"]) {
@@ -283,19 +300,19 @@ static NSError *FCLServerError(NSString *message)
   // How long a place in a database's changes holds (a device's, a change
   // token's): with none set, for as long as the store is.
   if ([configuration setting:@"HistoryRetention"]) service.historyRetention = MAX(0.0, [configuration number:@"HistoryRetention" otherwise:0]);
-  if (database.scope == FCLDatabaseScopePublic && ![self applyPublicRulesTo:database error:error]) return NO;
-  database.shareURL = configuration.shareURL;
+  if (database.scope == FCLDatabaseScopePublic && ![self applyPublicRulesTo:database of:container error:error]) return NO;
+  database.shareURL = container.identifier ? container.shareURL : configuration.shareURL;
   [self configureDatabase:database];
   return YES;
 }
 
 // Who may change a public database's rows, as the settings say: the one
 // who made each (the default), everyone, or what a permissions file says.
-- (BOOL)applyPublicRulesTo:(FCLServerDatabase *)database error:(NSError **)error
+- (BOOL)applyPublicRulesTo:(FCLServerDatabase *)database of:(FCLServerContainer *)container error:(NSError **)error
 {
   FCLServerConfiguration *configuration = [self settings];
   NSString *problem = configuration.publicWritersProblem;
-  NSURL *file = configuration.publicPermissionsURL;
+  NSURL *file = [configuration publicPermissionsURLOfContainerNamed:container.identifier];
   ODataPermissions *permissions = nil;
   if (!problem && file) {
     NSError *failure = nil;
@@ -319,80 +336,76 @@ static NSError *FCLServerError(NSString *message)
   return YES;
 }
 
-// The settings' databases, their stores opened, and the tenants' registry.
+// The registers opened, and the container of -Model with its databases.
 - (BOOL)makeDatabases:(NSError **)error
 {
-  HSConfiguration *given = self.configuration;
   FCLServerConfiguration *configuration = [self settings];
-  NSURL *modelURL = configuration.modelURL;
-  if (!modelURL) {
-    if (error) *error = FCLServerError(@"no -Model: give the app's compiled model (.momd, .mom), or a -Config that names it");
-    return NO;
-  }
-  NSString *problem = configuration.storageProblem ?: configuration.shareURLProblem;
+  NSString *problem = configuration.storageProblem ?: configuration.shareURLProblem ?: configuration.publicWritersProblem
+      ?: configuration.containerCreatorsProblem ?: configuration.consoleProblem;
+  if (!problem && !configuration.serviceRoot) problem = [NSString stringWithFormat:@"-ServiceRoot %@ is no URL", [configuration setting:@"ServiceRoot"]];
   if (problem) {
     if (error) *error = FCLServerError(problem);
     return NO;
   }
-  FCLStorage *storage = configuration.storage;
-  if (!configuration.serviceRoot) {
-    if (error) *error = FCLServerError([NSString stringWithFormat:@"-ServiceRoot %@ is no URL", [configuration setting:@"ServiceRoot"]]);
-    return NO;
-  }
   _senders = [configuration pushSenders:error];
   if (!_senders) return NO;
-  _hub = [self pushHubOfDatabases:self];
-  NSMutableArray *databases = [NSMutableArray array];
-  for (NSNumber *each in configuration.servesDefaultDatabases ? @[ @(FCLDatabaseScopePrivate), @(FCLDatabaseScopePublic) ] : @[]) {
-    FCLDatabaseScope scope = each.integerValue;
-    FCLServerStore *store = [storage storeOfScope:scope modelURL:modelURL];
-    store.generation = configuration.storeGeneration;
-    FCLServerDatabase *database = [self databaseWithScope:scope store:store serviceRoot:[configuration serviceRootForDatabaseScope:scope]
-                                                anonymous:YES error:error];
-    if (!database) return NO;
-    [database joinPushHub:_hub];
-    [databases addObject:database];
-    if (scope != FCLDatabaseScopePrivate) continue;
-    FCLServerDatabase *shared = [self databaseSharedOf:database serviceRoot:[configuration serviceRootForDatabaseScope:FCLDatabaseScopeShared] error:error];
-    [shared joinPushHub:_hub];
-    if (shared) [databases addObject:shared];
+  if (configuration.servesDefaultDatabases) _first = [self containerNamed:nil versions:nil ofTenantNamed:nil storage:nil];
+  NSMutableArray<FCLServerDatabase *> *databases = [NSMutableArray array];
+  for (NSNumber *each in _first ? @[ @(FCLDatabaseScopePrivate), @(FCLDatabaseScopeShared), @(FCLDatabaseScopePublic) ] : @[]) {
+    NSError *failure = nil;
+    FCLServerDatabase *database = [_first databaseWithScope:each.integerValue error:&failure];
+    if (database) [databases addObject:database];
+    // (A private one of an older generation has no shared one.)
+    if (database || each.integerValue == FCLDatabaseScopeShared) continue;
+    if (error) *error = failure;
+    return NO;
   }
   _databases = databases;
 
-  FCLTenantRegistry *tenants = [FCLTenantRegistry registryInStorage:storage error:error];
-  if (!tenants) return NO;
-  tenants.maker = self;
-  _tenants = tenants;
-  BOOL asks = configuration.asksWhoIsAsking;
-  _admin = [[FCLAdminDatabase alloc] initWithRegistry:tenants
-                                          serviceRoot:[NSURL URLWithString:[configuration.serviceRoot.absoluteString stringByAppendingString:@"admin/"]]
-                                       administrators:configuration.administrators asksWhoIsAsking:asks
-                                         loopbackOnly:configuration.bindToLocalhost];
-  FCLTenantHandler *handler = [[FCLTenantHandler alloc] initWithRegistry:tenants serviceRoot:configuration.serviceRoot
-                                                                   claim:configuration.tenantClaim asksWhoIsAsking:asks];
-  handler.errorFormatter = _admin;
-  _tenantHandler = handler;
+  NSPersistentStoreCoordinator *registers = [configuration.storage openRegisters:error];
+  if (!registers) return NO;
+  FCLAdministration *administration = configuration.administration;
+  _containers = [[FCLContainerRegistry alloc] initWithCoordinator:registers maker:self];
+  _tenants = [[FCLTenantRegistry alloc] initWithCoordinator:registers containers:_containers];
+  _containers.tenants = _tenants;
+  NSURL *root = [NSURL URLWithString:[configuration.serviceRoot.absoluteString stringByAppendingString:@"admin/"]];
+  _admin = [[FCLAdminDatabase alloc] initWithTenants:_tenants containers:_containers serviceRoot:root administration:administration];
+  _containerHandler = [[FCLContainerHandler alloc] initWithContainers:_containers tenants:_tenants serviceRoot:configuration.serviceRoot
+                                                                claim:configuration.tenantClaim administration:administration];
+  _containerHandler.errorFormatter = _admin;
+  NSURL *console = configuration.consoleFolderURL;
+  if (console) _console = [[FCLConsole alloc] initWithFolder:console serviceRoot:configuration.serviceRoot clientID:configuration.consoleClientID];
 
-  if (!asks) {
-    if (databases.count) {
-      [given addWarning:@"no sign-in is set (-TrustedUserHeader, -JWTIssuer, -IntrospectionEndpoint): "
-                        @"everyone who reaches the server shares one private database"];
+  if (!administration.asksWhoIsAsking) {
+    if (_first || _containers.count) {
+      [self.configuration addWarning:@"no sign-in is set (-TrustedUserHeader, -JWTIssuer, -IntrospectionEndpoint): "
+                                     @"everyone who reaches the server shares one private database"];
     }
-    if (tenants.count) {
-      [given addWarning:@"no sign-in is set: the tenants are not served, since no user can be told to belong to one"];
+    if (_tenants.count) {
+      [self.configuration addWarning:@"no sign-in is set: the tenants are not served, since no user can be told to belong to one"];
     }
   }
   return YES;
 }
 
-#pragma mark The tenants' databases
+#pragma mark Making containers
 
-- (FCLServerStore *)storeOfTenantNamed:(NSString *)name scope:(FCLDatabaseScope)scope storage:(FCLStorage *)storage error:(NSError **)error
+- (FCLServerContainer *)containerNamed:(NSString *)identifier versions:(FCLModelVersions *)versions ofTenantNamed:(NSString *)tenant
+                               storage:(FCLStorage *)storage
 {
   FCLServerConfiguration *configuration = [self settings];
-  FCLStorage *own = [storage storageOfTenantNamed:name inFolder:configuration.storeFolderURL];
-  FCLServerStore *store = [own storeOfScope:scope modelURL:configuration.modelURL];
-  store.generation = configuration.storeGeneration;
+  NSURL *model = configuration.modelURL;
+  FCLModelVersions *its = identifier ? versions : model ? [FCLModelVersions versionsOfCompiledModelAtURL:model] : nil;
+  if (!its) return nil;
+  FCLStorage *kept = tenant ? [storage storageOfTenantNamed:tenant inFolder:configuration.storeFolderURL] : configuration.storage;
+  if (identifier) kept = [kept storageOfContainerNamed:identifier];
+  return [[FCLServerContainer alloc] initWithIdentifier:identifier tenantName:tenant storage:kept versions:its maker:self];
+}
+
+- (FCLServerStore *)storeOfContainer:(FCLServerContainer *)container scope:(FCLDatabaseScope)scope error:(NSError **)error
+{
+  FCLServerStore *store = [container.storage storeOfScope:scope versions:container.versions];
+  store.generation = [self settings].storeGeneration;
   if (!store && error) {
     *error = FCLServerError(@"this tenant is kept in the server's files, and the server keeps none (no -StoreURL): "
                             @"move the tenant to storage of its own, or start the server with a -StoreURL");
@@ -400,33 +413,39 @@ static NSError *FCLServerError(NSString *message)
   return store;
 }
 
-- (FCLServerDatabase *)databaseOfTenantNamed:(NSString *)name scope:(FCLDatabaseScope)scope store:(FCLServerStore *)store error:(NSError **)error
+- (FCLServerDatabase *)databaseOfContainer:(FCLServerContainer *)container scope:(FCLDatabaseScope)scope error:(NSError **)error
 {
-  FCLServerDatabase *database = [self databaseWithScope:scope store:store serviceRoot:[[self settings] serviceRootOfTenantNamed:name scope:scope]
-                                              anonymous:NO error:error];
-  if (!database || ![database joinApplication:self error:error]) return nil;
-  return database;
+  FCLServerStore *store = [self storeOfContainer:container scope:scope error:error];
+  if (!store) return nil;
+  if ([store needsMigration]) {
+    [[HSLog sharedLog] log:HSLogLevelInfo component:[NSProcessInfo processInfo].processName
+                   message:[NSString stringWithFormat:@"bringing %@ to the model's current version", store.place] fields:nil];
+  }
+  NSURL *root = [[self settings] serviceRootOfContainer:container scope:scope];
+  return [self ready:[FCLServerDatabase databaseWithScope:scope store:store serviceRoot:root error:error] of:container error:error];
 }
 
-- (FCLServerDatabase *)databaseSharedOf:(FCLServerDatabase *)private tenantNamed:(NSString *)name error:(NSError **)error
+- (FCLServerDatabase *)databaseSharedOf:(FCLServerDatabase *)database container:(FCLServerContainer *)container error:(NSError **)error
 {
-  NSURL *root = [[self settings] serviceRootOfTenantNamed:name scope:FCLDatabaseScopeShared];
-  FCLServerDatabase *database = [self databaseSharedOf:private serviceRoot:root error:error];
-  return database && [database joinApplication:self error:error] ? database : nil;
+  NSURL *root = [[self settings] serviceRootOfContainer:container scope:FCLDatabaseScopeShared];
+  return [self ready:[FCLServerDatabase databaseSharedOf:database serviceRoot:root] of:container error:error];
 }
 
-#pragma mark Their devices
-
-- (FCLServerDatabase *)databaseWithScope:(FCLDatabaseScope)scope error:(NSError **)error
+// A database with what the settings say of it, and the application's
+// sign-in and metrics: the first container's are modules, which have those
+// as they are added.
+- (FCLServerDatabase *)ready:(FCLServerDatabase *)database of:(FCLServerContainer *)container error:(NSError **)error
 {
-  return [self databaseWithScope:scope];
+  if (!database || ![self applySettingsTo:database of:container error:error]) return nil;
+  if (!container.identifier && !container.tenantName) return database;
+  return [database joinApplication:self error:error] ? database : nil;
 }
 
 - (FCLPushHub *)pushHubOfDatabases:(id<FCLPushHubDatabases>)databases
 {
   FCLPushHub *hub = [[FCLPushHub alloc] initWithDatabases:databases senders:_senders ?: @[]];
   @synchronized(self) {
-    // (A tenant opened while the server stops: its devices do not wait.)
+    // (A container opened while the server stops: its devices do not wait.)
     if (_draining) [hub close];
   }
   return hub;
@@ -439,7 +458,8 @@ static NSError *FCLServerError(NSString *message)
   @synchronized(self) {
     _draining = YES;
   }
-  [_hub close];
+  [_first closePushHub];
+  [_containers closePushHubs];
   [_tenants closePushHubs];
 }
 
@@ -453,11 +473,12 @@ static NSError *FCLServerError(NSString *message)
 - (void)configureModules:(NSMutableArray<id<HSModule>> *)modules
 {
   [super configureModules:modules];
-  // The server's own names before the tenants' route, which takes every
+  // The server's own names before the containers' route, which takes every
   // other name under the service root.
   [modules addObjectsFromArray:_databases];
   if (_admin) [modules addObject:_admin];
-  if (_tenantHandler) [modules addObject:_tenantHandler];
+  if (_console) [modules addObject:_console];
+  if (_containerHandler) [modules addObject:_containerHandler];
 }
 
 @end

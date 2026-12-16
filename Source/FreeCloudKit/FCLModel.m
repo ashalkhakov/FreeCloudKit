@@ -227,6 +227,12 @@ static NSArray<NSString *> *FCLRowFacts(void)
   return problems;
 }
 
++ (BOOL)fcl_isMetadataOfNothing:(NSData *)metadata
+{
+  NSString *text = [[NSString alloc] initWithData:metadata encoding:NSUTF8StringEncoding];
+  return [text containsString:@"Edmx"] && ![text containsString:@"<EntityType"];
+}
+
 - (NSArray<NSString *> *)fcl_problemsWithServiceMetadata:(NSData *)metadata error:(NSError **)error
 {
   ODataPropertyMapper *mapper = [[ODataPropertyMapper alloc] init];

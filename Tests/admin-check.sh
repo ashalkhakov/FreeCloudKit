@@ -1,7 +1,9 @@
 #!/bin/sh
 # FreeCloudKitAdmin driven from within (Apps/Admin/FCASelfTest.h) against
 # a server of its own: temporary stores, on a free port on loopback, with
-# no sign-in, which lets the app in from this computer without asking.
+# no sign-in, which lets the app in from this computer without asking. The
+# model is the server's, and the one the app deploys to a container of its
+# own. FCA_SNAPSHOTS: a folder for pictures of the windows.
 #
 #   Tests/admin-check.sh build/fcl-serve build/FreeCloudKitAdmin.app/Contents/MacOS/FreeCloudKitAdmin build/Notes.momd
 #   xvfb-run -a Tests/admin-check.sh Server/obj/fcl-serve Apps/Admin/FreeCloudKitAdmin.app/FreeCloudKitAdmin Tests/obj/Notes.momd   (GNUstep)
@@ -25,7 +27,7 @@ done
 [ $up = yes ] || { echo "admin-check: the server did not answer in 60 s; its log:"; cat "$log"; exit 1; }
 # Into a file, followed as it goes (a run that hangs shows where). Stopped
 # after five minutes.
-"$app" --self-test "http://127.0.0.1:$port/notes/admin/" -NSQuitAlwaysKeepsWindows NO >"$out" 2>&1 &
+"$app" --self-test "http://127.0.0.1:$port/notes/admin/" -FCATestModel "$model" -FCASnapshots "${FCA_SNAPSHOTS:-}" -NSQuitAlwaysKeepsWindows NO >"$out" 2>&1 &
 app_pid=$!
 tail -f "$out" &
 tail_pid=$!

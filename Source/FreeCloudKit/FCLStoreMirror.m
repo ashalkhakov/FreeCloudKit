@@ -32,6 +32,8 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
   // On the queue: the service synced with (nil: none found yet), and
   // whether the objects from before the cloud were named.
   ODataSyncRemote *_remote;
+  // Whether the service found was seen to keep all the model has.
+  BOOL _keepsModel;
   BOOL _named;
   FCLStoreZones *_zones;
   // Objects the engine took out of a store of the shared database, as the
@@ -259,6 +261,7 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
 {
   if (_remote) [_engine removeRemote:_remote];
   _remote = nil;
+  _keepsModel = NO;
 }
 
 // The service found, and the engine told of it.
@@ -283,6 +286,33 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
   [_engine addRemote:remote];
   _remote = remote;
   return YES;
+}
+
+// Whether the container has a schema with all the store's model has in it:
+// what a service has no place for, it would refuse row by row, and a
+// device would be left with them. Asked until it is so, so that the store
+// syncs by itself once the app's model is deployed (docs/server.md).
+- (BOOL)serviceKeepsModel:(NSError **)error
+{
+  if (_keepsModel) return YES;
+  NSData *metadata = [_cloudContainer metadataForDatabaseScope:_options.databaseScope error:error];
+  if (!metadata) return NO;
+  NSString *name = _cloudContainer.containerIdentifier;
+  if ([NSManagedObjectModel fcl_isMetadataOfNothing:metadata]) {
+    if (error) {
+      NSString *why = [NSString stringWithFormat:@"No schema is deployed to the container %@: the store syncs once the app's model is.", name];
+      *error = [NSError fcl_errorWithCode:FCLErrorBadContainer message:why];
+    }
+    return NO;
+  }
+  NSArray<NSString *> *problems = [_coordinator.managedObjectModel fcl_problemsWithServiceMetadata:metadata error:error];
+  _keepsModel = problems && !problems.count;
+  if (problems.count && error) {
+    NSString *why = [NSString stringWithFormat:@"The app keeps more than the container %@ does, and syncs once the app's model is deployed to it: %@.", name,
+                                               [problems componentsJoinedByString:@"; "]];
+    *error = [NSError fcl_errorWithCode:FCLErrorIncompatibleVersion message:why];
+  }
+  return _keepsModel;
 }
 
 // The store is that account's from here on. One that holds another's rows
@@ -472,7 +502,7 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
   }
   ODataSyncRemote *remote = _remote;
   BOOL imported = [self eventOfType:FCLPersistentCloudKitContainerEventTypeImport error:error doing:^BOOL(NSError **failure) {
-    return [engine downloadFromRemote:remote error:failure];
+    return [self serviceKeepsModel:failure] && [engine downloadFromRemote:remote error:failure];
   }];
   if (!imported) return NO;
   [self learnUser];

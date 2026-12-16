@@ -148,11 +148,13 @@ typedef NS_OPTIONS(NSUInteger, FCLPersistentCloudKitContainerSchemaInitializatio
 @property (nonatomic, copy) NSArray<NSPersistentStoreDescription *> *persistentStoreDescriptions;
 #endif
 
-// With CloudKit the schema is made at Apple from the model. Here the
-// service has the model itself, and this checks that the two agree: the
-// service's $metadata read, and every mirrored entity's set, key and
-// properties found in it. DryRun: the model checked alone, no service
-// asked. PrintSchema: the mirrored entities logged, as records.
+// The schema of the app's model deployed to the container of each mirrored
+// store (FCLSchema.h), as whoever is signed in: they have to manage it. For
+// a development build; a released app never changes a schema. A service
+// that was started with a model of its own has no schema to change: there
+// this checks that the two agree (every mirrored entity's set, key and
+// properties found in its $metadata). DryRun: the model checked alone, no
+// service asked. PrintSchema: the mirrored entities logged, as records.
 - (BOOL)initializeCloudKitSchemaWithOptions:(FCLPersistentCloudKitContainerSchemaInitializationOptions)options error:(NSError **)error;
 // An object as the cloud has it; nil for one not mirrored, or not saved yet.
 - (nullable FCLRecord *)recordForManagedObjectID:(NSManagedObjectID *)managedObjectID;

@@ -11,6 +11,8 @@ NSNotificationName const FCLAccountChangedNotification = @"CKAccountChanged";
 NSString * const FCLAccountOfNoOne = @"";
 
 static NSString * const FCLDefaultsServiceRoots = @"FCLServiceRoots";
+// A server of any number of containers, in the defaults and the Info.plist.
+static NSString * const FCLServerSetting = @"FCLServer";
 static NSString * const FCLInfoContainers = @"FCLContainers";
 static NSString * const FCLInfoDefaultContainer = @"FCLDefaultContainer";
 
@@ -214,7 +216,17 @@ static NSURL *FCLServiceRootOf(id said)
     if (_serviceRoot) return _serviceRoot;
   }
   NSDictionary *byUser = [[NSUserDefaults standardUserDefaults] dictionaryForKey:FCLDefaultsServiceRoots];
-  return FCLServiceRootOf(byUser[_containerIdentifier]) ?: FCLServiceRootOf([self infoSettings][@"ServiceRoot"]);
+  return FCLServiceRootOf(byUser[_containerIdentifier])
+      ?: [self serviceRootOnServer:[[NSUserDefaults standardUserDefaults] objectForKey:FCLServerSetting]]
+      ?: FCLServiceRootOf([self infoSettings][@"ServiceRoot"])
+      ?: [self serviceRootOnServer:[[NSBundle mainBundle] objectForInfoDictionaryKey:FCLServerSetting]];
+}
+
+// Where a server of many containers has this one.
+- (NSURL *)serviceRootOnServer:(id)said
+{
+  NSURL *server = FCLServiceRootOf(said);
+  return server && _containerIdentifier.length ? FCLServiceRootOf([server.absoluteString stringByAppendingString:_containerIdentifier]) : nil;
 }
 
 - (void)setServiceRoot:(NSURL *)serviceRoot

@@ -52,20 +52,28 @@ extern NSString * const FCLStorageMySQL;        // @"mysql" (MySQL and MariaDB)
 // What is wrong with it, in words for the administrator; nil: nothing.
 - (nullable NSString *)problem;
 
-// The store of the database of that scope kept here, of the app's
-// compiled model. nil: files, and no folder to keep them in.
-- (nullable FCLServerStore *)storeOfScope:(FCLDatabaseScope)scope modelURL:(NSURL *)modelURL;
+// The store of the database of that scope kept here, of an app's model.
+// nil: files, and no folder to keep them in.
+- (nullable FCLServerStore *)storeOfScope:(FCLDatabaseScope)scope versions:(FCLModelVersions *)versions;
 
-// A store of another model kept here beside the databases, opened: the
-// file <name>.sqlite, the server's user's alone to read, or the schema
-// <schema>_<name>; made when there is none, and brought to the model.
-// nil, with the error, when it does not open.
-- (nullable NSPersistentStoreCoordinator *)openStoreNamed:(NSString *)name model:(NSManagedObjectModel *)model error:(NSError **)error;
+// Stores of another model kept here beside the databases, opened in one
+// coordinator: one for each configuration the model names, the file
+// <name>.sqlite, the server's user's alone to read, or the schema
+// <schema>_<name>; made when there is none, and brought to the model. nil,
+// with the error, when one does not open.
+- (nullable NSPersistentStoreCoordinator *)openStoresOfConfigurations:(NSArray<NSString *> *)names ofModel:(NSManagedObjectModel *)model
+                                                                error:(NSError **)error;
 
 // A tenant's storage as its stores are made: itself, or for one kept in
 // files with no folder of its own, the folder tenants/<name>/ in the
 // server's (nil: the server has none).
 - (nullable FCLStorage *)storageOfTenantNamed:(NSString *)name inFolder:(nullable NSURL *)folder;
+
+// Where a container's databases are kept in it: the folder
+// containers/<identifier>/, or the schemas <schema>_<identifier>_private and
+// _public (the identifier in small letters, its dots _; shortened, and told
+// from others by a number, when a schema's name cannot have all of it).
+- (nullable FCLStorage *)storageOfContainerNamed:(NSString *)identifier;
 
 // The same with that password in its connection URL.
 - (FCLStorage *)storageWithPassword:(nullable NSString *)password;

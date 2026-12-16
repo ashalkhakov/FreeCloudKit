@@ -38,7 +38,10 @@ FreeCloudKitTests_OBJC_FILES = \
 	FCLZoneTests.m \
 	FCLNotificationTests.m \
 	FCLSyncEngineTests.m \
-	FCLTenantTests.m
+	FCLTenantTests.m \
+	FCLSchemaTests.m \
+	FCLManyContainersTests.m \
+	FCLConsoleTests.m
 
 # The headers as an app finds them installed: <FreeCloudKit/...>.
 # (and <CoreLocation/CoreLocation.h>, which is FreeCloudKit's here).
@@ -59,9 +62,10 @@ XCTEST ?= xctest
 MOMC ?= momc
 
 # The server tests' models, compiled as an app's are (both versions of
-# each), and the tool they start. Places is found beside Notes.
+# each), and the tools they start. Places is found beside Notes.
 FCL_TEST_MODEL = $(CURDIR)/obj/Notes.momd
 FCL_SERVE = $(CURDIR)/../Server/obj/fcl-serve$(EXEEXT)
+FCL_TOOL = $(CURDIR)/../Tools/obj/fcltool$(EXEEXT)
 
 .PHONY: run-tests test-model
 test-model:
@@ -72,7 +76,7 @@ test-model:
 run-tests: all $(BUNDLE_NAME).bundle test-model
 	LD_LIBRARY_PATH="$(CURDIR)/../obj$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" \
 	PATH="$(CURDIR)/../obj:$$PATH" \
-	FREECLOUDKIT_SERVE="$(FCL_SERVE)" FREECLOUDKIT_TEST_MODEL="$(FCL_TEST_MODEL)" \
+	FREECLOUDKIT_SERVE="$(FCL_SERVE)" FREECLOUDKIT_TOOL="$(FCL_TOOL)" FREECLOUDKIT_TEST_MODEL="$(FCL_TEST_MODEL)" \
 	$(XCTEST) "$(BUNDLE_NAME).bundle"
 
 -include GNUmakefile.preamble

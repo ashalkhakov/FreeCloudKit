@@ -648,27 +648,63 @@ static NSError *FCLLoadError(NSString *message)
       NSLog(@"FreeCloudKit: %@ (%@)", [entity fcl_recordType], [[entity fcl_recordFields] componentsJoinedByString:@", "]);
     }
   }
-  // The model says what it lacks; the cloud's container gives the service's side.
-  NSArray<NSString *> *problems = [_model fcl_problemsForCloudKit];
-  if (!problems.count && !(options & FCLPersistentCloudKitContainerSchemaInitializationOptionsDryRun)) {
-    // Each database a store is mirrored in: one server has one model for
-    // them all, another container's has its own.
-    NSMutableOrderedSet<NSString *> *all = [NSMutableOrderedSet orderedSet];
-    for (NSPersistentStoreDescription *description in [self mirroredDescriptions]) {
-      FCLPersistentCloudKitContainerOptions *cloud = description.fclCloudKitContainerOptions;
-      NSData *metadata = [[FCLContainer containerWithIdentifier:cloud.containerIdentifier] metadataForDatabaseScope:cloud.databaseScope error:error];
-      NSArray<NSString *> *some = metadata ? [_model fcl_problemsWithServiceMetadata:metadata error:error] : nil;
-      if (!some) return NO;
-      [all addObjectsFromArray:some];
+  // The model says what it lacks; its schema, what a container cannot keep.
+  BOOL tries = (options & FCLPersistentCloudKitContainerSchemaInitializationOptionsDryRun) != 0;
+  NSMutableOrderedSet<NSString *> *problems = [NSMutableOrderedSet orderedSetWithArray:[_model fcl_problemsForCloudKit]];
+  NSDictionary<NSString *, FCLSchema *> *schemas = [self schemasByContainer];
+  for (FCLSchema *schema in schemas.allValues) [problems addObjectsFromArray:schema.problems];
+  for (NSString *identifier in problems.count || tries ? @[] : schemas.allKeys) {
+    FCLContainer *cloud = [FCLContainer containerWithIdentifier:identifier];
+    NSError *failure = nil;
+    if ([cloud deploySchema:schemas[identifier] tries:NO error:&failure]) continue;
+    // A service with a model of its own: it has to be the app's already.
+    NSArray<NSString *> *some = failure.code == FCLErrorBadContainer ? [self problemsWithContainer:cloud error:&failure] : nil;
+    if (!some) {
+      if (error) *error = failure;
+      return NO;
     }
-    problems = all.array;
+    [problems addObjectsFromArray:some];
   }
   if (!problems.count) return YES;
   if (error) {
-    NSString *message = [@"The model and the service do not agree: " stringByAppendingString:[problems componentsJoinedByString:@"; "]];
+    NSString *message = [@"The model is not one the container can keep: " stringByAppendingString:[problems.array componentsJoinedByString:@"; "]];
     *error = [NSError fcl_errorWithCode:FCLErrorIncompatibleVersion message:message];
   }
   return NO;
+}
+
+// The schema each container of a mirrored store is to have: of the app's
+// model as the app has it, the parts its stores are of.
+- (NSDictionary<NSString *, FCLSchema *> *)schemasByContainer
+{
+  NSMutableDictionary<NSString *, NSMutableSet<NSString *> *> *configurations = [NSMutableDictionary dictionary];
+  for (NSPersistentStoreDescription *description in [self mirroredDescriptions]) {
+    NSString *identifier = description.fclCloudKitContainerOptions.containerIdentifier;
+    if (!configurations[identifier]) configurations[identifier] = [NSMutableSet set];
+    [configurations[identifier] addObject:[description fcl_configuration] ?: @""];
+  }
+  NSMutableDictionary<NSString *, FCLSchema *> *schemas = [NSMutableDictionary dictionary];
+  for (NSString *identifier in configurations) {
+    NSSet<NSString *> *names = configurations[identifier];
+    schemas[identifier] = [FCLSchema schemaOfModel:_appModel configurations:[names containsObject:@""] ? nil : names.allObjects];
+  }
+  return schemas;
+}
+
+// Where the model and what a container serves do not agree, in each of the
+// databases a store is mirrored in.
+- (NSArray<NSString *> *)problemsWithContainer:(FCLContainer *)cloud error:(NSError **)error
+{
+  NSMutableOrderedSet<NSString *> *problems = [NSMutableOrderedSet orderedSet];
+  for (NSPersistentStoreDescription *description in [self mirroredDescriptions]) {
+    FCLPersistentCloudKitContainerOptions *options = description.fclCloudKitContainerOptions;
+    if (![options.containerIdentifier isEqualToString:cloud.containerIdentifier]) continue;
+    NSData *metadata = [cloud metadataForDatabaseScope:options.databaseScope error:error];
+    NSArray<NSString *> *some = metadata ? [_model fcl_problemsWithServiceMetadata:metadata error:error] : nil;
+    if (!some) return nil;
+    [problems addObjectsFromArray:some];
+  }
+  return problems.array;
 }
 
 @end

@@ -13,32 +13,19 @@ static NSError *FCLTenantRegistryError(NSInteger status, NSString *message)
 }
 
 @implementation FCLTenantRegistry {
+  FCLContainerRegistry *_containers;
   NSManagedObjectContext *_context;
   NSMutableDictionary<NSString *, FCLServerTenant *> *_served;
   // The tenants being moved: served to no one meanwhile.
   NSMutableSet<NSString *> *_moving;
 }
 
-+ (instancetype)registryInStorage:(FCLStorage *)storage error:(NSError **)error
-{
-  NSError *failure = nil;
-  // The passwords of the tenants' databases are in it.
-  NSPersistentStoreCoordinator *coordinator = [storage openStoreNamed:@"tenants" model:[NSManagedObjectModel fcl_tenantRegistryModel] error:&failure];
-  if (!coordinator) {
-    if (error) {
-      NSString *message = [NSString stringWithFormat:@"the tenant registry does not open: %@", failure.localizedDescription];
-      *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOpenError userInfo:@{ NSLocalizedDescriptionKey: message }];
-    }
-    return nil;
-  }
-  return [[self alloc] initWithCoordinator:coordinator];
-}
-
-- (instancetype)initWithCoordinator:(NSPersistentStoreCoordinator *)coordinator
+- (instancetype)initWithCoordinator:(NSPersistentStoreCoordinator *)coordinator containers:(FCLContainerRegistry *)containers
 {
   self = [super init];
   if (!self) return nil;
   _coordinator = coordinator;
+  _containers = containers;
   _context = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSPrivateQueueConcurrencyType];
   _context.persistentStoreCoordinator = coordinator;
   _served = [NSMutableDictionary dictionary];
@@ -58,9 +45,40 @@ static NSError *FCLTenantRegistryError(NSInteger status, NSString *message)
 {
   NSManagedObjectContext *saved = notification.object;
   if (saved.persistentStoreCoordinator != _coordinator) return;
+  // (A container's row is its registry's to hear of.)
+  BOOL any = NO;
+  for (NSString *key in @[ NSInsertedObjectsKey, NSUpdatedObjectsKey, NSDeletedObjectsKey ]) {
+    for (NSManagedObject *object in notification.userInfo[key]) any = any || [object isKindOfClass:[FCLTenant class]];
+  }
+  if (!any) return;
   // Those who served are asked no more, and their databases are opened
   // anew: a device that waits there would hear nothing.
-  for (FCLServerTenant *tenant in [self takeServed]) [tenant closePushHub];
+  for (FCLServerTenant *tenant in [self takeServed]) [tenant closePushHubs];
+}
+
+- (NSArray<FCLServerTenant *> *)served
+{
+  @synchronized(self) {
+    return _served.allValues;
+  }
+}
+
+- (NSArray<FCLServerContainer *> *)containersNamed:(NSString *)identifier
+{
+  NSMutableArray<FCLServerContainer *> *named = [NSMutableArray array];
+  for (FCLServerTenant *tenant in [self served]) {
+    for (FCLServerContainer *each in tenant.containers) {
+      if ([each.identifier isEqualToString:identifier]) [named addObject:each];
+    }
+  }
+  return named;
+}
+
+- (NSArray<FCLServerContainer *> *)takeContainersPassing:(BOOL (^)(FCLServerContainer *))test
+{
+  NSMutableArray<FCLServerContainer *> *taken = [NSMutableArray array];
+  for (FCLServerTenant *tenant in [self served]) [taken addObjectsFromArray:[tenant takeContainersPassing:test]];
+  return taken;
 }
 
 - (NSArray<FCLServerTenant *> *)takeServed
@@ -74,7 +92,7 @@ static NSError *FCLTenantRegistryError(NSInteger status, NSString *message)
 
 - (void)closePushHubs
 {
-  for (FCLServerTenant *tenant in [self takeServed]) [tenant closePushHub];
+  for (FCLServerTenant *tenant in [self takeServed]) [tenant closePushHubs];
 }
 
 - (FCLServerTenant *)tenantNamed:(NSString *)name
@@ -84,19 +102,33 @@ static NSError *FCLTenantRegistryError(NSInteger status, NSString *message)
   @synchronized(self) {
     FCLServerTenant *served = _served[name];
     if (served) return served;
-    __block FCLServerTenant *read = nil;
-    id<FCLTenantDatabaseMaking> maker = _maker;
-    [_context performBlockAndWait:^{
-      [self->_context reset];
-      NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Tenant"];
-      request.predicate = [NSPredicate predicateWithFormat:@"name == %@", name];
-      request.fetchLimit = 1;
-      FCLTenant *row = [self->_context executeFetchRequest:request error:NULL].firstObject;
-      if (!row) return;
-      BOOL served = row.enabled.boolValue && ![self->_moving containsObject:name];
-      read = [[FCLServerTenant alloc] initWithName:row.name group:row.group enabled:served storage:row.storage maker:maker];
-    }];
-    if (read) _served[name] = read;
+  }
+  // Read with nothing locked: a save on the same queue tells this registry
+  // of itself, which waits for the lock.
+  __block FCLServerTenant *read = nil;
+  [_context performBlockAndWait:^{
+    [self->_context reset];
+    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Tenant"];
+    request.predicate = [NSPredicate predicateWithFormat:@"name == %@", name];
+    request.fetchLimit = 1;
+    FCLTenant *row = [self->_context executeFetchRequest:request error:NULL].firstObject;
+    if (!row) return;
+    BOOL moving;
+    @synchronized(self) {
+      moving = [self->_moving containsObject:name];
+    }
+    read = [[FCLServerTenant alloc] initWithName:row.name group:row.group enabled:row.enabled.boolValue && !moving storage:row.storage
+                                      containers:self->_containers];
+  }];
+  if (!read) return nil;
+  @synchronized(self) {
+    // (Another request may have read it meanwhile; and one read before a
+    // move began is not served during it.)
+    if (_served[name]) return _served[name];
+    if ([_moving containsObject:name] && read.isEnabled) {
+      read = [[FCLServerTenant alloc] initWithName:read.name group:read.group enabled:NO storage:read.storage containers:_containers];
+    }
+    _served[name] = read;
     return read;
   }
 }
@@ -148,14 +180,31 @@ static NSError *FCLTenantRegistryError(NSInteger status, NSString *message)
   return saved;
 }
 
+// Both databases of each container copied from one storage to another.
+- (BOOL)copyTenantNamed:(NSString *)name from:(FCLStorage *)now to:(FCLStorage *)storage rows:(NSUInteger *)rows error:(NSError **)error
+{
+  NSArray<FCLServerContainer *> *from = [_containers containersOfTenantNamed:name storage:now];
+  for (FCLServerContainer *container in from) {
+    FCLServerContainer *there = [_containers containerNamed:container.identifier ofTenantNamed:name storage:storage];
+    for (NSNumber *each in @[ @(FCLDatabaseScopePrivate), @(FCLDatabaseScopePublic) ]) {
+      FCLServerStore *source = [container storeOfScope:each.integerValue error:error];
+      FCLServerStore *destination = source ? [there storeOfScope:each.integerValue error:error] : nil;
+      FCLTenantMove *move = destination ? [[FCLTenantMove alloc] initWithSource:source destination:destination] : nil;
+      BOOL copied = [move run:error];
+      *rows += move.countOfRows;
+      if (!copied) return NO;
+    }
+  }
+  return YES;
+}
+
 - (BOOL)moveTenantNamed:(NSString *)name toStorage:(FCLStorage *)storage rows:(NSUInteger *)rows error:(NSError **)error
 {
-  id<FCLTenantDatabaseMaking> maker = _maker;
   FCLStorage *now = [self storageOfTenantNamed:name];
   NSString *problem = !now ? [NSString stringWithFormat:@"There is no tenant named %@.", name]
       : [storage problem] ?: ([storage isEqualToStorage:now] ? @"The tenant is in that storage already." : nil);
-  if (problem || !maker) {
-    if (error) *error = FCLTenantRegistryError(now ? 400 : 404, problem ?: @"The server is stopping.");
+  if (problem) {
+    if (error) *error = FCLTenantRegistryError(now ? 400 : 404, problem);
     return NO;
   }
   FCLServerTenant *served = nil;
@@ -174,20 +223,10 @@ static NSError *FCLTenantRegistryError(NSInteger status, NSString *message)
   if (served && ![served closeAndWait:FCLTenantRegistryMoveWait]) {
     failure = FCLTenantRegistryError(503, @"The tenant's requests under way did not end; it was not moved. Try again.");
   } else {
-    moved = YES;
-    for (NSNumber *each in @[ @(FCLDatabaseScopePrivate), @(FCLDatabaseScopePublic) ]) {
-      FCLDatabaseScope scope = each.integerValue;
-      NSError *why = nil;
-      FCLServerStore *from = [maker storeOfTenantNamed:name scope:scope storage:now error:&why];
-      FCLServerStore *to = from ? [maker storeOfTenantNamed:name scope:scope storage:storage error:&why] : nil;
-      FCLTenantMove *move = to ? [[FCLTenantMove alloc] initWithSource:from destination:to] : nil;
-      moved = [move run:&why];
-      count += move.countOfRows;
-      if (moved) continue;
-      // The administrator's to put right: said in full.
-      failure = FCLTenantRegistryError(409, [NSString stringWithFormat:@"The tenant was not moved: %@.", why.localizedDescription]);
-      break;
-    }
+    NSError *why = nil;
+    moved = [self copyTenantNamed:name from:now to:storage rows:&count error:&why];
+    // The administrator's to put right: said in full.
+    if (!moved) failure = FCLTenantRegistryError(409, [NSString stringWithFormat:@"The tenant was not moved: %@.", why.localizedDescription]);
     if (moved) moved = [self setStorage:storage ofTenantNamed:name error:&failure];
   }
   @synchronized(self) {

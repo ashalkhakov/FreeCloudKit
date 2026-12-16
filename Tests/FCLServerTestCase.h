@@ -6,7 +6,7 @@
 //
 // The makefiles say where the tool and the compiled test model
 // (Notes.xcdatamodeld, two versions) are: FREECLOUDKIT_SERVE and
-// FREECLOUDKIT_TEST_MODEL.
+// FREECLOUDKIT_TEST_MODEL; and fcltool: FREECLOUDKIT_TOOL.
 
 #import "FCLTestSupport.h"
 #import <ODataKit/ODataTransport.h>
@@ -62,6 +62,8 @@ NS_ASSUME_NONNULL_BEGIN
 // named by a proxy's header (-TrustedUserHeader).
 - (nullable NSTask *)startServerWithModelURL:(nullable NSURL *)modelURL;
 - (nullable NSTask *)startServerWithModelURL:(nullable NSURL *)modelURL arguments:(NSArray<NSString *> *)arguments;
+// The same started with no model at all: every container is deployed to.
+- (nullable NSTask *)startServerOfManyWithArguments:(NSArray<NSString *> *)arguments;
 - (void)stopServer:(NSTask *)server;
 // fcl-serve started with the model and those settings alone, which it is
 // to refuse: what it said as it stopped. nil (and a failure) when it
@@ -74,6 +76,25 @@ NS_ASSUME_NONNULL_BEGIN
                  groups:(nullable NSString *)groups;
 - (FCLTestAnswer *)get:(NSString *)path asUser:(nullable NSString *)user groups:(nullable NSString *)groups;
 - (FCLTestAnswer *)get:(NSString *)path asUser:(nullable NSString *)user;
+
+// A model's schema deployed as that user, as an app or fcltool sends it, to
+// the container of an identifier; tries: what it would do, asked.
+- (FCLTestAnswer *)deploy:(FCLSchema *)schema to:(NSString *)identifier asUser:(nullable NSString *)user tries:(BOOL)tries;
+- (FCLTestAnswer *)deploy:(FCLSchema *)schema to:(NSString *)identifier asUser:(nullable NSString *)user;
+// A device of a user's, whose app has that container on a server of many:
+// its identifier here is the user's own (a process has one account for
+// each container), its service root the container's there.
+- (FCLPersistentCloudKitContainer *)deviceOfUser:(NSString *)user identifier:(NSString *)identifier model:(NSManagedObjectModel *)model
+                                           scope:(FCLDatabaseScope)scope;
+// The same of a tenant's container, as one of those groups.
+- (FCLPersistentCloudKitContainer *)deviceOfUser:(NSString *)user groups:(nullable NSString *)groups tenant:(nullable NSString *)tenant
+                                      identifier:(NSString *)identifier model:(NSManagedObjectModel *)model scope:(FCLDatabaseScope)scope;
+
+// The database servers there are to test with: each its name, its
+// StoreKind and its connection URL. None on macOS.
+- (NSArray<NSArray<NSString *> *> *)databaseServers;
+// A schema's name of this test's own, to keep a run's apart.
+- (NSString *)schemaNamed:(NSString *)name;
 
 // The network as that user, and the container told who that is.
 - (void)signIn:(NSString *)user to:(FCLContainer *)cloud;

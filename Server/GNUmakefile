@@ -4,7 +4,9 @@
 #
 #   . /usr/share/GNUstep/Makefiles/GNUstep.sh
 #   make -C .. && make      # or just make at the root
-#   make install            # fcl-serve among the tools
+#   make install            # fcl-serve among the tools; and the admin app it
+#                           # serves to a browser, where there is one built
+#                           # (../Apps/AdminWeb/build.sh)
 #
 # macOS: ../Makefile.apple builds build/fcl-serve.
 
@@ -39,11 +41,18 @@ fcl-serve_OBJC_FILES = \
 	FCLWebPushSender.m \
 	FCLAPNsSender.m \
 	FCLStorage.m \
+	FCLModelVersions.m \
+	FCLAdministration.m \
+	FCLRegisters.m \
+	FCLRegisteredContainer.m \
+	FCLServerContainer.m \
+	FCLContainerRegistry.m \
 	FCLTenant.m \
 	FCLServerTenant.m \
 	FCLTenantRegistry.m \
 	FCLTenantMove.m \
-	FCLTenantHandler.m \
+	FCLContainerHandler.m \
+	FCLConsole.m \
 	FCLAdminDatabase.m
 
 # The library's headers as an app finds them installed: <FreeCloudKit/...>.
@@ -63,3 +72,15 @@ endif
 -include GNUmakefile.preamble
 include $(GNUSTEP_MAKEFILES)/tool.make
 -include GNUmakefile.postamble
+
+# Where fcl-serve looks for it (FCLConsole.m).
+FCL_CONSOLE ?= ../build/console
+FCL_CONSOLE_INSTALLED = $(DESTDIR)$(GNUSTEP_LIBRARY)/FreeCloudKit/console
+
+after-install::
+	if [ -f "$(FCL_CONSOLE)/index.html" ]; then \
+	  rm -rf "$(FCL_CONSOLE_INSTALLED)" && $(MKDIRS) "$(FCL_CONSOLE_INSTALLED)" && \
+	  cp -R "$(FCL_CONSOLE)/." "$(FCL_CONSOLE_INSTALLED)/"; fi
+
+after-uninstall::
+	rm -rf "$(FCL_CONSOLE_INSTALLED)"

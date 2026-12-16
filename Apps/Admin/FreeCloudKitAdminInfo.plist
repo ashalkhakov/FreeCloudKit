@@ -4,7 +4,7 @@
        (GSInfoPanel) shows these; the release's build stamps
        ApplicationRelease and FullVersionID. */
     ApplicationName = "FreeCloudKitAdmin";
-    ApplicationDescription = "The tenants of a FreeCloudKit server: who each is, and where its data is kept";
+    ApplicationDescription = "The containers and tenants of a FreeCloudKit server, for whoever manages them";
     ApplicationRelease = "0.0.0";
     FullVersionID = "0.0.0";
     Authors = ( "FreeCloudKit contributors" );

@@ -334,6 +334,9 @@ extern NSString * const FCLAccountOfNoOne;
 // What of them the service whose $metadata that is does not serve as the
 // model has it. Empty: they agree. nil: the $metadata could not be read.
 - (nullable NSArray<NSString *> *)fcl_problemsWithServiceMetadata:(NSData *)metadata error:(NSError **)error;
+// Whether that $metadata is of a service that serves nothing: a container
+// no schema is deployed to.
++ (BOOL)fcl_isMetadataOfNothing:(NSData *)metadata;
 @end
 
 @interface NSEntityDescription (FCLSchema)

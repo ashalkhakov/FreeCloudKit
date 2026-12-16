@@ -147,6 +147,9 @@ FCL_EXPORT NSString * const FCLAssetAnnotation;             // @"FreeCloudKit.As
 @interface NSEntityDescription (FCLModel)
 // The entity it derives from that derives from none.
 - (NSEntityDescription *)fcl_rootEntity;
+// What its userInfo, or the nearest of those it derives from, says of its
+// direction (ODataSync.direction), in small letters; nil: nothing.
+- (nullable NSString *)fcl_direction;
 // Whether its objects are exchanged with the service.
 - (BOOL)fcl_isMirrored;
 // Whether they are the service's to change: what is changed of them here

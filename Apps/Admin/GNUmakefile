@@ -1,6 +1,6 @@
-# FreeCloudKitAdmin on GNUstep: the tenants of an fcl-serve, for whoever
-# runs it (docs/server.md). Over ODataKit's libraries; nothing of
-# FreeCloudKit's own library is in it.
+# FreeCloudKitAdmin on GNUstep: an fcl-serve's containers and tenants, for
+# whoever manages them (docs/server.md). Over the library at the repository
+# root, which is built there first, and ODataKit's.
 #
 #   make            FreeCloudKitAdmin.app
 #   make install    into the Local domain's Applications
@@ -24,9 +24,12 @@ APP_NAME = FreeCloudKitAdmin
 FreeCloudKitAdmin_OBJC_FILES = $(filter-out FCAUpdater-Apple.m,$(wildcard *.m))
 FreeCloudKitAdmin_OBJCFLAGS = -fobjc-arc -fblocks -fobjc-runtime=gnustep-2.0 \
 	-fconstant-string-class=NSConstantString -fobjc-exceptions -Wall -Wno-unused-parameter
-FreeCloudKitAdmin_GUI_LIBS += -lODataSync -lODataService -lHTTPServerKit -lODataIncrementalStore -lOTelKit -lODataKit \
+FreeCloudKitAdmin_INCLUDE_DIRS = -I../../Source/FreeCloudKit/include
+FreeCloudKitAdmin_LIB_DIRS = -L../../obj
+FreeCloudKitAdmin_GUI_LIBS += -lFreeCloudKit -lODataSync -lODataService -lHTTPServerKit -lODataIncrementalStore -lOTelKit -lODataKit \
 	-lCoreData -lGSUpdater -ldispatch
-FreeCloudKitAdmin_RESOURCE_FILES = MainMenu.xib ConnectPanel.xib MainWindow.xib MoveSheet.xib FreeCloudKitAdmin.png
+FreeCloudKitAdmin_RESOURCE_FILES = MainMenu.xib ConnectPanel.xib MainWindow.xib ContainersView.xib TenantsView.xib \
+	DeploySheet.xib MoveSheet.xib FreeCloudKitAdmin.png
 FreeCloudKitAdmin_MAIN_MODEL_FILE = MainMenu.xib
 FreeCloudKitAdmin_APPLICATION_ICON = FreeCloudKitAdmin.png
 

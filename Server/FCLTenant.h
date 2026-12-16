@@ -4,9 +4,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //
 // A tenant is a client organisation with a private and a public database
-// of its own, on storage of its own, served under its own service root
-// (<ServiceRoot><name>/). Its users are those whose sign-in says they
-// belong to its group (the server's TenantClaim, FCLTenantHandler.h).
+// of its own for each container, on storage of its own, served under its
+// own service root (<ServiceRoot><name>/). Its users are those whose sign-in says they
+// belong to its group (the server's TenantClaim, FCLContainerHandler.h).
 //
 // The registry (FCLTenantRegistry.h) is a Core Data store of FCLTenant
 // rows, served to the administrator as an OData service
@@ -52,9 +52,8 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface NSManagedObjectModel (FCLTenantRegistry)
-// The registry's model: the one entity, Tenant, served as Tenants, its key
-// the name.
-+ (NSManagedObjectModel *)fcl_tenantRegistryModel;
+// The registry's entity: Tenant, served as Tenants, its key the name.
++ (NSEntityDescription *)fcl_tenantEntity;
 @end
 
 @interface NSManagedObjectContext (FCLTenantRegistry)

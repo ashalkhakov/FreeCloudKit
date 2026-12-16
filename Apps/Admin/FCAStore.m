@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #import "FCAStore.h"
+#import "FCAAdminModel.h"
+#import "FCAContainer.h"
 #import "FCATenant.h"
 #import <ODataIncrementalStore/ODataIncrementalStore.h>
 
@@ -63,6 +65,11 @@
   return store;
 }
 
+- (NSString *)addressOfContainerNamed:(NSString *)identifier
+{
+  return identifier && _root ? [_root.URLByDeletingLastPathComponent URLByAppendingPathComponent:identifier isDirectory:YES].absoluteString : nil;
+}
+
 - (void)makeContext
 {
   _context = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
@@ -93,7 +100,10 @@
     return NO;
   }
   for (NSManagedObject *each in sent) [_context refreshObject:each mergeChanges:NO];
-  if (sent.count) [FCATenant tenantsInContext:_context error:NULL];
+  if (sent.count) {
+    [FCATenant tenantsInContext:_context error:NULL];
+    [FCAContainer containersInContext:_context error:NULL];
+  }
   return YES;
 }
 
