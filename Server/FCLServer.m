@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #import "FCLServer.h"
+#import "FCLClientStage.h"
 #import "FCLConsole.h"
 #import "FCLContainerHandler.h"
 #import "FCLRegisters.h"
@@ -40,7 +41,7 @@ static NSError *FCLServerError(NSString *message)
                                                                  @"StorePasswordEnvironment", @"PublicWriters", @"PublicPermissions", @"ShareURL", @"StoreGeneration",
                                                                  @"HistoryRetention", @"UnifiedPushServers", @"APNsKey", @"APNsKeyID",
                                                                  @"APNsTeamID", @"APNsTopic", @"APNsServer", @"Console", @"ConsoleFolder",
-                                                                 @"ConsoleClientID" ]];
+                                                                 @"ConsoleClientID", @"ClientID" ]];
 }
 
 - (NSURL *)modelURL
@@ -230,6 +231,11 @@ static NSError *FCLServerError(NSString *message)
 {
   NSURL *folder = self.consoleFolderURL;
   return !folder || [FCLConsole isInFolder:folder] ? nil : [NSString stringWithFormat:@"-ConsoleFolder %@ has no admin app in it (index.html)", folder.path];
+}
+
+- (NSString *)clientID
+{
+  return [self text:@"ClientID"] ?: [self text:@"JWTAudience"];
 }
 
 - (NSString *)consoleClientID
@@ -468,6 +474,13 @@ static NSError *FCLServerError(NSString *message)
   if (self.server) return YES;
   if (!_databases && ![self makeDatabases:error]) return NO;
   return [super prepare:error];
+}
+
+- (void)configurePipeline:(HSPipeline *)pipeline
+{
+  [super configurePipeline:pipeline];
+  NSString *clientID = [self settings].clientID;
+  if (clientID.length) [pipeline addStage:[[FCLClientStage alloc] initWithClientID:clientID]];
 }
 
 - (void)configureModules:(NSMutableArray<id<HSModule>> *)modules

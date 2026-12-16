@@ -7,6 +7,7 @@
 #import "FCLPushListener.h"
 #import "FCLStoreShares.h"
 #import "FCLStoreZones.h"
+#import "FCLTransport.h"
 
 // What ODataSync keeps in a store's metadata: the name this device's
 // replica goes by in every version it wrote, and its count of changes.
@@ -36,6 +37,8 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
   BOOL _keepsModel;
   BOOL _named;
   FCLStoreZones *_zones;
+  // How the sync's requests go: ended when the mirror is stopped.
+  FCLEndingTransport *_transport;
   // Objects the engine took out of a store of the shared database, as the
   // service said: each its entity's name and its key as ODataSync writes
   // it. Under @synchronized (_takenOut).
@@ -43,6 +46,7 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
   // Under @synchronized (self): the sync that is due.
   BOOL _started;
   BOOL _stopped;
+  BOOL _emptying;
   NSTimeInterval _importInterval;
   BOOL _due;
   NSTimeInterval _dueAt;
@@ -99,6 +103,23 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
     _generation++;
   }
   [_cloudContainer.listener removeListener:self];
+}
+
+- (BOOL)stopForRemoval
+{
+  @synchronized (self) {
+    if (_emptying) return NO;
+  }
+  [self stop];
+  FCLEndingTransport *transport;
+  @synchronized (self) {
+    transport = _transport;
+  }
+  [transport end];
+  // A sync under way is at its end now, and leaves the store before it goes.
+  dispatch_sync(_queue, ^{
+  });
+  return YES;
 }
 
 #pragma mark Saves, and the account
@@ -281,8 +302,13 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
   ODataSyncRemote *remote = [ODataSyncRemote remoteWithServiceRoot:root];
   ODataConfiguration *configuration = [cloud configurationForDatabaseScope:scope];
   if (configuration) remote.configuration = configuration;
+  FCLEndingTransport *transport = [[FCLEndingTransport alloc] initWithTransport:cloud.transportOfRequests];
+  @synchronized (self) {
+    _transport = transport;
+    if (_stopped) [transport end];
+  }
   // (A public database has no zones to speak of.)
-  remote.transport = scope == FCLDatabaseScopePublic ? cloud.transportOfRequests : [_zones transportOver:cloud.transportOfRequests];
+  remote.transport = scope == FCLDatabaseScopePublic ? transport : [_zones transportOver:transport];
   [_engine addRemote:remote];
   _remote = remote;
   return YES;
@@ -295,7 +321,7 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
 - (BOOL)serviceKeepsModel:(NSError **)error
 {
   if (_keepsModel) return YES;
-  NSData *metadata = [_cloudContainer metadataForDatabaseScope:_options.databaseScope error:error];
+  NSData *metadata = [_cloudContainer metadataForDatabaseScope:_options.databaseScope transport:_transport error:error];
   if (!metadata) return NO;
   NSString *name = _cloudContainer.containerIdentifier;
   if ([NSManagedObjectModel fcl_isMetadataOfNothing:metadata]) {
@@ -342,9 +368,15 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
 - (BOOL)emptyStore:(NSError **)error
 {
   NSPersistentStore *store = self.store;
+  @synchronized (self) {
+    _emptying = YES;
+  }
   NSPersistentStore *emptied = [_coordinator fcl_storeEmptied:store keepingMetadataWithPrefixes:@[ FCLEngineMetadataPrefix ] error:error];
   // Not emptied: what the coordinator has there now, to try again with.
   self.store = emptied ?: [_coordinator persistentStoreForURL:_storeURL] ?: store;
+  @synchronized (self) {
+    _emptying = NO;
+  }
   _engine.persistentStore = self.store;
   if (emptied) [_shares beginWithIdentifier:emptied.identifier ?: @""];
   return emptied != nil;

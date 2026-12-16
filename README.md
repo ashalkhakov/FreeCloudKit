@@ -167,8 +167,11 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   saves ([Notifications](docs/notifications.md)).
 - **Accounts**: `accountStatusWithCompletionHandler:` and
   `CKAccountChangedNotification`; sign-in with a user name and password or
-  OpenID Connect's device flow; the local store is emptied when a different
-  user signs in, as Apple's is.
+  OpenID Connect's device flow, for which the server tells the app its client
+  ID; the local store is emptied when a different user signs in, as Apple's
+  is.
+- **A switch for syncing**: the same store file can be loaded with the cloud
+  or without it. What changed meanwhile is sent when it is back.
 - **Containers**: many apps on one server, each with databases of its own
   from the model deployed to it: in a browser, from the command line or from
   the app (`initializeCloudKitSchemaWithOptions:error:`). A schema only

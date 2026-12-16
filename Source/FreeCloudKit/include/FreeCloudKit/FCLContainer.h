@@ -120,7 +120,8 @@ FCL_EXPORT NSNotificationName const FCLAccountChangedNotification;   // CKAccoun
 @property (nonatomic, strong, null_resettable) id<ODataSecretStoring> secrets;
 // The identity provider's client that OpenID Connect's device flow signs
 // in with. Set: this; else the app's Info.plist's (FCLContainers,
-// ClientID).
+// ClientID); with neither, the one the service says its apps sign in as
+// (docs/server.md, ClientID), which this does not answer.
 @property (nonatomic, copy, nullable) NSString *clientID;
 @property (nonatomic, weak, nullable) id<FCLAccountDelegate> accountDelegate;
 // What the service asks of who signs in; unknown until it was asked

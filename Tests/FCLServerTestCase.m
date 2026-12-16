@@ -51,6 +51,7 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
 
 @implementation FCLTestAnswer {
   dispatch_semaphore_t _done;
+  NSDictionary *_headers;
 }
 
 - (instancetype)init
@@ -66,7 +67,16 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
   NSURLResponse *response = exchange.URLResponse;
   self.status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
   self.data = exchange.data;
+  _headers = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).allHeaderFields : nil;
   dispatch_semaphore_signal(_done);
+}
+
+- (NSString *)valueForHeader:(NSString *)name
+{
+  for (NSString *each in _headers) {
+    if ([each caseInsensitiveCompare:name] == NSOrderedSame) return _headers[each];
+  }
+  return nil;
 }
 
 - (BOOL)waitFor:(NSTimeInterval)seconds

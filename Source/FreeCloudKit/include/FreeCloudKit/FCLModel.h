@@ -122,6 +122,9 @@ FCL_EXPORT NSString * const FCLSubscriptionEntityName;      // @"FCLSubscription
 FCL_EXPORT NSString * const FCLPushDeviceEntityName;        // @"FCLPushDevice"
 FCL_EXPORT NSString * const FCLShareEntityName;             // @"FCLShare"
 FCL_EXPORT NSString * const FCLDeviceHeader;                // @"FCL-Device"
+// With a service's $metadata: the identity provider's client its apps sign
+// in as, when it says.
+FCL_EXPORT NSString * const FCLClientIDHeader;              // @"FCL-Client-ID"
 // The annotation a service's $metadata has on a Binary property that is a
 // file (CKAsset): what a model made ready for the cloud says of each
 // Binary attribute kept outside its store.

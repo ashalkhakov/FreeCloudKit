@@ -28,6 +28,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface FCLTestAnswer : NSObject
 @property (nonatomic) NSInteger status;
 @property (nonatomic, copy, nullable) NSData *data;
+- (nullable NSString *)valueForHeader:(NSString *)name;
 // The body as JSON; and an error's message.
 @property (nonatomic, readonly, nullable) id JSON;
 @property (nonatomic, readonly, nullable) NSString *message;

@@ -125,13 +125,35 @@ static NSString * const FCLOptionsKey = @"FCLPersistentCloudKitContainerOptions"
 #pragma mark The container
 
 @interface FCLPersistentCloudKitContainer () <FCLStoreMirrorOwner>
+- (BOOL)storeWillBeRemoved:(NSPersistentStore *)store;
+- (void)storeWasRemoved:(NSPersistentStore *)store;
+@end
+
+// The container's coordinator: a store the app takes from it is synced no
+// more, as Apple's is not.
+@interface FCLStoreCoordinator : NSPersistentStoreCoordinator
+@property (nonatomic, weak) FCLPersistentCloudKitContainer *container;
+@end
+
+@implementation FCLStoreCoordinator
+
+- (BOOL)removePersistentStore:(NSPersistentStore *)store error:(NSError **)error
+{
+  FCLPersistentCloudKitContainer *container = self.container;
+  BOOL forGood = [container storeWillBeRemoved:store];
+  if (![super removePersistentStore:store error:error]) return NO;
+  if (forGood) [container storeWasRemoved:store];
+  return YES;
+}
+
 @end
 
 @implementation FCLPersistentCloudKitContainer {
   NSManagedObjectModel *_appModel;
   NSURL *_appModelURL;
   // The stack, made when first asked for (under @synchronized (self)):
-  // the app's own (super's) when no store is mirrored, else this one.
+  // the app's own (super's) when no store is mirrored, or was, else this
+  // one.
   BOOL _made;
   BOOL _mirrors;
   // The configurations the model was made ready for; the default one's
@@ -145,6 +167,9 @@ static NSString * const FCLOptionsKey = @"FCLPersistentCloudKitContainerOptions"
   // same. The mirrors' syncs go one at a time, on a queue they share.
   NSArray<NSPersistentStoreDescription *> *_loaded;
   NSArray<FCLStoreMirror *> *_storeMirrors;
+  // For each store that was mirrored and is not now, by its URL: an engine
+  // that syncs with nothing, and notes what is changed meanwhile.
+  NSMutableDictionary<NSURL *, ODataSyncEngine *> *_recorders;
   dispatch_queue_t _syncQueue;
   NSTimeInterval _importInterval;
   NSTimeInterval _exportDelay;
@@ -176,6 +201,7 @@ static NSString * const FCLOptionsKey = @"FCLPersistentCloudKitContainerOptions"
   _importInterval = 60;
   _exportDelay = 1;
   _storeMirrors = @[];
+  _recorders = [NSMutableDictionary dictionary];
   _syncQueue = dispatch_queue_create("FreeCloudKit.mirror", DISPATCH_QUEUE_SERIAL);
   // As Apple's does for an app entitled to a container: an app that names
   // its container (Info.plist) has its default store mirrored there.
@@ -206,15 +232,28 @@ static NSString * const FCLOptionsKey = @"FCLPersistentCloudKitContainerOptions"
   return mirrored;
 }
 
+// Whether a description with no cloud options is of a store that had
+// them: its file has the model of a mirrored one, and goes on with it
+// (the app opens it with no cloud, and with it again, as it likes). What
+// is changed meanwhile is sent once it is mirrored again.
+- (BOOL)wasMirrored:(NSPersistentStoreDescription *)description
+{
+  return !description.fclCloudKitContainerOptions && [description.type isEqualToString:NSSQLiteStoreType] && !description.isReadOnly
+      && [FCLStoreMigration isMirroredStoreAtURL:description.URL];
+}
+
 // The model made ready for the stores the descriptions say are mirrored,
-// and a coordinator and view context of it; with none mirrored, the app's
-// own stack as NSPersistentContainer made it.
+// and those that were, and a coordinator and view context of it; with
+// none, the app's own stack as NSPersistentContainer made it.
 - (void)makeStack
 {
   @synchronized (self) {
     if (_made) return;
     _made = YES;
-    NSArray<NSPersistentStoreDescription *> *mirrored = [self mirroredDescriptions];
+    NSMutableArray<NSPersistentStoreDescription *> *mirrored = [[self mirroredDescriptions] mutableCopy];
+    for (NSPersistentStoreDescription *description in self.persistentStoreDescriptions) {
+      if ([self wasMirrored:description]) [mirrored addObject:description];
+    }
     if (!mirrored.count || !_appModel) return;
     _mirrors = YES;
     NSMutableSet<NSString *> *configurations = [NSMutableSet set];
@@ -227,7 +266,9 @@ static NSString * const FCLOptionsKey = @"FCLPersistentCloudKitContainerOptions"
       [_model fcl_keepRowFactsInConfiguration:configuration];
     }
     for (NSString *name in configurations) [ODataSyncEngine addBookkeepingToModel:_model configuration:name.length ? name : nil];
-    _coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:_model];
+    FCLStoreCoordinator *coordinator = [[FCLStoreCoordinator alloc] initWithManagedObjectModel:_model];
+    coordinator.container = self;
+    _coordinator = coordinator;
     // Before any engine's own observer of saves: an object has its store
     // and its record name when the engine stamps it.
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(contextWillSave:) name:NSManagedObjectContextWillSaveNotification object:nil];
@@ -347,12 +388,13 @@ static NSError *FCLLoadError(NSString *message)
       if (error) *error = FCLLoadError(@"A mirrored store is a SQLite store in a file: what is sent is read from its persistent history.");
       return NO;
     }
-    options[NSPersistentHistoryTrackingKey] = @YES;
   }
+  BOOL recorded = !mirrored && _mirrors && [self wasMirrored:description];
+  if (mirrored || recorded) options[NSPersistentHistoryTrackingKey] = @YES;
   if (url.isFileURL) {
     [[NSFileManager defaultManager] createDirectoryAtURL:[url URLByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:NULL];
   }
-  if (mirrored) {
+  if (mirrored || recorded) {
     FCLStoreMigration *migration = [[FCLStoreMigration alloc] initWithStoreURL:url model:_model configuration:configuration];
     migration.modelURLs = [self knownModelURLs];
     if (![migration migrate:error]) return NO;
@@ -360,6 +402,13 @@ static NSError *FCLLoadError(NSString *message)
   NSPersistentStore *store = [self.persistentStoreCoordinator addPersistentStoreWithType:description.type configuration:configuration URL:url
                                                                                   options:options error:error];
   if (!store) return NO;
+  if (recorded) {
+    ODataSyncEngine *engine = [[ODataSyncEngine alloc] initWithCoordinator:_coordinator];
+    engine.persistentStore = store;
+    @synchronized (self) {
+      _recorders[url] = engine;
+    }
+  }
   if (mirrored) {
     FCLStoreMirror *mirror = [[FCLStoreMirror alloc] initWithOwner:self coordinator:_coordinator store:store options:cloud queue:_syncQueue];
     @synchronized (self) {
@@ -376,6 +425,25 @@ static NSError *FCLLoadError(NSString *message)
     [mirror start];
   }
   return YES;
+}
+
+// The app's to remove, not the container's own, which empties it.
+- (BOOL)storeWillBeRemoved:(NSPersistentStore *)store
+{
+  FCLStoreMirror *mirror = [self mirrorOfStore:store];
+  return !mirror || [mirror stopForRemoval];
+}
+
+- (void)storeWasRemoved:(NSPersistentStore *)store
+{
+  @synchronized (self) {
+    NSMutableArray<FCLStoreMirror *> *mirrors = [NSMutableArray array];
+    for (FCLStoreMirror *mirror in _storeMirrors) {
+      if (mirror.store != store) [mirrors addObject:mirror];
+    }
+    _storeMirrors = [mirrors copy];
+    if (store.URL) [_recorders removeObjectForKey:store.URL];
+  }
 }
 
 #pragma mark What is saved
@@ -639,7 +707,7 @@ static NSError *FCLLoadError(NSString *message)
 - (BOOL)initializeCloudKitSchemaWithOptions:(FCLPersistentCloudKitContainerSchemaInitializationOptions)options error:(NSError **)error
 {
   [self makeStack];
-  if (!_mirrors) {
+  if (!_mirrors || ![self mirroredDescriptions].count) {
     if (error) *error = [NSError fcl_errorWithCode:FCLErrorBadContainer message:@"No store of the container is mirrored."];
     return NO;
   }

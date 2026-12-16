@@ -113,6 +113,11 @@ The server's `$metadata` says which kind of sign-in it wants: none, a user
 name and password, or OpenID Connect's device flow. `cloud.signInKind`
 reports it.
 
+For the device flow the app needs the identity provider's client ID. The
+server says which one its apps use ([`ClientID`](server.md)), so an app that
+works with any server needs nothing but the server's address. An app can set
+its own: `cloud.clientID`, or `ClientID` in its Info.plist.
+
 `accountStatusWithCompletionHandler:` and `CKAccountChangedNotification`
 work as Apple's do.
 
@@ -263,6 +268,18 @@ The last hundred of each type are kept for each store, in a file next to it
 When two devices change the same object, the later change wins, as with
 CloudKit. `container.syncEngine` is the underlying ODataSync engine and
 accepts other conflict resolvers.
+
+## Turn syncing on and off
+
+An app can give its user a switch. To change it, remove the store from the
+container's coordinator, make a new container, and load the same file with
+`cloudKitContainerOptions` set, or with `nil`:
+
+- With `nil` the store stays on the device, with everything in it.
+- What the user changes meanwhile is sent when the store is loaded with the
+  options again.
+- Removing the store ends its sync at once, also while a request is under
+  way.
 
 ## When the account changes
 

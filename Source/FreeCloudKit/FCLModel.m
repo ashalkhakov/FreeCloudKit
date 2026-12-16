@@ -32,6 +32,7 @@ NSString * const FCLSubscriptionEntityName = @"FCLSubscription";
 NSString * const FCLPushDeviceEntityName = @"FCLPushDevice";
 NSString * const FCLShareEntityName = @"FCLShare";
 NSString * const FCLDeviceHeader = @"FCL-Device";
+NSString * const FCLClientIDHeader = @"FCL-Client-ID";
 NSString * const FCLAssetAnnotation = @"FreeCloudKit.Asset";
 
 // An optional String attribute of that name, to add to an entity.
@@ -231,6 +232,18 @@ static NSArray<NSString *> *FCLRowFacts(void)
 {
   NSString *text = [[NSString alloc] initWithData:metadata encoding:NSUTF8StringEncoding];
   return [text containsString:@"Edmx"] && ![text containsString:@"<EntityType"];
+}
+
++ (NSData *)fcl_readableMetadata:(NSData *)metadata
+{
+  if (!metadata || ![self fcl_isMetadataOfNothing:metadata]) return metadata;
+  NSMutableString *text = [[NSMutableString alloc] initWithData:metadata encoding:NSUTF8StringEncoding];
+  NSRange schema = [text rangeOfString:@"<Schema"];
+  if (schema.location == NSNotFound) return metadata;
+  NSRange end = [text rangeOfString:@">" options:0 range:NSMakeRange(NSMaxRange(schema), text.length - NSMaxRange(schema))];
+  if (end.location == NSNotFound || [text characterAtIndex:end.location - 1] == '/') return metadata;
+  [text insertString:@"<EntityType Name=\"Nothing\"/>" atIndex:NSMaxRange(end)];
+  return [text dataUsingEncoding:NSUTF8StringEncoding];
 }
 
 - (NSArray<NSString *> *)fcl_problemsWithServiceMetadata:(NSData *)metadata error:(NSError **)error

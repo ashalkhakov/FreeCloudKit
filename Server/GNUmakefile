@@ -53,6 +53,7 @@ fcl-serve_OBJC_FILES = \
 	FCLTenantMove.m \
 	FCLContainerHandler.m \
 	FCLConsole.m \
+	FCLClientStage.m \
 	FCLAdminDatabase.m
 
 # The library's headers as an app finds them installed: <FreeCloudKit/...>.

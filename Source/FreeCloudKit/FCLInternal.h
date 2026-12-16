@@ -201,6 +201,8 @@ extern NSString * const FCLAccountOfNoOne;
 // What a database's service says it serves (its $metadata), asked the way
 // the container reaches it, as whoever is signed in. On the calling thread.
 - (nullable NSData *)metadataForDatabaseScope:(FCLDatabaseScope)scope error:(NSError **)error;
+// The same, by a transport over the container's.
+- (nullable NSData *)metadataForDatabaseScope:(FCLDatabaseScope)scope transport:(nullable id<ODataTransport>)transport error:(NSError **)error;
 // How requests to its databases go: its transport (or the network), each
 // said to be from this device.
 @property (nonatomic, readonly) id<ODataTransport> transportOfRequests;
@@ -337,6 +339,10 @@ extern NSString * const FCLAccountOfNoOne;
 // Whether that $metadata is of a service that serves nothing: a container
 // no schema is deployed to.
 + (BOOL)fcl_isMetadataOfNothing:(NSData *)metadata;
+// That $metadata as ODataKit reads it: with no entity type in it, it reads
+// none of it, and how to sign in is in it all the same. So one of nothing
+// is given one. Any other: as it is.
++ (nullable NSData *)fcl_readableMetadata:(nullable NSData *)metadata;
 @end
 
 @interface NSEntityDescription (FCLSchema)

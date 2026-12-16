@@ -48,6 +48,8 @@
 //   IntrospectionEndpoint, IntrospectionClientID,
 //   IntrospectionSecretEnvironment   or any access token, asked about
 //   RequiredScopes  scopes every token needs
+//   ClientID     the identity provider's client the apps sign in as, which
+//                each app is told (default: JWTAudience)
 //   AllowAnonymous  YES: a request that names no one is answered too; in
 //                the private database it has the rows that are no one's
 //   AllowAnonymousMetadata  NO: $metadata too is refused to one not signed

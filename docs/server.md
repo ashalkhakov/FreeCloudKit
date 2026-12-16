@@ -41,6 +41,7 @@ From the property list `-Config` names, the environment (`FCL_PORT`,
 | `JWTIssuer`, `JWTAudience`, `JWTKeysURL` | or from the access token a device sends, a JWT of this issuer |
 | `IntrospectionEndpoint`, `IntrospectionClientID`, `IntrospectionSecretEnvironment` | or any access token, asked about at the provider |
 | `RequiredScopes` | scopes every token needs |
+| `ClientID` | the client the apps sign in as at the identity provider. The server tells each app, so nobody has to type it in. Default: what `JWTAudience` names |
 | `AllowAnonymous` | `YES`: a request that names no one is answered too, once a sign-in is set |
 | `AllowAnonymousMetadata` | `NO`: `$metadata` too is refused to one not signed in. Default `YES`: a device reads there how to sign in |
 | `MaxPageSize`, `MaxPageBytes` | what one response holds, the rest a next link away |
@@ -123,8 +124,12 @@ Keycloak's steps. CI runs the image against a Keycloak set up this way
 1. **A client for the apps.** In your realm, Clients → Create client: an ID
    (here `notes`; one client can serve all of your apps), *Client authentication* off, and *OAuth 2.0 Device
    Authorization Grant* on. It needs no redirect URI: a user signs in by a
-   code entered in any browser. The app is told the ID as its container's
-   `ClientID` ([container.md](container.md#tell-the-app-where-the-server-is)).
+   code entered in any browser. The server tells the apps this ID: it is
+   what `JWTAudience` names in the next step, or the `ClientID` setting if
+   the two differ.
+   Users need Keycloak's `offline_access` role, so that they stay signed in;
+   it is among a realm's default roles, which a user made in the console
+   has and one imported from a file may lack.
 2. **The audience.** Keycloak does not name a client in its own tokens. In
    the client's *Client scopes* → `notes-dedicated` → Add mapper → By
    configuration → **Audience**: *Included Client Audience* `notes`, *Add

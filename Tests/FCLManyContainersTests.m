@@ -281,6 +281,41 @@ static NSManagedObjectModel *FCLTasksModel(void)
   return words;
 }
 
+// Also of a container there is not yet, and to one not signed in: an app
+// asks before it has anything.
+- (void)testTheServerSaysWhichClientItsAppsSignInAs
+{
+  if (![self startServerOfManyWithArguments:@[ @"-TrustedUserHeader", @"X-Forwarded-User", @"-ClientID", @"its-apps" ]]) return;
+  FCLTestAnswer *answer = [self get:@"iCloud.org.example.None/private/$metadata" asUser:nil];
+  XCTAssertEqual(answer.status, (NSInteger)200);
+  XCTAssertEqualObjects([answer valueForHeader:FCLClientIDHeader], @"its-apps");
+  XCTAssertNil([[self get:@"admin/Containers" asUser:nil] valueForHeader:FCLClientIDHeader], @"with how to sign in, and nothing else");
+}
+
+// Nothing is deployed yet, and the server wants a sign-in: an app hears so,
+// and does not take the server for one that asks for no one.
+- (void)testAContainerOfNothingSaysHowToSignIn
+{
+  if (![self startServerOfManyWithArguments:@[ @"-JWTIssuer", @"http://127.0.0.1:9/realm", @"-JWTAudience", @"notes" ]]) return;
+  FCLContainer *cloud = [FCLContainer containerWithIdentifier:[@"iCloud.test.nothing." stringByAppendingString:self.run]];
+  cloud.secrets = [[FCLTestSecrets alloc] init];
+  cloud.serviceRoot = [NSURL URLWithString:@"iCloud.org.example.None/" relativeToURL:[self serviceRoot]].absoluteURL;
+  __block BOOL answered = NO;
+  __block FCLAccountStatus status = FCLAccountStatusAvailable;
+  [cloud accountStatusWithCompletionHandler:^(FCLAccountStatus said, NSError *error) {
+    status = said;
+    answered = YES;
+  }];
+  XCTAssertTrue([self waitFor:10 until:^BOOL {
+    return answered;
+  }]);
+  XCTAssertEqual(status, FCLAccountStatusNoAccount);
+  XCTAssertEqual(cloud.signInKind, ODataSignInOpenID);
+  // (What -JWTAudience names, where no -ClientID says otherwise.)
+  ODataSignIn *signIn = (id)[cloud configurationForDatabaseScope:FCLDatabaseScopePrivate].credentialProvider;
+  XCTAssertEqualObjects(signIn.clientID, @"notes");
+}
+
 - (void)testTheToolDeploysAModel
 {
   // The server takes the whole header as the user's name: the tool's

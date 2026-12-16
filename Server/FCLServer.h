@@ -91,6 +91,10 @@ NS_ASSUME_NONNULL_BEGIN
 //   ServiceRoot  the container's service root, as the apps are told it
 //                (FCLContainer's serviceRoot): the public URL the server
 //                is reached at. Default http://127.0.0.1:<Port>/
+//   ClientID     the identity provider's client the apps sign in as, told to
+//                each with a database's $metadata (FCLClientStage.h): one
+//                for them all. Default: JWTAudience, which is its name
+//                where a token's audience is the client it was made for
 //   AllowAnonymous  YES: a request that names no one is answered too,
 //                once a sign-in is set; in a private database it has
 //                the rows that are no one's. Never of a tenant
@@ -157,6 +161,7 @@ NS_ASSUME_NONNULL_BEGIN
 // what is wrong with it, and the client it signs in as.
 @property (nonatomic, readonly, copy, nullable) NSURL *consoleFolderURL;
 @property (nonatomic, readonly, copy, nullable) NSString *consoleProblem;
+@property (nonatomic, readonly, copy, nullable) NSString *clientID;
 @property (nonatomic, readonly, copy) NSString *consoleClientID;
 // The push services it is set up to send through; none is none. nil, and
 // why, for settings that cannot be.

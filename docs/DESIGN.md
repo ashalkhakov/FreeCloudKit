@@ -280,7 +280,9 @@ In the admin app:
   share; tells each step as an event, begun and ended, with its error in
   CloudKit's terms, and has it kept; empties its store when its owner says,
   and writes whose it then is; after an export, has the process's other
-  stores of that database told.
+  stores of that database told. Stops before its store is taken from the
+  coordinator: the requests under way are ended (`FCLEndingTransport`), so
+  that nobody waits for a server.
 - **Collaborates with:** `ODataSyncEngine` (its own, of its store alone),
   `FCLContainer`, the store and its coordinator (`FCLStoreAccount`),
   `FCLStoreEvents`, `FCLStoreShares`, `FCLStoreZones`, its owner, the
@@ -969,6 +971,11 @@ send after the other.
 - **Decides:** which files are the app's (none hidden, none outside the
   folder, by a link either).
 - **Does:** serves them, and sends a browser there from the service root.
+
+### Apps' client (`FCLClientStage`, HTTPServerKit's stage)
+- **Knows:** the identity provider's client the apps sign in as.
+- **Does:** says it with every `$metadata` (`FCL-Client-ID`), where an app
+  learns how to sign in.
 
 ### Tenant move (`FCLTenantMove`)
 - **Does:** opens both stores, refuses a destination that holds rows,
