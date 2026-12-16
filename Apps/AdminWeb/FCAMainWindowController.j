@@ -128,6 +128,12 @@ var FCAContainersTab = @"containers",
         alert = [[CPAlert alloc] init];
 
     [self say:[CPString stringWithFormat:@"%@: %@", what, why]];
+
+    // A window has one sheet at a time. (That a sign-in ended comes unasked:
+    // with a sheet open, or beside what was refused for it.)
+    if ([[self window] attachedSheet])
+        return;
+
     [alert setMessageText:what];
     [alert setInformativeText:why];
     [alert addButtonWithTitle:@"OK"];

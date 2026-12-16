@@ -20,6 +20,9 @@
 @implementation FCATenantsController : FCAListController
 {
     @outlet CPTextField     nameField;
+    @outlet CPTextField     displayNameField;
+    @outlet CPTextField     groupField;
+    @outlet CPButton        enabledButton;
     @outlet CPPopUpButton   kindPopUp;
     @outlet CPTextField     locationField;
     @outlet CPTextField     schemaField;
@@ -64,6 +67,9 @@
         unsaved = there && [tenant isUnsaved];
 
     [nameField setEnabled:unsaved];
+    [displayNameField setEnabled:there];
+    [groupField setEnabled:there];
+    [enabledButton setEnabled:there];
     [kindPopUp setEnabled:unsaved];
     [schemaField setEnabled:unsaved];
     [locationField setEnabled:there && [tenant takesLocation]];

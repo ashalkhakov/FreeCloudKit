@@ -92,6 +92,7 @@ var FCAHelpPage = @"https://github.com/ashalkhakov/FreeCloudKit/blob/main/docs/s
 {
     // (Kept while it is asked: one the server refuses can sign out.)
     _signIn = signIn;
+    [signIn setDelegate:self];
     [FCAStore storeSignedIn:signIn then:function(store, error)
     {
         if (!store)
@@ -127,6 +128,19 @@ var FCAHelpPage = @"https://github.com/ashalkhakov/FreeCloudKit/blob/main/docs/s
 - (void)panel:(FCAConnectPanel)panel show:(CPError)error
 {
     [panel showSaying:[CPString stringWithFormat:@"The server shows you nothing to manage: %@", [error localizedDescription] || @"it did not say why."]];
+}
+
+// The provider gives no more tokens: the user's session there has ended.
+// What is not saved stays in the window.
+- (void)signIn:(FCASignIn)signIn didFail:(CPError)error
+{
+    if (signIn !== _signIn)
+        return;
+
+    if (_window)
+        [_window show:error doing:@"You are no longer signed in"];
+    else
+        [_panel showSaying:[error localizedDescription]];
 }
 
 - (@action)signOut:(id)sender

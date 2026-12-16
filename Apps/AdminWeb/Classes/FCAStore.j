@@ -40,11 +40,7 @@
 
 + (FCASignIn)signInAs:(CPString)clientID
 {
-    var signIn = [[FCASignIn alloc] initWithServiceRoot:[self root]];
-
-    [signIn setClientID:clientID];
-
-    return signIn;
+    return [[FCASignIn alloc] initWithServiceRoot:[self root] clientID:clientID];
 }
 
 // The store of the admin API the sign-in is to: then(store, error).

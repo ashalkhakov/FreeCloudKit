@@ -40,6 +40,9 @@
   FCATenant *tenant = [self chosenTenant];
   BOOL unsaved = tenant.isUnsaved;
   _nameField.enabled = tenant && unsaved;
+  _displayNameField.enabled = tenant != nil;
+  _groupField.enabled = tenant != nil;
+  _enabledButton.enabled = tenant != nil;
   _kindPopUp.enabled = tenant && unsaved;
   _schemaField.enabled = tenant && unsaved;
   _locationField.enabled = tenant && tenant.takesLocation;

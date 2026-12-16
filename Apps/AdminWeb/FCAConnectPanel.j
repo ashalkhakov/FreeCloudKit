@@ -70,18 +70,23 @@
     [connectButton setEnabled:!waiting];
 }
 
-// How the server signs its users in; whoever is signed in goes on.
+// How the server signs its users in; whoever is signed in goes on, and so
+// does whoever comes back from the provider's page.
 - (void)ask
 {
     [self waiting:YES said:@"Asking the server how to sign in…"];
+    // One at a time refreshes what is kept for the tab.
+    [_signIn cancel];
     _signIn = [FCAStore signInAs:_clientID];
     [_signIn setDelegate:self];
-    [_signIn learn];
+
+    if (![_signIn finishWithThisPage])
+        [_signIn learn];
 }
 
 - (@action)connect:(id)sender
 {
-    if (!_signIn || [_signIn kind] !== FCASignInOpenID || [_signIn isSignedIn])
+    if (!_signIn || [_signIn kind] !== ODataSignInOpenID || [_signIn isSignedIn])
         return [self ask];
 
     [self waiting:YES said:@"Going to the sign-in page…"];
@@ -92,11 +97,11 @@
 
 - (void)signInDidLearn:(FCASignIn)signIn
 {
-    if ([signIn kind] === FCASignInPassword)
+    if ([signIn kind] === ODataSignInPassword)
         return [self waiting:NO said:@"This server asks for a user and a password, which this page does not sign in with."];
 
-    if ([signIn kind] === FCASignInOpenID && ![signIn isSignedIn])
-        return [self waiting:NO said:[CPString stringWithFormat:@"Sign in at %@ to see what you manage here.", new URL([signIn issuer]).host]];
+    if ([signIn kind] === ODataSignInOpenID && ![signIn isSignedIn])
+        return [self waiting:NO said:[CPString stringWithFormat:@"Sign in at %@ to see what you manage here.", new URL([[signIn issuer] absoluteString]).host]];
 
     [self connected];
 }

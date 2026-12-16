@@ -101,14 +101,16 @@ async function startServer(...settings)
     } };
 }
 
-/* Signs in whoever `user` says, without asking; checks what a provider
-   checks (the client, the PKCE challenge, the code's one use). */
+/* Signs in whoever `user` says, without asking (or declines, or ends the
+   session, when told to); checks what a provider checks (the client, the
+   PKCE challenge, the code's one use), and as Keycloak allows a page on
+   another origin no header a form would not send. */
 async function startProvider(clientID)
 {
     const keys = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
     const base64url = value => Buffer.from(value).toString("base64url");
     const codes = new Map();
-    const provider = { user: "ann", grants: [], problems: [], lifetime: 300 };
+    const provider = { user: "ann", grants: [], problems: [], left: [], lifetime: 300, declines: false, ended: false };
     const port = await freePort();
 
     provider.issuer = "http://127.0.0.1:" + port + "/realm";
@@ -117,7 +119,7 @@ async function startProvider(clientID)
     {
         const now = Math.floor(Date.now() / 1000);
         const said = base64url(JSON.stringify({ alg: "RS256", typ: "JWT", kid: "check" })) + "." +
-            base64url(JSON.stringify({ iss: provider.issuer, aud: "fcl", sub: user, preferred_username: user, iat: now, exp: now + provider.lifetime }));
+            base64url(JSON.stringify({ iss: provider.issuer, aud: "fcl", sub: user, preferred_username: user, iat: now, exp: now + provider.lifetime, jti: crypto.randomUUID() }));
 
         return said + "." + crypto.sign("sha256", Buffer.from(said), keys.privateKey).toString("base64url");
     };
@@ -139,17 +141,23 @@ async function startProvider(clientID)
         {
             const asked = url.searchParams, back = new URL(asked.get("redirect_uri")), code = crypto.randomUUID();
 
-            if (asked.get("client_id") !== clientID || asked.get("response_type") !== "code" || asked.get("code_challenge_method") !== "S256")
+            if (asked.get("client_id") !== clientID || asked.get("response_type") !== "code" || asked.get("code_challenge_method") !== "S256" || asked.get("scope") !== "openid profile")
                 provider.problems.push("asked " + url.search);
 
-            codes.set(code, { user: provider.user, challenge: asked.get("code_challenge"), redirect: asked.get("redirect_uri") });
             back.searchParams.set("state", asked.get("state"));
-            back.searchParams.set("code", code);
+
+            if (provider.declines)
+                back.searchParams.set("error", "access_denied");
+            else
+                back.searchParams.set("code", code);
+
+            codes.set(code, { user: provider.user, challenge: asked.get("code_challenge"), redirect: asked.get("redirect_uri") });
             response.writeHead(302, { Location: back.href });
             response.end();
         }
         else if (url.pathname === "/realm/logout")
         {
+            provider.left.push(url.searchParams.get("client_id") + " " + JSON.parse(Buffer.from(url.searchParams.get("id_token_hint").split(".")[1], "base64url")).sub);
             response.writeHead(302, { Location: url.searchParams.get("post_logout_redirect_uri") });
             response.end();
         }
@@ -175,11 +183,11 @@ async function startProvider(clientID)
                         crypto.createHash("sha256").update(form.get("code_verifier") || "").digest("base64url") === code.challenge)
                         user = code.user;
                 }
-                else if (form.get("grant_type") === "refresh_token")
+                else if (form.get("grant_type") === "refresh_token" && !provider.ended)
                     user = (form.get("refresh_token") || "").replace(/^refresh-/, "");
 
                 if (!user)
-                    return json(400, { error: "invalid_grant" });
+                    return json(400, { error: "invalid_grant", error_description: "Session not active" });
 
                 json(200, { access_token: token(user), id_token: token(user), refresh_token: "refresh-" + user, expires_in: provider.lifetime });
             });
@@ -386,7 +394,12 @@ async function openPage(url)
     await page.send("Log.enable");
     await page.send("Network.enable");
     await page.send("Page.enable");
-    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: scale, mobile: false });
+    page.resize = async function(width, height)
+    {
+        await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: false });
+        await page.sleep(300);
+    };
+    await page.resize(1100, 700);
     page.navigate = url => page.send("Page.navigate", { url });
     await page.navigate(url);
 
@@ -467,6 +480,9 @@ function appIn(page)
         await page.click(x, y);
     };
 
+    /* What the window shows: a button by its title. */
+    app.button = title => `${allButtons(`objj_msgSend(${app.window}, 'window')`)}.find(b => objj_msgSend(b, 'title') === ${JSON.stringify(title)} && b._DOMElement.getBoundingClientRect().width)`;
+
     /* The field clicked into, and what is in it written over. */
     app.write = async function(field, words)
     {
@@ -501,7 +517,8 @@ function appIn(page)
     return app;
 }
 
-const allButtons = window => `(function all(view) { return [view].concat(...objj_msgSend(view, 'subviews').map(all)); })(${window}._windowView).filter(v => objj_msgSend(v, 'isKindOfClass:', CPButton))`;
+const allViews = window => `(function all(view) { return [view].concat(...objj_msgSend(view, 'subviews').map(all)); })(${window}._windowView)`;
+const allButtons = window => `${allViews(window)}.filter(v => objj_msgSend(v, 'isKindOfClass:', CPButton))`;
 
 /* The model's versions. */
 const versions = () => fs.readdirSync(modelFolder).filter(name => name.endsWith(".mom")).sort();
@@ -514,7 +531,7 @@ async function checkTheCibs(app)
         [app.window]: ["tabs", "statusLabel", "saveButton", "revertButton"],
         [app.containers]: ["rows", "table", "addressLabel", "displayNameField", "ownerField", "shareURLField", "enabledButton", "addButton",
                            "removeButton", "deployButton", "exportButton", "checkButton"],
-        [app.tenants]: ["rows", "table", "nameField", "kindPopUp", "locationField", "schemaField", "removeButton", "moveButton", "checkButton"],
+        [app.tenants]: ["rows", "table", "nameField", "displayNameField", "groupField", "enabledButton", "kindPopUp", "locationField", "schemaField", "removeButton", "moveButton", "checkButton"],
     };
 
     for (const owner in outlets)
@@ -609,6 +626,21 @@ async function checkAContainer(app)
     await app.when(`${app.chosenIs(app.containers, "displayName", "Notes")} && ${app.chosenIs(app.containers, "owner", "ann")}`, "read again, it is as it was saved");
 }
 
+/* Cappuccino lets no one edit a field that is not wholly on the page. */
+async function checkItFits(app)
+{
+    for (const tab of ["containers", "tenants"])
+    {
+        await app.tell(`${app.window}.tabs`, "selectTabViewItemAtIndex:", tab === "tenants" ? "1" : "0");
+
+        const beyond = await app.page.evaluate(`(${allViews(`objj_msgSend(${app.window}, 'window')`)}).filter(v => ['CPTextField', 'CPButton', 'CPPopUpButton'].includes(v.isa.name.replace('$KVO_', ''))).map(v => [v, v._DOMElement.getBoundingClientRect()])
+            .filter(([v, r]) => r.width && r.height && (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight)).map(([v, r]) => objj_msgSend(v, 'stringValue') + ' at ' + r.right + ',' + r.bottom).join('; ')`);
+
+        check("at " + (await app.page.evaluate("innerWidth + ' by ' + innerHeight")) + " all of the " + tab + " is on the page", !beyond, beyond);
+        await app.page.screenshot("narrow-" + tab + ".png");
+    }
+}
+
 async function checkRemovingIt(app)
 {
     await app.press(`${app.containers}.removeButton`);
@@ -622,11 +654,21 @@ async function checkATenant(app)
     const page = app.page, folder = fs.mkdtempSync(path.join(os.tmpdir(), "fclconsole-tenant-"));
 
     await app.tell(app.window, "addTenant:", "null");
-    await app.tell(app.send(app.tenants, "chosen"), "setGroup:", "'acme-staff'");
     check("New Tenant shows the tenants, and chooses one not saved yet", await app.is(`${app.send(app.send(`${app.window}.tabs`, "selectedTabViewItem"), "identifier")} === "tenants" && ${app.send(app.send(app.tenants, "chosen"), "isUnsaved")}`));
     check("the storage pop-up lists the kinds of storage", (await app.text(app.send(`${app.tenants}.kindPopUp`, "itemTitles"))) === "SQLite files,PostgreSQL,MySQL or MariaDB", await app.text(app.send(`${app.tenants}.kindPopUp`, "itemTitles")));
+    await app.press(`${app.window}.revertButton`);
+    await app.when(`!${app.send(`${app.window}._store`, "hasChanges")}`, "Revert takes it away");
+
+    /* As a person adds one, and where the page is as small as the window
+       and the menu bar fit in. */
+    await page.resize(700, 641);
+    await checkItFits(app);
+    check("with no tenant chosen, there is nothing to write in", !(await app.enabled(`${app.tenants}.nameField`)) && !(await app.enabled(`${app.tenants}.groupField`)));
+    await app.press(app.button("Add"));
     await page.sleep(300);
-    await app.write(`${app.tenants}.nameField`, "Not A Name");
+    await page.type("Not A Name");
+    check("Add makes one, and what is typed is its name", (await app.string(`${app.tenants}.nameField`)) === "Not A Name", await app.string(`${app.tenants}.nameField`));
+    await app.write(`${app.tenants}.groupField`, "acme-staff");
     await app.press(`${app.window}.saveButton`);
     await app.when(app.statusBegins("Not saved"), "a name no tenant can have is refused");
     console.log("      " + await app.status());
@@ -639,6 +681,7 @@ async function checkATenant(app)
     check("saved, it keeps its name and can be checked and moved", !(await app.enabled(`${app.tenants}.nameField`)) && (await app.enabled(`${app.tenants}.moveButton`)) && (await app.enabled(`${app.tenants}.checkButton`)));
     await app.press(`${app.tenants}.checkButton`);
     await app.when(app.statusBegins("Both its databases open"), "Check has the server open its databases");
+    check("its group is the one that was typed", (await app.chosen(app.tenants, "group")) === "acme-staff", await app.chosen(app.tenants, "group"));
     await page.screenshot("tenants.png");
 
     await app.press(`${app.tenants}.moveButton`);
@@ -683,6 +726,17 @@ async function checkSigningIn()
             await app.when(`${app.window}`, user + " signs in at the provider, and the window opens");
         };
 
+        const kept = `(function() { var text = sessionStorage.getItem(Object.keys(sessionStorage)[0]); return text ? JSON.parse(text) : {}; })()`;
+        const signIns = `${app.window}._store._signIn`;
+
+        provider.declines = true;
+        await app.when(`${app.panel} && ${app.send(`${app.panel}.connectButton`, "isEnabled")}`, "the page asks for a sign-in");
+        await app.press(`${app.panel}.connectButton`);
+        await app.when(`${app.panel} && ${app.send(`${app.panel}.statusLabel`, "stringValue")} === "Signing in was declined."`, "declined at the provider, the page says so");
+        check("and has no tokens", !(await page.evaluate(`${kept}.access || ${kept}.refresh`)) && !(await page.evaluate("location.search")));
+        provider.declines = false;
+        await page.navigate(server.url + "console/");
+        await page.sleep(500);
         await signIn("ann");
         check("the code is gone from the address", !(await page.evaluate("location.search")));
         check("the provider was asked as it should be", provider.problems.length === 0 && provider.grants.join() === "authorization_code", provider.problems.join());
@@ -692,11 +746,37 @@ async function checkSigningIn()
         await page.sleep(500);
         await app.when(`${app.window}`, "loaded again, the page is still signed in");
         check("and has what was deployed", (await app.count(app.containers)) === 1);
-        await app.tell(app.window + "._store._signIn", "takeTokensFor:then:", "{ grant_type: 'refresh_token', refresh_token: 'refresh-ann' }", "function(problem) { window.__refreshed = problem || 'yes'; }");
-        await app.when("window.__refreshed === 'yes'", "a fresh token is had before the one there is runs out");
+        check("the tokens are the tab's alone", await page.evaluate(`localStorage.length === 0 && !!${kept}.access && !${kept}.verifier`));
+
+        const first = await page.evaluate(`${kept}.access`), refreshes = () => provider.grants.filter(grant => grant === "refresh_token").length;
+
+        await app.tell(signIns, "refresh");
+        await app.when(`${kept}.access && ${kept}.access !== ${JSON.stringify(first)}`, "a fresh token is had before the one there is runs out");
+
+        /* The store has the one it was given: run out, as here refused, it
+           is to go on with the fresh one, and no one to notice. */
+        const before = refreshes(), asked = page.requests.length;
+
+        await page.evaluate(`objj_msgSend(objj_msgSend(objj_msgSend(${app.window}._store._context, 'persistentStoreCoordinator'), 'persistentStores')[0]._client, 'configuration')._providedToken = "run.out.token"; 1`);
+        await app.tell(app.window, "say:", "'reading'");
+        await app.tell(app.window, "reload:", "null");
+        await app.when(`${app.send(`${app.window}.statusLabel`, "stringValue")} !== "reading"`, "the server is read when the store's token has run out");
+        check("with the fresh one, at once", !(await app.status()) && page.requests.slice(asked).some(request => request.status === 401) && refreshes() === before, await app.status());
+
+        provider.ended = true;
+        await app.tell(signIns, "refresh");
+        await app.when(app.statusBegins("You are no longer signed in"), "a session that ended at the provider is said");
+        console.log("      " + await app.status());
+        await app.tell(app.window, "say:", "''");
+        await app.tell(signIns, "refresh");
+        await app.when(app.statusBegins("You are no longer signed in"), "and again, over the sheet that says so");
+        await app.answer("OK");
+        provider.ended = false;
 
         await app.tell("objj_msgSend(CPApp, 'delegate')", "signOut:", "null");
         await page.sleep(1000);
+        check("signed out at the provider too", provider.left.join() === "fcl-check ann", provider.left.join());
+        check("and no token is left", !(await page.evaluate(`${kept}.access || ${kept}.refresh || ${kept}.identity`)));
         await signIn("bob");
         check("a customer has their containers alone", !(await app.is(app.tenants)) && (await page.evaluate(app.send(`${app.window}.tabs`, "numberOfTabViewItems"))) === 1);
         check("sees no one else's", (await app.count(app.containers)) === 0);

@@ -37,10 +37,12 @@ model with `fcltool`'s.
 - **It has one server**, the one it came from, so there is no Connect
   panel to type an address in, no File → Close, no Quit and no updates to
   look for. The panel is there to sign in.
-- **Signing in** (`FCASignIn`) is OpenID Connect's authorization code flow
-  with PKCE, where the desktop app has the device flow: the browser goes to
-  the provider's page and comes back. The tokens are the tab's alone
-  (`sessionStorage`).
+- **Signing in** is ODataKit's `ODataSignIn` in both. In a browser it is
+  OpenID Connect's authorization code flow with PKCE, where the desktop app
+  has the device flow: the browser goes to the provider's page and comes
+  back. `FCASignIn` is what this page wants besides: the tokens are the
+  tab's alone (`sessionStorage`), and signing out signs out at the provider
+  too.
 - **Nothing waits.** Where the desktop app asks the server and goes on with
   the answer, here the answer comes to a completion handler.
 - **Files.** Choosing a model is the browser's own file panel, and a schema

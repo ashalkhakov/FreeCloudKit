@@ -20,7 +20,7 @@
             <windowStyleMask key="styleMask" titled="YES" closable="YES" miniaturizable="YES" resizable="YES"/>
             <rect key="contentRect" x="200" y="200" width="940" height="584"/>
             <rect key="screenRect" x="0" y="0" width="1920" height="1080"/>
-            <value key="minSize" type="size" width="860" height="584"/>
+            <value key="minSize" type="size" width="700" height="584"/>
             <view key="contentView" id="windowContent">
                 <rect key="frame" x="0" y="0" width="940" height="584"/>
                 <autoresizingMask key="autoresizingMask"/>

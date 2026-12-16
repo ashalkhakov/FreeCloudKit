@@ -17,6 +17,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface FCATenantsController : FCAListController
 @property (nonatomic, strong) IBOutlet NSTextField *nameField;
+@property (nonatomic, strong) IBOutlet NSTextField *displayNameField;
+@property (nonatomic, strong) IBOutlet NSTextField *groupField;
+@property (nonatomic, strong) IBOutlet NSButton *enabledButton;
 @property (nonatomic, strong) IBOutlet NSPopUpButton *kindPopUp;
 @property (nonatomic, strong) IBOutlet NSTextField *locationField;
 @property (nonatomic, strong) IBOutlet NSTextField *schemaField;

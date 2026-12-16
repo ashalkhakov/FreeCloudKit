@@ -245,7 +245,7 @@ static const NSBitmapImageFileType FCASnapshotType = NSPNGFileType;
   FCAMainWindowController *window = [self windowOverNoServerFor:YES];
   FCATenantsController *list = window.tenants;
   [self checkThat:list
-              has:@[ @"rows", @"table", @"nameField", @"kindPopUp", @"locationField", @"schemaField", @"removeButton", @"moveButton", @"checkButton" ]
+              has:@[ @"rows", @"table", @"nameField", @"displayNameField", @"groupField", @"enabledButton", @"kindPopUp", @"locationField", @"schemaField", @"removeButton", @"moveButton", @"checkButton" ]
              from:@"TenantsView"];
   [self check:list.table.numberOfColumns == 3 that:@"the tenants' table has its three columns"];
   [self check:list.table.delegate == (id)list that:@"the tenants' table tells what is chosen"];
