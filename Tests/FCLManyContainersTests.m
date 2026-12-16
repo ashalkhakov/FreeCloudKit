@@ -274,6 +274,8 @@ static NSManagedObjectModel *FCLTasksModel(void)
   tool.environment = environment;
   [tool launch];
   NSString *words = [[NSString alloc] initWithData:[said.fileHandleForReading readDataToEndOfFile] encoding:NSUTF8StringEncoding];
+  // (A line ends in two characters on Windows.)
+  words = [words stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
   [tool waitUntilExit];
   XCTAssertEqual(tool.terminationStatus, status, @"%@: %@", [arguments componentsJoinedByString:@" "], words);
   return words;

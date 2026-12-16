@@ -717,8 +717,9 @@ send after the other.
   as each generation did it, less the bookkeeping entities the store has
   none of).
 - **Does:** migrates into a folder beside the store (`NSMigrationManager`,
-  inferred mapping, history carried over), puts the result in the store's
-  place and keeps the old as `.old`; opens the store with history in a
+  inferred mapping, history carried over), puts the result's contents in
+  the store's place (copied by the stores, not moved as files: a store
+  just let go of may be open still) and keeps the old as `.old`; opens the store with history in a
   coordinator of the current model.
 - **Collaborates with:** the `FCLServerModel` category.
 

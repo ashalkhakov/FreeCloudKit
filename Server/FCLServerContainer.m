@@ -68,7 +68,8 @@ static const NSTimeInterval FCLServerContainerRetryInterval = 5;
       database = [maker databaseOfContainer:self scope:scope error:&failure];
     }
     if (!database) {
-      failure = failure ?: [NSError errorWithDomain:HSErrorDomain code:503 userInfo:@{ NSLocalizedDescriptionKey: @"the server is stopping" }];
+      NSString *why = maker ? @"its store does not open" : @"the server is stopping";
+      failure = failure ?: [NSError errorWithDomain:HSErrorDomain code:503 userInfo:@{ NSLocalizedDescriptionKey: why }];
       _failures[@(scope)] = failure;
       _failed[@(scope)] = [NSDate date];
       if (error) *error = failure;

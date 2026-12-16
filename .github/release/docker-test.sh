@@ -136,8 +136,12 @@ ask 201 $prefix-oidc $root/private/Notes -H "$as_anna" -X POST -d '{"FclRecordNa
 [ "$(ask 200 $prefix-oidc $root/private/Notes -H "$as_anna" | titles)" = "Anna's" ] || fail "Anna does not read her note" $prefix-oidc
 [ -z "$(ask 200 $prefix-oidc $root/private/Notes -H "$as_ben" | titles)" ] || fail "Ben reads Anna's note" $prefix-oidc
 echo "Keycloak: each user their own rows; another client's token refused"
-ask 403 $prefix-oidc $root/admin/Tenants -H "$as_ben" > /dev/null
+ask 403 $prefix-oidc $root/admin/Tenants -H "$as_ben" -X POST -d '{"Name":"bens","Group":"staff"}' > /dev/null
 ask 201 $prefix-oidc $root/admin/Tenants -H "$as_anna" -X POST -d '{"Name":"acme","Group":"staff"}' > /dev/null
+# (Who manages something may ask; a tenant is shown to an administrator.)
+seen() { python3 -c 'import json, sys; print(",".join(t["Name"] for t in json.load(sys.stdin)["value"]))'; }
+[ "$(ask 200 $prefix-oidc $root/admin/Tenants -H "$as_anna" | seen)" = acme ] || fail "Anna does not see her tenant" $prefix-oidc
+[ -z "$(ask 200 $prefix-oidc $root/admin/Tenants -H "$as_ben" | seen)" ] || fail "Ben sees the tenants" $prefix-oidc
 ask 200 $prefix-oidc $root/acme/private/Notes -H "$as_anna" > /dev/null
 ask 403 $prefix-oidc $root/acme/private/Notes -H "$as_ben" > /dev/null
 echo "Keycloak: the administrator's tenant, its group's alone"

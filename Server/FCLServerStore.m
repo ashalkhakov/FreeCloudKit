@@ -164,19 +164,36 @@ static NSError *FCLServerStoreError(NSInteger code, NSString *message)
     [files removeItemAtURL:folder error:NULL];
     return NO;
   }
-  // The migrated store in the old one's place; the old kept beside it, as
-  // .old, until the next migration.
-  NSArray<NSString *> *from = FCLServerStoreFiles(migrated), *to = FCLServerStoreFiles(_URL);
-  for (NSString *path in to) {
-    NSString *old = [path stringByAppendingString:@".old"];
-    [files removeItemAtPath:old error:NULL];
-    if ([files fileExistsAtPath:path]) [files moveItemAtPath:path toPath:old error:NULL];
-  }
-  for (NSUInteger i = 0; i < from.count; i++) {
-    if ([files fileExistsAtPath:from[i]] && ![files moveItemAtPath:from[i] toPath:to[i] error:error]) return NO;
-  }
+  done = [self takeContentsOf:migrated error:error];
   [files removeItemAtURL:folder error:NULL];
-  return YES;
+  return done;
+}
+
+// The migrated store's contents in this one's place; what it had is kept
+// beside it, as .old, until the next migration. Copied by the stores and
+// not moved as files: one that was served until a moment ago may be open
+// still, and Windows moves no open file.
+- (BOOL)takeContentsOf:(NSURL *)migrated error:(NSError **)error
+{
+  NSFileManager *files = [NSFileManager defaultManager];
+  NSURL *old = [_URL URLByAppendingPathExtension:@"old"];
+  for (NSString *path in FCLServerStoreFiles(_URL)) [files removeItemAtPath:[path stringByAppendingString:@".old"] error:NULL];
+  for (NSString *path in FCLServerStoreFiles(old)) [files removeItemAtPath:path error:NULL];
+  NSDictionary *options = [FCLServerStore options];
+  NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:_model];
+  NSError *failure = nil;
+  BOOL taken = [coordinator replacePersistentStoreAtURL:old destinationOptions:options withPersistentStoreFromURL:_URL sourceOptions:options
+                                              storeType:NSSQLiteStoreType error:&failure]
+      && [coordinator replacePersistentStoreAtURL:_URL destinationOptions:options withPersistentStoreFromURL:migrated sourceOptions:options
+                                        storeType:NSSQLiteStoreType error:&failure];
+  // (A store that was busy all the while is left as it was, and
+  // FreeCoreData may not say so.)
+  if (taken && ![self needsMigration]) return YES;
+  if (error) {
+    *error = FCLServerStoreError(NSMigrationError, [NSString stringWithFormat:@"the store at %@ could not be replaced by its update: %@", _URL.path,
+                                                                              failure.localizedDescription ?: @"it is in use"]);
+  }
+  return NO;
 }
 
 #pragma mark Opening
