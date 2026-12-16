@@ -38,25 +38,64 @@ Apple's names to them with `#define`.
 
 ## Tell the app where the server is
 
-A container identifier (`iCloud.org.example.Notes`) stands for one server.
-FreeCloudKit looks for that server's address in three places, in this
-order:
+One server has the containers of all your apps, so the simplest way is to
+tell the computer once, for every app that uses FreeCloudKit:
+
+```sh
+defaults write -g FCLServer https://cloud.example.org/
+```
+
+An app with the container `iCloud.org.example.Notes` then finds it at
+`https://cloud.example.org/iCloud.org.example.Notes/`. FreeCloudKit looks
+for a container's address in these places, in this order:
 
 1. In code: `[CKContainer containerWithIdentifier:@"iCloud.org.example.Notes"].serviceRoot = url;`
 2. In the user's defaults, under `FCLServiceRoots`: a dictionary from
    container identifier to URL.
-   `defaults write org.example.Notes FCLServiceRoots -dict iCloud.org.example.Notes https://cloud.example.org/notes/`
-3. In the app's Info.plist, under `FCLContainers`: a dictionary from
-   container identifier to `{ ServiceRoot = "https://…"; ClientID = "…"; }`.
+   `defaults write org.example.Notes FCLServiceRoots -dict iCloud.org.example.Notes https://cloud.example.org/iCloud.org.example.Notes/`
+3. In the user's defaults, under `FCLServer`: the server's address, as
+   above.
+4. In the app's Info.plist, under `FCLContainers`: a dictionary from
+   container identifier to `{ ServiceRoot = "https://…"; ClientID = "…"; }`;
+   then under `FCLServer`, the server's address.
 
 If none is set, the account status is `CKAccountStatusNoAccount` and the
 store works locally without syncing, like a Mac that is not signed in to
 iCloud.
 
-The address is the server's `ServiceRoot` ([server guide](server.md)). The
-private database is at `private/` under it and the public database at
-`public/`. Choose which one a store syncs with through
+The private database is at `private/` under the container's address and the
+public database at `public/`. Choose which one a store syncs with through
 `NSPersistentCloudKitContainerOptions.databaseScope`.
+
+## Deploy the app's model
+
+As with iCloud, the server has to have your app's schema before the app can
+sync, and it is made from the app's Core Data model. Deploy the model once,
+and again each time it gains entities or attributes, before you release the
+app:
+
+- in the server's [admin app](server.md#the-admin-app), by choosing the
+  compiled model;
+- with [`fcltool deploy`](server.md#deploying-a-model);
+- from a development build of the app, as Apple documents it:
+
+  ```objc
+  #if DEBUG
+  NSError *error = nil;
+  if (![container initializeCloudKitSchemaWithOptions:0 error:&error]) NSLog(@"%@", error);
+  #endif
+  ```
+
+  Whoever is signed in has to [manage the
+  container](server.md#who-manages-what). `…OptionsDryRun` checks the model
+  and deploys nothing; `…OptionsPrintSchema` logs the record types.
+
+An app whose model has something that is not deployed does not sync. Its
+setup event ends with an error (`CKErrorIncompatibleVersion`; with nothing
+deployed to the container yet, `CKErrorBadContainer`) whose message says
+what is missing. The store goes on working locally, and syncs once the
+model is deployed. An older version of the app goes on syncing after a
+newer one's model is deployed.
 
 ## Sign in
 
@@ -274,6 +313,9 @@ iCloud account changes.
   `container.persistentStoreDescriptions` is typed by FreeCloudKit, so
   `…firstObject.cloudKitContainerOptions` compiles. Elsewhere, assign an
   element to a typed variable before using its properties.
-- **`-initializeCloudKitSchemaWithOptions:error:` checks, it does not
-  create.** It compares the app's model with the server's and reports what
-  does not match.
+- **There is no development environment.** A model is deployed to the
+  container there is, and a schema only grows, as in iCloud's production
+  environment. To try a model out, use a second container. On a server
+  started with a compiled model of its own (`Model`),
+  `-initializeCloudKitSchemaWithOptions:error:` compares the app's model
+  with that one and reports what does not match.

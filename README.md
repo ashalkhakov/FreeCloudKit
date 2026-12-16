@@ -14,8 +14,9 @@ the same server, in place of iCloud or next to it.
 | `NSPersistentCloudKitContainer` | Core Data sync. The app works on a local SQLite store; the container uploads its changes and merges in changes from the user's other devices. |
 | `CKDatabase`, `CKRecord`, `CKQuery` | The record API: save, fetch, query and delete records on the server directly, with CloudKit's fetch, modify and query operations. |
 | `CKContainer` | The account: which server the app uses, who is signed in, `accountStatus`, account-change notifications. |
-| `fcl-serve` | The server. You give it your app's compiled Core Data model. It keeps each user's private database separate and serves one public database to everyone. It can serve several tenants (client organisations), each with databases of its own in SQLite files, PostgreSQL, MySQL or MariaDB. |
-| FreeCloudKitAdmin | A desktop app (macOS, GNUstep) for whoever runs the server: add tenants, choose where each is kept, move one to other storage. |
+| `fcl-serve` | The server, one for all your apps. Each app has a container on it, as in iCloud, and you deploy the app's Core Data model to it. It keeps each user's private database separate and serves one public database to everyone. It can serve several tenants (client organisations), each with databases of its own in SQLite files, PostgreSQL, MySQL or MariaDB. |
+| FreeCloudKitAdmin | The app for whoever runs the server, and for whoever has a container on it: deploy models, hand out containers, manage tenants. The server serves it to a browser, and there is a desktop version (macOS, Linux, Windows). |
+| `fcltool` | Deploys an app's model from the command line, as `cktool` does for iCloud. |
 
 FreeCloudKit is built on [ODataKit](https://github.com/ashalkhakov/ODataKit):
 the server is an OData service, and sync is ODataKit's ODataSync. On GNUstep,
@@ -31,31 +32,36 @@ suite's model, notes in folders, so there is nothing to write yet.
 ```sh
 # macOS, with ODataKit's XCFrameworks in .deps/
 make -f Makefile.apple check       # builds build/fcl-serve and compiles the model to build/Notes.momd
-build/fcl-serve -Model build/Notes.momd -StoreURL /tmp/notes -Port 8765
+build/fcl-serve -StoreURL /tmp/cloud -Port 8765
 
 # GNUstep
 make && make check && make install # installs fcl-serve and compiles the model to Tests/obj/Notes.momd
-fcl-serve -Model Tests/obj/Notes.momd -StoreURL /tmp/notes -Port 8765
+fcl-serve -StoreURL /tmp/cloud -Port 8765
 ```
 
-```
-fcl-serve: warning: no sign-in is set (-TrustedUserHeader, -JWTIssuer, -IntrospectionEndpoint): everyone who reaches the server shares one private database
-fcl-serve: on port 8765 (loopback)
-fcl-serve: the private database at http://127.0.0.1:8765/private/, 2 entity sets, each user's own rows
-fcl-serve: the public database at http://127.0.0.1:8765/public/, 2 entity sets, everyone's to read, a row its maker's to change
-```
-
-The server is a plain OData service, so `curl` can read it:
+The server has no app's data yet. In another terminal, deploy the app's
+model to a container, which makes it:
 
 ```sh
-curl http://127.0.0.1:8765/private/Notes
+build/fcltool deploy build/Notes.momd -Server http://127.0.0.1:8765/ -Container iCloud.org.example.Notes   # macOS
+fcltool deploy Tests/obj/Notes.momd -Server http://127.0.0.1:8765/ -Container iCloud.org.example.Notes     # GNUstep
 ```
 
-For your own app, pass its compiled model (`.momd`). The model needs no
-changes for syncing. Without a sign-in setting the server does not identify
-users, which is fine on your own machine. In production it runs behind a
-reverse proxy and identifies users by a proxy header, a JWT or token
-introspection: [the server guide](docs/server.md).
+The container is a plain OData service, so `curl` can read it:
+
+```sh
+curl http://127.0.0.1:8765/iCloud.org.example.Notes/private/Notes
+```
+
+For your own app, deploy its compiled model (`.momd`) to the container
+identifier it has in its source. The model needs no changes for syncing.
+When it changes, deploy it again. You can do the same in a browser, in the
+[admin app](docs/server.md#the-admin-app) the server serves at its own
+address. Without a sign-in setting the server does not identify users,
+which is fine on your own machine. In production it runs behind a reverse
+proxy and identifies users by a proxy header, a JWT or token introspection:
+[the server guide](docs/server.md). The quickest way to run one is
+[its Docker image](docs/server.md#in-docker).
 
 ### 2. Read and write records
 
@@ -65,7 +71,7 @@ server is:
 
 ```objc
 CKContainer *cloud = [CKContainer containerWithIdentifier:@"iCloud.org.example.Notes"];
-cloud.serviceRoot = [NSURL URLWithString:@"http://127.0.0.1:8765/"];   // FreeCloudKit's own
+cloud.serviceRoot = [NSURL URLWithString:@"http://127.0.0.1:8765/iCloud.org.example.Notes/"];   // FreeCloudKit's own
 CKDatabase *database = cloud.privateCloudDatabase;
 
 CKRecord *note = [[CKRecord alloc] initWithRecordType:@"Note"];
@@ -90,7 +96,7 @@ saved FABCA6FB-F821-4334-8974-AC1C45572C64
 FABCA6FB-F821-4334-8974-AC1C45572C64  Milk
 ```
 
-Record types are the entities of the server's model, fields are their
+Record types are the entities of the deployed model, fields are their
 attributes, and a to-one relationship is a `CKReference`. Save policies,
 atomic saves, queries and cursors work as in CloudKit:
 [the record API guide](docs/records.md).
@@ -115,10 +121,10 @@ container.viewContext.automaticallyMergesChangesFromParent = YES;
 ```
 
 Tell the app where the server is, in code as in step 2, or without
-touching the source:
+touching the source, once for every app on the computer:
 
 ```sh
-defaults write org.example.Notes FCLServiceRoots -dict iCloud.org.example.Notes http://127.0.0.1:8765/
+defaults write -g FCLServer http://127.0.0.1:8765/
 ```
 
 The app then reads and writes its local store as before. Saves are
@@ -163,25 +169,29 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   `CKAccountChangedNotification`; sign-in with a user name and password or
   OpenID Connect's device flow; the local store is emptied when a different
   user signs in, as Apple's is.
-- **Server**: one private database per signed-in user and one public
-  database, where a record is changed only by its creator (or by everyone,
+- **Containers**: many apps on one server, each with databases of its own
+  from the model deployed to it: in a browser, from the command line or from
+  the app (`initializeCloudKitSchemaWithOptions:error:`). A schema only
+  grows, so older versions of an app go on syncing. Administrators manage
+  every container, and can give one to a user, who then manages it
+  ([Containers](docs/server.md#containers)).
+- **Server**: in each container one private database per signed-in user and
+  one public database, where a record is changed only by its creator (or by everyone,
   or as a permissions file says); users identified by a reverse proxy's header, a JWT or token
   introspection; a store made with an older version of the model is
-  migrated at startup; health and readiness endpoints. Its data is kept
+  migrated; health and readiness endpoints. Its data is kept
   in SQLite files, or (on GNUstep) all of it in PostgreSQL, MySQL or
   MariaDB ([settings](docs/server.md#the-servers-data-in-a-database-server)).
-- **Tenants**: several client organisations on one server, each with a
-  private and a public database of its own, used only by the users of its
-  group. Each is kept in SQLite files, or (on GNUstep) in PostgreSQL, MySQL
+- **Tenants**: several client organisations on one server, each with every
+  app's databases for itself, used only by the users of its group. Each is kept in SQLite files, or (on GNUstep) in PostgreSQL, MySQL
   or MariaDB. Tenants are added, changed and moved between storages while
-  the server runs, through an admin API or the FreeCloudKitAdmin desktop
-  app ([Tenants](docs/server.md#tenants)).
+  the server runs, in the admin app or through its API ([Tenants](docs/server.md#tenants)).
 - **Both APIs on one data set**: a record saved through `CKDatabase`
   reaches every synced Core Data store, and an object saved in a store can
   be fetched as a record.
 - **Next to Apple's CloudKit on macOS**: the classes are named `FCL…`, and
   Apple's names are `#define`s you can leave out, so one app can link both.
-- **Checked**: 129 tests on every push, on Linux (x86_64 and aarch64), Windows
+- **Checked**: 153 tests on every push, on Linux (x86_64 and aarch64), Windows
   and macOS, including two users syncing through a real `fcl-serve`, the
   server and its tenants kept in PostgreSQL, MySQL and MariaDB servers
   (Linux, Windows), and FreeCloudKitAdmin driven against a real server.
@@ -194,17 +204,21 @@ Apple's container: [the Core Data sync guide](docs/container.md).
   local stand-in, not with a real APNs key and device.
 - **A server tells only of changes it saved itself.** Several `fcl-serve`
   processes over one database do not tell each other's devices.
-- **Record types come from the server's model.** Saving a record does not
+- **Record types come from the deployed model.** Saving a record does not
   create a new type or field, as it does in CloudKit's development
-  environment.
+  environment; there is no such environment here. To try a model out, deploy
+  it to a second container.
+- **The server has no accounts of its own.** To manage it from another
+  computer you need an OpenID Connect provider (Keycloak, say) or a proxy
+  that signs users in.
 - **A synced store is a SQLite store**, and the container works on its own
   copy of your model, with a few attributes added to each synced entity.
 - **Server**: a database server (PostgreSQL, MySQL, MariaDB) can be used
   on GNUstep only, where FreeCoreData's SQL stores are marked
-  experimental; the macOS build keeps SQLite files. FreeCloudKitAdmin
-  signs in with OpenID Connect, or without a sign-in on the server's own
-  machine; it cannot sign in through a proxy. There is no web interface.
-- **No release yet**: build from source, or take the artifacts of a CI run.
+  experimental; the macOS build keeps SQLite files. The desktop admin app
+  cannot sign in through a proxy; the one in a browser can.
+- **Only pre-releases yet.** They are on the
+  [releases page](https://github.com/ashalkhakov/FreeCloudKit/releases).
 - **iOS is built, not tested.** The library has slices for iOS and its
   simulator; the tests run on macOS, Linux and Windows.
 - **GNUstep** needs the patched stack from
@@ -235,7 +249,7 @@ block-beta
 FreeCloudKit is a thin layer over ODataKit. On the device it turns CloudKit
 calls into ODataSync's sync engine (for a Core Data store) or plain OData
 requests (for records). On the server, `fcl-serve` is ODataKit's service
-over a Core Data store of your model, with one addition: it records which
+over a Core Data store of each app's model, with one addition: it records which
 user owns each row of the private database and shows every user only their
 own.
 
@@ -254,7 +268,9 @@ flowchart LR
 | `Source/FreeCloudKit/gnustep/CoreLocation/` | `<CoreLocation/CoreLocation.h>` (`CLLocation` as a value), installed on GNUstep only |
 | `Source/FreeCloudKit/` | The library: the containers, the store mirror, the record API |
 | `Server/` | `fcl-serve` |
-| `Apps/Admin/` | FreeCloudKitAdmin, the desktop app for the server's tenants |
+| `Tools/` | `fcltool` |
+| `Apps/Admin/` | FreeCloudKitAdmin, the desktop app for a server's containers and tenants |
+| `Apps/AdminWeb/` | The same app for a browser, in Objective-J on [Cappuccino](https://www.cappuccino.dev); `fcl-serve` serves it |
 | `Examples/` | `records.m`, the program in step 2 |
 | `Tests/` | XCTest: devices syncing, the record API and tenants, against a real `fcl-serve`; the scripts that drive FreeCloudKitAdmin |
 | `docs/` | Guides and design |
@@ -265,7 +281,7 @@ flowchart LR
 - [Core Data sync](docs/container.md): setup, the server's address, signing in, account changes, differences from Apple's
 - [The record API](docs/records.md): what is implemented, how records map to the server's data, saving, querying
 - [Notifications](docs/notifications.md): subscriptions, and how they reach a device
-- [The server](docs/server.md): settings, Docker, signing in with Keycloak, who sees what, tenants and the admin app, model versions, writing your own server
+- [The server](docs/server.md): settings, Docker, signing in with Keycloak, containers and deploying, who sees what, tenants, the admin app, writing your own server
 - [Design](docs/DESIGN.md): the objects and what each is responsible for
 
 ## License

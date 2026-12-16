@@ -3,6 +3,10 @@
 # docker.yml (given the target and the image built and loaded):
 #
 # - the tests' model compiled by the image's own momc;
+# - started with no model: closed to everyone until it is told who
+#   manages it; the admin app served to a browser,
+#   the model deployed to two containers by the image's own fcltool, each
+#   with notes of its own, kept across a restart;
 # - SQLite in its volume, by default: a note made and read back, and kept
 #   across a restart;
 # - PostgreSQL and MySQL 8 by its settings (FreeCoreData's stores, loaded by
@@ -20,9 +24,9 @@
 set -euo pipefail
 image=$2
 prefix=fck-image
-names="$prefix-files $prefix-sqlite $prefix-postgres $prefix-mysql $prefix-db-postgres $prefix-db-mysql $prefix-oidc $prefix-keycloak"
+names="$prefix-files $prefix-many $prefix-sqlite $prefix-postgres $prefix-mysql $prefix-db-postgres $prefix-db-mysql $prefix-oidc $prefix-keycloak"
 trap 'docker rm -f $names > /dev/null 2>&1 || true
-      docker volume rm $prefix-data $prefix-model > /dev/null 2>&1 || true
+      docker volume rm $prefix-data $prefix-many $prefix-model > /dev/null 2>&1 || true
       docker network rm $prefix > /dev/null 2>&1 || true' EXIT
 docker network create $prefix > /dev/null
 
@@ -64,6 +68,30 @@ docker create --name $prefix-files -v $prefix-model:/model --user 0 --entrypoint
 docker cp -q Tests/Notes.xcdatamodeld $prefix-files:/model/
 docker start -a $prefix-files || fail "momc did not compile the model"
 echo "momc: the model compiled"
+
+# With no model. (No sign-in either: whoever reaches it is let manage it.)
+many() {
+  docker run -d --name $prefix-many --network $prefix -p 127.0.0.1:18095:8080 -v $prefix-many:/data \
+    -e FCL_SERVICE_ROOT=http://127.0.0.1:18095/ -e FCL_ADMINISTRATORS="${1:-*}" "$image" > /dev/null
+  up http://127.0.0.1:18095/health $prefix-many
+}
+root=http://127.0.0.1:18095
+# Said nothing of who manages it, it lets no one.
+many ' '
+ask 403 $prefix-many $root/admin/Containers > /dev/null
+docker rm -f $prefix-many > /dev/null
+many
+[[ "$(curl -sL $root/)" == *Objective-J* ]] || fail "no admin app at the server's address" $prefix-many
+for app in Notes Other; do
+  docker run --rm --network container:$prefix-many -v $prefix-model:/model:ro --entrypoint /app/fcltool "$image" \
+    deploy /model/Notes.momd -Server http://127.0.0.1:8080/ -Container iCloud.org.example.$app || fail "fcltool did not deploy to $app" $prefix-many
+done
+ask 201 $prefix-many -X POST $root/iCloud.org.example.Notes/private/Notes -d '{"FclRecordName":"milk","Title":"Milk"}' > /dev/null
+docker rm -f $prefix-many > /dev/null
+many
+[ "$(ask 200 $prefix-many $root/iCloud.org.example.Notes/private/Notes | titles)" = "Milk" ] || fail "the container's note is not kept" $prefix-many
+[ -z "$(ask 200 $prefix-many $root/iCloud.org.example.Other/private/Notes | titles)" ] || fail "one app's note is in another's container" $prefix-many
+echo "Containers: two apps' models deployed, their notes apart and kept; the admin app served"
 
 serve sqlite 18090 -v $prefix-data:/data
 note 18090 $prefix-sqlite
