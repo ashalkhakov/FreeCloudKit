@@ -11,6 +11,8 @@ NSNotificationName const FCLAccountChangedNotification = @"CKAccountChanged";
 NSString * const FCLAccountOfNoOne = @"";
 
 static NSString * const FCLDefaultsServiceRoots = @"FCLServiceRoots";
+// A server of any number of containers, in the defaults and the Info.plist.
+static NSString * const FCLServerSetting = @"FCLServer";
 static NSString * const FCLInfoContainers = @"FCLContainers";
 static NSString * const FCLInfoDefaultContainer = @"FCLDefaultContainer";
 
@@ -40,6 +42,27 @@ static NSURL *FCLServiceRootOf(id said)
 
 @end
 
+@interface FCLContainer () <ODataSignInDelegate>
+- (void)noteClientID:(nullable NSString *)clientID ofServiceRoot:(NSURL *)root;
+@end
+
+// (Names of headers in whatever case they came.)
+static NSString *FCLHeaderOf(NSHTTPURLResponse *response, NSString *name)
+{
+  NSDictionary *headers = response.allHeaderFields;
+  for (NSString *each in headers) {
+    if ([each caseInsensitiveCompare:name] == NSOrderedSame) return headers[each];
+  }
+  return nil;
+}
+
+// Where the secrets have the client a service said, beside its tokens,
+// which are that client's to refresh.
+static NSString *FCLClientAccountOf(NSURL *root)
+{
+  return [@"client of " stringByAppendingString:root.absoluteString];
+}
+
 // The container's sign-in: what it asks of the service goes the way the
 // container reaches it.
 @interface FCLSignIn : ODataSignIn
@@ -50,6 +73,16 @@ static NSURL *FCLServiceRootOf(id said)
 
 - (void)send:(NSURLRequest *)request done:(void (^)(NSData *, NSHTTPURLResponse *, NSError *))done
 {
+  // The client the service has its apps sign in as (FCLModel.h), noted
+  // with its $metadata.
+  if ([request.URL.lastPathComponent isEqualToString:@"$metadata"]) {
+    void (^asked)(NSData *, NSHTTPURLResponse *, NSError *) = done;
+    __weak FCLSignIn *weak = self;
+    done = ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+      [weak.container noteClientID:FCLHeaderOf(response, FCLClientIDHeader) ofServiceRoot:weak.serviceRoot];
+      asked([NSManagedObjectModel fcl_readableMetadata:data], response, error);
+    };
+  }
   id<ODataTransport> transport = self.container.transport;
   // The identity provider is somewhere else: asked over the network.
   if (!transport || ![request.URL.absoluteString hasPrefix:self.serviceRoot.absoluteString]) {
@@ -63,8 +96,6 @@ static NSURL *FCLServiceRootOf(id said)
 
 @end
 
-@interface FCLContainer () <ODataSignInDelegate>
-@end
 
 @implementation FCLContainer {
   NSURL *_serviceRoot;
@@ -75,6 +106,8 @@ static NSURL *FCLServiceRootOf(id said)
   // Who the app says is signed in (nil: the sign-in says).
   NSString *_saidAccountName;
   FCLSignIn *_signIn;
+  // Asked to sign in, and first asking the service how.
+  BOOL _signsInWhenLearnt;
   // Who asked for the account's status while the service is being asked
   // what it wants.
   NSMutableArray *_asking;
@@ -214,7 +247,17 @@ static NSURL *FCLServiceRootOf(id said)
     if (_serviceRoot) return _serviceRoot;
   }
   NSDictionary *byUser = [[NSUserDefaults standardUserDefaults] dictionaryForKey:FCLDefaultsServiceRoots];
-  return FCLServiceRootOf(byUser[_containerIdentifier]) ?: FCLServiceRootOf([self infoSettings][@"ServiceRoot"]);
+  return FCLServiceRootOf(byUser[_containerIdentifier])
+      ?: [self serviceRootOnServer:[[NSUserDefaults standardUserDefaults] objectForKey:FCLServerSetting]]
+      ?: FCLServiceRootOf([self infoSettings][@"ServiceRoot"])
+      ?: [self serviceRootOnServer:[[NSBundle mainBundle] objectForInfoDictionaryKey:FCLServerSetting]];
+}
+
+// Where a server of many containers has this one.
+- (NSURL *)serviceRootOnServer:(id)said
+{
+  NSURL *server = FCLServiceRootOf(said);
+  return server && _containerIdentifier.length ? FCLServiceRootOf([server.absoluteString stringByAppendingString:_containerIdentifier]) : nil;
 }
 
 - (void)setServiceRoot:(NSURL *)serviceRoot
@@ -321,6 +364,25 @@ static NSURL *FCLServiceRootOf(id said)
   return [said isKindOfClass:[NSString class]] ? said : nil;
 }
 
+// What the service said last; the app's own comes first.
+- (NSString *)clientIDOfServiceRoot:(NSURL *)root
+{
+  id said = [self.secrets secretsForAccount:FCLClientAccountOf(root)][@"client"];
+  return [said isKindOfClass:[NSString class]] ? said : nil;
+}
+
+- (void)noteClientID:(NSString *)clientID ofServiceRoot:(NSURL *)root
+{
+  if (!clientID.length || !root) return;
+  if (![clientID isEqualToString:[self clientIDOfServiceRoot:root]]) {
+    [self.secrets setSecrets:@{ @"client": clientID } forAccount:FCLClientAccountOf(root)];
+  }
+  if (self.clientID.length) return;
+  @synchronized (self) {
+    if ([_signIn.serviceRoot isEqual:root]) _signIn.clientID = clientID;
+  }
+}
+
 - (void)setClientID:(NSString *)clientID
 {
   @synchronized (self) {
@@ -336,7 +398,7 @@ static NSURL *FCLServiceRootOf(id said)
   NSURL *root = [self serviceRootForDatabaseScope:FCLDatabaseScopePrivate] ?: [self serviceRootForDatabaseScope:FCLDatabaseScopePublic];
   if (!root) return nil;
   id<ODataSecretStoring> secrets = self.secrets;
-  NSString *clientID = self.clientID;
+  NSString *clientID = self.clientID ?: [self clientIDOfServiceRoot:root];
   @synchronized (self) {
     if (!_signIn || ![_signIn.serviceRoot isEqual:root]) {
       _signIn = [[FCLSignIn alloc] initWithServiceRoot:root secrets:secrets];
@@ -392,7 +454,17 @@ static NSURL *FCLServiceRootOf(id said)
 
 - (void)signIn
 {
-  [[self signInIfAny] begin];
+  ODataSignIn *signIn = [self signInIfAny];
+  if (self.clientID.length || !signIn) {
+    [signIn begin];
+    return;
+  }
+  // As whom, the service says: asked each time, since it may say another
+  // than it did.
+  @synchronized (self) {
+    _signsInWhenLearnt = YES;
+  }
+  [signIn learn];
 }
 
 - (void)signInWithUser:(NSString *)user password:(NSString *)password
@@ -402,6 +474,9 @@ static NSURL *FCLServiceRootOf(id said)
 
 - (void)cancelSignIn
 {
+  @synchronized (self) {
+    _signsInWhenLearnt = NO;
+  }
   [[self signInIfAny] cancel];
 }
 
@@ -431,7 +506,13 @@ static NSURL *FCLServiceRootOf(id said)
 
 - (NSData *)metadataForDatabaseScope:(FCLDatabaseScope)scope error:(NSError **)error
 {
+  return [self metadataForDatabaseScope:scope transport:nil error:error];
+}
+
+- (NSData *)metadataForDatabaseScope:(FCLDatabaseScope)scope transport:(id<ODataTransport>)transport error:(NSError **)error
+{
   ODataClient *client = [self clientForDatabaseScope:scope];
+  if (transport) client.transport = transport;
   if (!client) {
     if (error) *error = [NSError fcl_errorWithCode:FCLErrorNotAuthenticated message:@"No service is named for the container."];
     return nil;
@@ -463,9 +544,20 @@ static NSURL *FCLServiceRootOf(id said)
 
 #pragma mark The sign-in's delegate (on the main thread)
 
+// Whether a sign-in waited for this, which it does no more.
+- (BOOL)takeSignsInWhenLearnt
+{
+  @synchronized (self) {
+    BOOL waited = _signsInWhenLearnt;
+    _signsInWhenLearnt = NO;
+    return waited;
+  }
+}
+
 - (void)signInDidLearn:(ODataSignIn *)signIn
 {
   [self answerStatus:signIn.isSignedIn ? FCLAccountStatusAvailable : FCLAccountStatusNoAccount error:nil];
+  if ([self takeSignsInWhenLearnt]) [signIn begin];
 }
 
 - (void)signIn:(ODataSignIn *)signIn showCode:(NSString *)code page:(NSURL *)page completePage:(NSURL *)completePage
@@ -490,13 +582,14 @@ static NSURL *FCLServiceRootOf(id said)
   @synchronized (self) {
     asking = _asking.count > 0;
   }
+  BOOL wanted = [self takeSignsInWhenLearnt];
   if (asking && signIn.kind == ODataSignInUnknown) {
     NSError *told = [error fcl_cloudKitError];
     if (told.code == FCLErrorInternalError) {
       told = [NSError errorWithDomain:FCLErrorDomain code:FCLErrorNetworkFailure userInfo:told.userInfo];
     }
     [self answerStatus:FCLAccountStatusCouldNotDetermine error:told];
-    return;
+    if (!wanted) return;
   }
   id<FCLAccountDelegate> delegate = self.accountDelegate;
   if ([delegate respondsToSelector:@selector(container:signInDidFail:)]) [delegate container:self signInDidFail:error];

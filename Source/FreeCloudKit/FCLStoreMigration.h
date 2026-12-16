@@ -31,6 +31,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)init FCL_UNAVAILABLE;
 // Compiled models (.momd, .mom) the store may have been made with.
 @property (nonatomic, copy) NSArray<NSURL *> *modelURLs;
+// Whether the store there was made, or brought over, by a container that
+// mirrored it (from its metadata alone).
++ (BOOL)isMirroredStoreAtURL:(nullable NSURL *)storeURL;
 // Those of the bundles and frameworks loaded.
 + (NSArray<NSURL *> *)modelURLsInLoadedBundles;
 // Whether there is a store there, of another model than this one (from its

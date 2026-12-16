@@ -2,12 +2,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #import "FCATenant.h"
-#import <ODataIncrementalStore/ODataOperationCall.h>
+#import "FCAServerCall.h"
 
-@implementation FCATenant {
-  void (^_checked)(BOOL, NSString *);
-  void (^_moved)(NSNumber *, NSError *);
-}
+@implementation FCATenant
 
 @dynamic name, displayName, group, storeKind, storeLocation, storeSchema, enabled, created;
 
@@ -61,6 +58,11 @@
 }
 
 #pragma mark What it knows
+
+- (NSString *)rowName
+{
+  return self.name;
+}
 
 - (BOOL)isUnsaved
 {
@@ -126,97 +128,47 @@
     done(NO, @"Not saved yet: the server has no such tenant.");
     return;
   }
-  _checked = [done copy];
-  ODataOperationCall *call = [ODataOperationCall callOfOperation:@"CheckTenant" inContext:self.managedObjectContext];
-  call.parameters = @{ @"Name": self.name };
-  [call invokeWithTarget:self action:@selector(checkDidEnd:)];
+  [FCAServerCall call:@"CheckTenant" with:@{ @"Name": self.name } inContext:self.managedObjectContext then:^(id result, NSError *error) {
+    NSDictionary *found = [FCAServerCall valuesOf:result];
+    if (found) done([found[@"Ready"] boolValue], [self wordsFor:found]);
+    else done(NO, error.localizedDescription ?: @"The server did not say.");
+  }];
 }
 
-- (void)checkDidEnd:(ODataOperationCall *)call
+// What a check found, in words.
+- (NSString *)wordsFor:(NSDictionary *)found
 {
-  void (^done)(BOOL, NSString *) = _checked;
-  _checked = nil;
-  if (!done) return;
-  NSDictionary *found = [call.result isKindOfClass:[NSDictionary class]] ? call.result : nil;
-  if (!found) {
-    done(NO, call.error.localizedDescription ?: @"The server did not say.");
-    return;
-  }
   BOOL ready = [found[@"Ready"] boolValue];
   NSString *words = ready ? @"Both its databases open."
                           : [NSString stringWithFormat:@"Its private database: %@. Its public database: %@.", found[@"Private"], found[@"Public"]];
   if (ready && !self.enabled.boolValue) words = [words stringByAppendingString:@" It is not enabled, so its devices are not served."];
-  done(ready, words);
+  return words;
 }
 
 - (void)moveToStorageOfKind:(NSString *)kind location:(NSString *)location schema:(NSString *)schema then:(void (^)(NSNumber *, NSError *))done
 {
-  _moved = [done copy];
   NSMutableDictionary *parameters = [@{ @"Name": self.name ?: @"", @"StoreKind": kind } mutableCopy];
   if (location.length) parameters[@"StoreLocation"] = location;
   if (schema.length) parameters[@"StoreSchema"] = schema;
-  ODataOperationCall *call = [ODataOperationCall callOfOperation:@"MoveTenant" inContext:self.managedObjectContext];
-  call.parameters = parameters;
-  [call invokeWithTarget:self action:@selector(moveDidEnd:)];
-}
-
-- (void)moveDidEnd:(ODataOperationCall *)call
-{
-  void (^done)(NSNumber *, NSError *) = _moved;
-  _moved = nil;
-  NSDictionary *found = [call.result isKindOfClass:[NSDictionary class]] ? call.result : nil;
-  if (found) {
-    // Where it is now, as the server says it.
-    NSManagedObjectContext *context = self.managedObjectContext;
-    [context refreshObject:self mergeChanges:NO];
-    NSFetchRequest *again = [NSFetchRequest fetchRequestWithEntityName:@"Tenant"];
-    again.predicate = [NSPredicate predicateWithFormat:@"SELF == %@", self];
-    [context executeFetchRequest:again error:NULL];
-  }
-  if (!done) return;
-  if (found) {
+  [FCAServerCall call:@"MoveTenant" with:parameters inContext:self.managedObjectContext then:^(id result, NSError *error) {
+    NSDictionary *found = [FCAServerCall valuesOf:result];
+    if (!found) {
+      done(nil, error ?: [FCAServerCall errorSaying:@"The server did not say whether it moved the tenant."]);
+      return;
+    }
+    [self readAgain];
     done([found[@"Rows"] isKindOfClass:[NSNumber class]] ? found[@"Rows"] : @0, nil);
-  } else {
-    done(nil, call.error ?: [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreSaveError
-                                            userInfo:@{ NSLocalizedDescriptionKey: @"The server did not say whether it moved the tenant." }]);
-  }
+  }];
 }
 
-@end
-
-@implementation NSManagedObjectModel (FCATenants)
-
-static NSAttributeDescription *FCATenantAttribute(NSString *name, NSAttributeType type, BOOL optional, NSDictionary *userInfo)
+// As the server has it now.
+- (void)readAgain
 {
-  NSAttributeDescription *attribute = [[NSAttributeDescription alloc] init];
-  attribute.name = name;
-  attribute.attributeType = type;
-  attribute.optional = optional;
-  if (userInfo) attribute.userInfo = userInfo;
-  return attribute;
-}
-
-+ (NSManagedObjectModel *)fca_adminModel
-{
-  // As the server's registry has it (Server/FCLTenant.m), less what it
-  // serves no one: a connection's password.
-  NSEntityDescription *tenant = [[NSEntityDescription alloc] init];
-  tenant.name = @"Tenant";
-  tenant.managedObjectClassName = NSStringFromClass([FCATenant class]);
-  tenant.userInfo = @{ @"OData.entitySet": @"Tenants" };
-  tenant.properties = @[
-    FCATenantAttribute(@"name", NSStringAttributeType, NO, @{ @"OData.key": @"YES" }),
-    FCATenantAttribute(@"displayName", NSStringAttributeType, YES, nil),
-    FCATenantAttribute(@"group", NSStringAttributeType, YES, nil),
-    FCATenantAttribute(@"storeKind", NSStringAttributeType, YES, nil),
-    FCATenantAttribute(@"storeLocation", NSStringAttributeType, YES, nil),
-    FCATenantAttribute(@"storeSchema", NSStringAttributeType, YES, nil),
-    FCATenantAttribute(@"enabled", NSBooleanAttributeType, YES, nil),
-    FCATenantAttribute(@"created", NSDateAttributeType, YES, @{ @"OData.computed": @"YES" }),
-  ];
-  NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
-  model.entities = @[ tenant ];
-  return model;
+  NSManagedObjectContext *context = self.managedObjectContext;
+  [context refreshObject:self mergeChanges:NO];
+  NSFetchRequest *again = [NSFetchRequest fetchRequestWithEntityName:@"Tenant"];
+  again.predicate = [NSPredicate predicateWithFormat:@"SELF == %@", self];
+  [context executeFetchRequest:again error:NULL];
 }
 
 @end

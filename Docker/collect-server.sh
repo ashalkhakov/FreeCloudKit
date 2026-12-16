@@ -1,9 +1,9 @@
 #!/bin/bash
-# What fcl-serve (and momc beside it) needs at run time, copied into a root
+# What fcl-serve (and fcltool and momc beside it) needs at run time, copied into a root
 # of its own at the paths it was built with, for an image FROM scratch
 # (Docker/server.Dockerfile), as LogBook's server's is:
 #
-#   * the two executables, in /app;
+#   * the three executables, in /app;
 #   * every library ldd finds for them, and for the SQL stores the server
 #     loads by name (FreeCoreData's PostgreSQL and MySQL ones, StoreKind);
 #   * the framework bundles, which gnustep-base looks for;
@@ -27,7 +27,7 @@ export LD_LIBRARY_PATH="/opt/gnustep/lib:${LD_LIBRARY_PATH:-}"
 
 mkdir -p "$root/app" "$root/data" "$root/tmp" "$root/etc"
 chmod 1777 "$root/tmp"
-tools="fcl-serve momc"
+tools="fcl-serve fcltool momc"
 for tool in $tools; do cp -L "$(command -v "$tool")" "$root/app/"; done
 
 # A library and what it links: the stack's as they are (links into the

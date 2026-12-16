@@ -84,10 +84,11 @@ place (`CLLocation`) or a list of these. Set a to-one field to a
 `CKReference` or a `CKRecordID`; it reads back as a `CKReference`. Setting
 a field to nil clears it.
 
-Record types and fields come from the server's model. Saving a record
-whose type the server does not have fails with `CKErrorUnknownItem`; a
-field it does not have, or a value of the wrong class, fails with
-`CKErrorInvalidArguments`.
+Record types and fields come from the schema [deployed to the
+container](server.md#deploying-a-model), which is made from a Core Data
+model. Saving a record whose type the server does not have fails with
+`CKErrorUnknownItem`; a field it does not have, or a value of the wrong
+class, fails with `CKErrorInvalidArguments`.
 
 ### Two zones, two namings
 
@@ -300,7 +301,7 @@ CKRecordZone *trips = [[CKRecordZone alloc] initWithZoneName:@"Trips"];
 ```
 
 - Record types and fields in a zone you created are named as in the
-  default zone (`Note`, `title`). All zones share the server's model.
+  default zone (`Note`, `title`). All zones share the container's schema.
 - A record stays in the zone it was created in (a Core Data container moves
   the records of objects it shares, see
   [below](#differences-from-cloudkit)). Its name is unique within
@@ -476,8 +477,8 @@ What differs from Apple's:
 ## Differences from CloudKit
 
 - **No schema on demand.** CloudKit's development environment creates a
-  record type the first time you save one. Here every type must be an
-  entity of the server's model.
+  record type the first time you save one. Here, as in its production
+  environment, every type must have been deployed.
 - **A list or location field needs the attribute marked in the model**
   ([Lists](#lists), [Locations](#locations)). CloudKit decides a field's
   type from the first value saved.
@@ -518,7 +519,7 @@ What differs from Apple's:
   restart.
 - **`CKReferenceActionDeleteSelf` is not enforced.** What happens to a
   record when the record it refers to is deleted is decided by the delete
-  rule in the server's model.
+  rule in the deployed model.
 - **A record ID made from a name alone is searched for in every record
   type.** That is one batched request covering all types. IDs taken from records
   you fetched or created already know their type.

@@ -13,7 +13,7 @@
 // The names the server answers at itself, under its service root.
 + (NSSet<NSString *> *)reservedNames
 {
-  return [NSSet setWithArray:@[ @"private", @"public", @"shared", @"admin", @"tenants", @"health", @"ready", @"metrics" ]];
+  return [NSSet setWithArray:@[ @"private", @"public", @"shared", @"admin", @"console", @"tenants", @"health", @"ready", @"metrics" ]];
 }
 
 + (NSString *)problemWithName:(NSString *)name
@@ -148,7 +148,7 @@ static NSAttributeDescription *FCLTenantAttribute(NSString *name, NSAttributeTyp
   return attribute;
 }
 
-+ (NSManagedObjectModel *)fcl_tenantRegistryModel
++ (NSEntityDescription *)fcl_tenantEntity
 {
   NSEntityDescription *tenant = [[NSEntityDescription alloc] init];
   tenant.name = @"Tenant";
@@ -166,9 +166,7 @@ static NSAttributeDescription *FCLTenantAttribute(NSString *name, NSAttributeTyp
     FCLTenantAttribute(@"enabled", NSBooleanAttributeType, NO, @YES, nil),
     FCLTenantAttribute(@"created", NSDateAttributeType, YES, nil, @{ ODataUserInfoComputed: @"YES" }),
   ];
-  NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
-  model.entities = @[ tenant ];
-  return model;
+  return tenant;
 }
 
 @end

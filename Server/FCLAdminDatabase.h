@@ -1,35 +1,48 @@
-// FCLAdminDatabase — the admin API: the tenant registry, served to the
-// server's administrators.
+// FCLAdminDatabase — the admin API: the server's containers and tenants,
+// served to whoever manages them.
 // Copyright (C) 2026 FreeCloudKit contributors
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //
-// An OData service over the registry (FCLTenantRegistry.h), at
+// An OData service over the registers (FCLRegisters.h), at
 // <ServiceRoot>admin/:
 //
+//   Containers                   the containers: read, changed (PATCH:
+//                                DisplayName, ShareURL; an administrator
+//                                Owner and Enabled too) and removed (DELETE:
+//                                the row; its stores and its schema are left
+//                                where they are). One is added by deploying
+//                                to it (FCLContainerHandler.h)
+//   CheckContainer (an action)   {"Identifier": "iCloud.org.example.Notes"}:
+//                                its two stores opened now, and what came
+//                                of it
+//   DeploySchema (an action)     {"Identifier": ..., "Schema": the schema's
+//                                JSON (FCLSchema.h), as a string, "Tries":
+//                                true to be told what it would do}: what
+//                                PUT <container>/schema does and answers
+//   ContainerSchema(Identifier)  (a function) the schema a container has,
+//                                its JSON as a string
 //   Tenants                      the tenants: read, added (POST), changed
 //                                (PATCH: DisplayName, Group, Enabled, and
 //                                the password in StoreLocation) and
 //                                removed (DELETE: the row; its stores are
 //                                left where they are)
-//   CheckTenant (an action)      {"Name": "acme"}: the tenant's two stores
-//                                opened now, and what came of it
+//   CheckTenant (an action)      {"Name": "acme"}: the stores of the
+//                                tenant's containers opened now, and what
+//                                came of it
 //   MoveTenant (an action)       {"Name": "acme", "StoreKind": ...,
 //                                "StoreLocation": ..., "StoreSchema": ...}:
 //                                the tenant's data moved to that storage
 //                                (FCLTenantRegistry.h); it answers when
 //                                the move is done
+//   Manager() (a function)       who asks, and what they may do: User,
+//                                Administrator, AddsContainers
 //
-// Who may use it:
-//
-//   a sign-in set    the users the Administrators setting lists (their
-//                    subjects), and no one else: 403. No one: $metadata
-//                    alone (how to sign in), else 401
-//   no sign-in set   everyone who reaches the server, if it listens on
-//                    loopback only (Localhost YES, the default); else no
-//                    one: 403
+// Who may use it is FCLAdministration's: an administrator has all of it;
+// whoever else is signed in has the containers they own, and no tenants;
+// no one has $metadata alone (how to sign in), else 401.
 //
 // It is the application's module: mounted at its root's path, the
-// registry's store a readiness check named "tenants".
+// registers' stores a readiness check named "tenants".
 
 #pragma once
 #import <ODataService/ODataServer.h>
@@ -38,14 +51,10 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @interface FCLAdminDatabase : NSObject <HSModule, HSHandler, HSErrorFormatting, HSReadinessCheck>
-// administrators: the subjects let in. asksWhoIsAsking: whether the server
-// has a sign-in set. loopbackOnly: whether it listens on loopback only.
-- (instancetype)initWithRegistry:(FCLTenantRegistry *)registry serviceRoot:(NSURL *)serviceRoot administrators:(NSSet<NSString *> *)administrators
-                 asksWhoIsAsking:(BOOL)asksWhoIsAsking loopbackOnly:(BOOL)loopbackOnly NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithTenants:(FCLTenantRegistry *)tenants containers:(FCLContainerRegistry *)containers serviceRoot:(NSURL *)serviceRoot
+                 administration:(FCLAdministration *)administration NS_DESIGNATED_INITIALIZER;
 - (instancetype)init FCL_UNAVAILABLE;
 @property (nonatomic, readonly) ODataService *service;
-// Whether anyone at all can use it, as the server is set up.
-@property (nonatomic, readonly, getter=isReachable) BOOL reachable;
 @end
 
 NS_ASSUME_NONNULL_END

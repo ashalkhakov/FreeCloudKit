@@ -122,6 +122,9 @@ FCL_EXPORT NSString * const FCLSubscriptionEntityName;      // @"FCLSubscription
 FCL_EXPORT NSString * const FCLPushDeviceEntityName;        // @"FCLPushDevice"
 FCL_EXPORT NSString * const FCLShareEntityName;             // @"FCLShare"
 FCL_EXPORT NSString * const FCLDeviceHeader;                // @"FCL-Device"
+// With a service's $metadata: the identity provider's client its apps sign
+// in as, when it says.
+FCL_EXPORT NSString * const FCLClientIDHeader;              // @"FCL-Client-ID"
 // The annotation a service's $metadata has on a Binary property that is a
 // file (CKAsset): what a model made ready for the cloud says of each
 // Binary attribute kept outside its store.
@@ -147,6 +150,9 @@ FCL_EXPORT NSString * const FCLAssetAnnotation;             // @"FreeCloudKit.As
 @interface NSEntityDescription (FCLModel)
 // The entity it derives from that derives from none.
 - (NSEntityDescription *)fcl_rootEntity;
+// What its userInfo, or the nearest of those it derives from, says of its
+// direction (ODataSync.direction), in small letters; nil: nothing.
+- (nullable NSString *)fcl_direction;
 // Whether its objects are exchanged with the service.
 - (BOOL)fcl_isMirrored;
 // Whether they are the service's to change: what is changed of them here

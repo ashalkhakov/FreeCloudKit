@@ -8,7 +8,9 @@
 //   FreeCloudKitAdmin --self-test http://127.0.0.1:8080/admin/
 //       then the app driven as an administrator would against that server
 //       (one that lets it in without asking: on loopback, with no
-//       sign-in): a tenant added, refused under a name no tenant can
+//       sign-in). With -FCATestModel <Notes.momd>, a container added by
+//       deploying that model, as previewed, then given to someone, checked
+//       and removed. Then a tenant added, refused under a name no tenant can
 //       have, saved, checked, moved to other storage, changed, read
 //       again and removed.
 //

@@ -3,6 +3,7 @@
 
 #import "FCAAppController.h"
 #import "FCAMainWindowController.h"
+#import "FCAManager.h"
 #import "FCASelectors.h"
 #import "FCASelfTest.h"
 #import "FCAStore.h"
@@ -10,7 +11,7 @@
 
 // Check for Updates…, in MainMenu.xib.
 static const NSInteger FCACheckForUpdatesTag = 1001;
-static NSString * const FCAHelpPage = @"https://github.com/ashalkhakov/FreeCloudKit/blob/main/docs/server.md#tenants";
+static NSString * const FCAHelpPage = @"https://github.com/ashalkhakov/FreeCloudKit/blob/main/docs/server.md";
 
 @implementation FCAAppController {
   ODataSignIn *_signIn;
@@ -51,7 +52,7 @@ static NSString * const FCAHelpPage = @"https://github.com/ashalkhakov/FreeCloud
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender
 {
-  return !_tenantsWindow || [_tenantsWindow shouldClose] ? NSTerminateNow : NSTerminateCancel;
+  return !_window || [_window shouldClose] ? NSTerminateNow : NSTerminateCancel;
 }
 
 - (void)showPanelWithServer:(NSString *)address connecting:(BOOL)connecting
@@ -62,45 +63,65 @@ static NSString * const FCAHelpPage = @"https://github.com/ashalkhakov/FreeCloud
   [_panel showWithServer:address connecting:connecting];
 }
 
-- (void)closeTenants
+- (void)closeWindow
 {
-  FCAMainWindowController *window = _tenantsWindow;
-  _tenantsWindow = nil;
+  FCAMainWindowController *window = _window;
+  _window = nil;
   [window close];
 }
 
 - (void)connectPanel:(FCAConnectPanel *)panel didConnect:(ODataSignIn *)signIn
 {
+  // (Kept while it is asked: one the server refuses can sign out.)
+  _signIn = signIn;
   NSError *error = nil;
   FCAStore *store = [FCAStore storeSignedIn:signIn error:&error];
-  FCAMainWindowController *window = store ? [[FCAMainWindowController alloc] initWithStore:store] : nil;
-  if (!window || ![window load:&error]) {
-    [panel showSaying:[NSString stringWithFormat:@"%@ did not show its tenants: %@", signIn.serviceRoot.host,
-                                                 error.localizedDescription ?: @"it did not say why."]];
+  if (!store) {
+    [self panel:panel show:error of:signIn];
     return;
   }
-  _signIn = signIn;
-  _tenantsWindow = window;
+  [FCAManager askInContext:store.context then:^(FCAManager *manager, NSError *refusal) {
+    // (The user may have gone on to another server meanwhile.)
+    if (panel == self->_panel) [self show:store to:manager signedIn:signIn refused:refusal];
+  }];
+}
+
+- (void)show:(FCAStore *)store to:(FCAManager *)manager signedIn:(ODataSignIn *)signIn refused:(NSError *)refusal
+{
+  NSError *error = refusal;
+  FCAMainWindowController *window = manager ? [[FCAMainWindowController alloc] initWithStore:store manager:manager] : nil;
+  if (!window || ![window load:&error]) {
+    [self panel:_panel show:error of:signIn];
+    return;
+  }
+  _window = window;
   [window showWindow:nil];
-  [panel close];
+  // Closed after the other is open: it is not the last.
+  [_panel close];
   _panel = nil;
+}
+
+- (void)panel:(FCAConnectPanel *)panel show:(NSError *)error of:(ODataSignIn *)signIn
+{
+  [panel showSaying:[NSString stringWithFormat:@"%@ shows you nothing to manage: %@", signIn.serviceRoot.host,
+                                               error.localizedDescription ?: @"it did not say why."]];
 }
 
 - (IBAction)connect:(id)sender
 {
-  if (_tenantsWindow && ![_tenantsWindow shouldClose]) return;
-  // The panel up before the tenants' window closes: it is not the last.
+  if (_window && ![_window shouldClose]) return;
+  // The panel up before the server's window closes: it is not the last.
   [self showPanelWithServer:nil connecting:NO];
-  [self closeTenants];
+  [self closeWindow];
 }
 
 - (IBAction)signOut:(id)sender
 {
-  if (_tenantsWindow && ![_tenantsWindow shouldClose]) return;
+  if (_window && ![_window shouldClose]) return;
   [_signIn signOut];
   _signIn = nil;
   [self showPanelWithServer:nil connecting:NO];
-  [self closeTenants];
+  [self closeWindow];
 }
 
 - (IBAction)checkForUpdates:(id)sender

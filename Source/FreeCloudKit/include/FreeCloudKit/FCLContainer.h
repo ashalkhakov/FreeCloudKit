@@ -17,8 +17,13 @@
 //   2. by the user: the defaults key FCLServiceRoots, a dictionary of
 //      container identifier to service root
 //      (defaults write org.example.Notes FCLServiceRoots -dict iCloud.org.example.Notes https://cloud.example.org/notes/);
-//   3. by the app: its Info.plist's FCLContainers, a dictionary of
-//      container identifier to { ServiceRoot = "https://..."; ClientID = "..."; }.
+//   3. by the user, for every app at once: the defaults key FCLServer, a
+//      FreeCloudKit server's address (defaults write -g FCLServer
+//      https://cloud.example.org/): the container is at
+//      <FCLServer>/<container identifier>/ on it;
+//   4. by the app: its Info.plist's FCLContainers, a dictionary of
+//      container identifier to { ServiceRoot = "https://..."; ClientID = "..."; },
+//      then its Info.plist's FCLServer, a server's address as above.
 //
 // With none, there is no account (CKAccountStatusNoAccount), and a store
 // that would sync with the container stays on the device, as on a Mac
@@ -115,7 +120,8 @@ FCL_EXPORT NSNotificationName const FCLAccountChangedNotification;   // CKAccoun
 @property (nonatomic, strong, null_resettable) id<ODataSecretStoring> secrets;
 // The identity provider's client that OpenID Connect's device flow signs
 // in with. Set: this; else the app's Info.plist's (FCLContainers,
-// ClientID).
+// ClientID); with neither, the one the service says its apps sign in as
+// (docs/server.md, ClientID), which this does not answer.
 @property (nonatomic, copy, nullable) NSString *clientID;
 @property (nonatomic, weak, nullable) id<FCLAccountDelegate> accountDelegate;
 // What the service asks of who signs in; unknown until it was asked

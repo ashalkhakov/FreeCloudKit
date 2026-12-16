@@ -86,7 +86,7 @@
 {
   _page = completePage ?: page;
   _statusLabel.stringValue = [NSString stringWithFormat:@"Open %@ in a browser, on any device, and enter this code. "
-                                                        @"The tenants are shown once you have signed in.", page.absoluteString];
+                                                        @"What you manage is shown once you have signed in.", page.absoluteString];
   _codeLabel.stringValue = code;
   _codeLabel.hidden = NO;
   _openPageButton.hidden = NO;
@@ -105,9 +105,7 @@
 - (void)connected
 {
   if (_keepsServer) [[NSUserDefaults standardUserDefaults] setObject:_serverField.stringValue forKey:@"FCAServer"];
-  [self waiting:NO said:@""];
-  // The tenants' window open before this one closes: closed first, this
-  // would be the app's last window, and the app would quit.
+  [self waiting:YES said:@"Asking the server what you manage…"];
   [_delegate connectPanel:self didConnect:_signIn];
 }
 

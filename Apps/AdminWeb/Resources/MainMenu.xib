@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.Cocoa.XIB" version="3.0" toolsVersion="24127" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none">
+    <dependencies>
+        <deployment version="101200" identifier="macosx"/>
+        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="24127"/>
+    </dependencies>
+    <objects>
+        <customObject id="-2" userLabel="File's Owner" customClass="NSApplication">
+            <connections>
+                <outlet property="delegate" destination="appController" id="applicationDelegate"/>
+            </connections>
+        </customObject>
+        <customObject id="-1" userLabel="First Responder" customClass="FirstResponder"/>
+        <customObject id="-3" userLabel="Application" customClass="NSObject"/>
+        <customObject id="appController" customClass="FCAAppController"/>
+        <menu title="Main Menu" systemMenu="main" id="mainMenu">
+            <items>
+                <menuItem title="FreeCloudKitAdmin" id="appMenuItem">
+                    <menu key="submenu" title="FreeCloudKitAdmin" systemMenu="apple" id="appMenu">
+                        <items>
+                            <menuItem title="About FreeCloudKitAdmin" id="about">
+                                <connections>
+                                    <action selector="orderFrontStandardAboutPanel:" target="-1" id="aboutAction"/>
+                                </connections>
+                            </menuItem>
+                        </items>
+                    </menu>
+                </menuItem>
+                <menuItem title="File" id="fileMenuItem">
+                    <menu key="submenu" title="File" id="fileMenu">
+                        <items>
+                            <menuItem title="Sign Out" id="signOut">
+                                <connections>
+                                    <action selector="signOut:" target="appController" id="signOutAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="fileSeparator1"/>
+                            <menuItem title="Save" keyEquivalent="s" id="save">
+                                <connections>
+                                    <action selector="save:" target="-1" id="saveAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Revert to Saved" id="revert">
+                                <connections>
+                                    <action selector="revertChanges:" target="-1" id="revertAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Reload" keyEquivalent="r" id="reload">
+                                <connections>
+                                    <action selector="reload:" target="-1" id="reloadAction"/>
+                                </connections>
+                            </menuItem>
+                        </items>
+                    </menu>
+                </menuItem>
+                <menuItem title="Edit" id="editMenuItem">
+                    <menu key="submenu" title="Edit" id="editMenu">
+                        <items>
+                            <menuItem title="Undo" keyEquivalent="z" id="undo">
+                                <connections>
+                                    <action selector="undo:" target="-1" id="undoAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Redo" keyEquivalent="z" id="redo">
+                                <modifierMask key="keyEquivalentModifierMask" shift="YES" command="YES"/>
+                                <connections>
+                                    <action selector="redo:" target="-1" id="redoAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="editSeparator1"/>
+                            <menuItem title="Cut" keyEquivalent="x" id="cut">
+                                <connections>
+                                    <action selector="cut:" target="-1" id="cutAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Copy" keyEquivalent="c" id="copy">
+                                <connections>
+                                    <action selector="copy:" target="-1" id="copyAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Paste" keyEquivalent="v" id="paste">
+                                <connections>
+                                    <action selector="paste:" target="-1" id="pasteAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Select All" keyEquivalent="a" id="selectAll">
+                                <connections>
+                                    <action selector="selectAll:" target="-1" id="selectAllAction"/>
+                                </connections>
+                            </menuItem>
+                        </items>
+                    </menu>
+                </menuItem>
+                <menuItem title="Container" id="containerMenuItem">
+                    <menu key="submenu" title="Container" id="containerMenu">
+                        <items>
+                            <menuItem title="New Container…" id="newContainer">
+                                <connections>
+                                    <action selector="addContainer:" target="-1" id="newContainerAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Deploy a Model…" keyEquivalent="d" id="deployModel">
+                                <connections>
+                                    <action selector="deployModel:" target="-1" id="deployModelAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Save Schema" id="exportSchema">
+                                <connections>
+                                    <action selector="exportSchema:" target="-1" id="exportSchemaAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="containerSeparator1"/>
+                            <menuItem title="Check" keyEquivalent="k" id="checkContainer">
+                                <connections>
+                                    <action selector="checkContainer:" target="-1" id="checkContainerAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="containerSeparator2"/>
+                            <menuItem title="Remove…" id="removeContainer">
+                                <connections>
+                                    <action selector="removeContainer:" target="-1" id="removeContainerAction"/>
+                                </connections>
+                            </menuItem>
+                        </items>
+                    </menu>
+                </menuItem>
+                <menuItem title="Tenant" id="tenantMenuItem">
+                    <menu key="submenu" title="Tenant" id="tenantMenu">
+                        <items>
+                            <menuItem title="New Tenant" id="newTenant">
+                                <connections>
+                                    <action selector="addTenant:" target="-1" id="newTenantAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Move to Other Storage…" id="moveTenant">
+                                <connections>
+                                    <action selector="moveTenant:" target="-1" id="moveTenantAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="tenantSeparator1"/>
+                            <menuItem title="Check" keyEquivalent="k" id="checkTenant">
+                                <modifierMask key="keyEquivalentModifierMask" shift="YES" command="YES"/>
+                                <connections>
+                                    <action selector="checkTenant:" target="-1" id="checkTenantAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="tenantSeparator2"/>
+                            <menuItem title="Remove…" id="removeTenant">
+                                <connections>
+                                    <action selector="removeTenant:" target="-1" id="removeTenantAction"/>
+                                </connections>
+                            </menuItem>
+                        </items>
+                    </menu>
+                </menuItem>
+                <menuItem title="Help" id="helpMenuItem">
+                    <menu key="submenu" title="Help" systemMenu="help" id="helpMenu">
+                        <items>
+                            <menuItem title="FreeCloudKitAdmin Help" keyEquivalent="?" id="help">
+                                <connections>
+                                    <action selector="showHelp:" target="appController" id="helpAction"/>
+                                </connections>
+                            </menuItem>
+                        </items>
+                    </menu>
+                </menuItem>
+            </items>
+        </menu>
+    </objects>
+</document>

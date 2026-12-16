@@ -1,5 +1,5 @@
-// FreeCloudKitAdmin on AppKit (macOS and GNUstep): the tenants of an
-// fcl-serve, for whoever runs it. MainMenu.xib makes the rest.
+// FreeCloudKitAdmin on AppKit (macOS and GNUstep): an fcl-serve's containers
+// and tenants, for whoever manages them. MainMenu.xib makes the rest.
 // Copyright (C) 2026 FreeCloudKit contributors
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //

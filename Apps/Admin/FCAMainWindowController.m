@@ -2,96 +2,79 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #import "FCAMainWindowController.h"
-#import "FCAMoveSheetController.h"
+#import "FCAContainersController.h"
+#import "FCAManager.h"
 #import "FCASelectors.h"
 #import "FCASelfTest.h"
 #import "FCAStore.h"
 #import "FCATenant.h"
+#import "FCATenantsController.h"
+
+// The tabs, by their identifiers in the XIB.
+static NSString * const FCAContainersTab = @"containers";
+static NSString * const FCATenantsTab = @"tenants";
 
 @implementation FCAMainWindowController
 
-- (instancetype)initWithStore:(FCAStore *)store
+- (instancetype)initWithStore:(FCAStore *)store manager:(FCAManager *)manager
 {
   self = [super initWithWindowNibName:@"MainWindow"];
   if (!self) return nil;
   _store = store;
+  _manager = manager;
   return self;
-}
-
-- (NSArray<NSString *> *)storageTitles
-{
-  return [FCATenant storageTitles];
 }
 
 - (void)windowDidLoad
 {
   [super windowDidLoad];
-  if (_store.root) self.window.title = [NSString stringWithFormat:@"Tenants of %@", _store.root.host];
-  _tenants.sortDescriptors = @[ [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES] ];
+  if (_store.root) self.window.title = _store.root.host;
+  _containers = [[FCAContainersController alloc] initWithStore:_store manager:_manager];
+  [self show:_containers inTab:FCAContainersTab];
+  if (_manager.isAdministrator) {
+    _tenants = [[FCATenantsController alloc] initWithStore:_store];
+    [self show:_tenants inTab:FCATenantsTab];
+  } else {
+    [_tabs removeTabViewItem:[self tab:FCATenantsTab]];
+  }
   [self say:@""];
-  [self showChosen];
+  for (FCAListController *list in [self lists]) [list showChosen];
 }
 
-- (FCATenant *)chosen
+- (NSTabViewItem *)tab:(NSString *)identifier
 {
-  return _tenants.selectedObjects.firstObject;
+  return [_tabs tabViewItemAtIndex:[_tabs indexOfTabViewItemWithIdentifier:identifier]];
+}
+
+- (void)show:(FCAListController *)list inTab:(NSString *)identifier
+{
+  list.desk = self;
+  NSView *place = [self tab:identifier].view;
+  list.view.frame = place.bounds;
+  [place addSubview:list.view];
+}
+
+- (NSArray<FCAListController *> *)lists
+{
+  return _tenants ? @[ _containers, _tenants ] : @[ _containers ];
 }
 
 - (BOOL)load:(NSError **)error
 {
   [self window];
-  NSArray<FCATenant *> *found = [FCATenant tenantsInContext:_store.context error:error];
-  if (!found) return NO;
-  [self showTenants:found choosing:[self chosen].name];
+  for (FCAListController *list in [self lists]) {
+    if (![list load:error]) return NO;
+  }
   return YES;
 }
 
-// The list: those tenants, then those not saved yet, the one of that name
-// chosen.
-- (void)showTenants:(NSArray<FCATenant *> *)saved choosing:(NSString *)chosen
-{
-  NSMutableArray<FCATenant *> *shown = [NSMutableArray array];
-  for (FCATenant *each in saved) {
-    if (each.managedObjectContext && !each.isDeleted && !each.isUnsaved) [shown addObject:each];
-  }
-  [shown addObjectsFromArray:[FCATenant unsavedTenantsInContext:_store.context]];
-  _tenants.content = shown;
-  for (FCATenant *each in shown) {
-    if (chosen && [each.name isEqualToString:chosen]) [_tenants setSelectedObjects:@[ each ]];
-  }
-  [_tenants rearrangeObjects];
-  [self showChosen];
-}
-
-#pragma mark What is shown
+#pragma mark What is said
 
 - (void)say:(NSString *)status
 {
   _statusLabel.stringValue = status ?: @"";
 }
 
-// What can be written and done with the tenant chosen: its name and its
-// storage while it is not saved yet; a check and a move once it is.
-- (void)showChosen
-{
-  FCATenant *tenant = [self chosen];
-  BOOL unsaved = tenant.isUnsaved;
-  _nameField.enabled = tenant && unsaved;
-  _kindPopUp.enabled = tenant && unsaved;
-  _schemaField.enabled = tenant && unsaved;
-  _locationField.enabled = tenant && tenant.takesLocation;
-  _removeButton.enabled = tenant != nil;
-  _moveButton.enabled = tenant && !unsaved;
-  _checkButton.enabled = tenant && !unsaved;
-}
-
-- (void)tableViewSelectionDidChange:(NSNotification *)notification
-{
-  [self say:@""];
-  [self showChosen];
-}
-
-// What the server (or the store) refused, in its words.
 - (void)show:(NSError *)error doing:(NSString *)what
 {
   NSString *why = error.localizedDescription ?: @"The server did not say why.";
@@ -103,85 +86,40 @@
   [alert beginSheetModalForWindow:self.window completionHandler:nil];
 }
 
-// The field being written in taken into its tenant.
+- (void)tabView:(NSTabView *)tabView didSelectTabViewItem:(NSTabViewItem *)item
+{
+  [self say:@""];
+}
+
+#pragma mark What is written
+
 - (BOOL)commit
 {
-  return [self.window makeFirstResponder:nil] && [_tenants commitEditing];
-}
-
-#pragma mark What the user asks for
-
-- (IBAction)addTenant:(id)sender
-{
-  if (![self commit]) return;
-  FCATenant *tenant = [FCATenant newTenantInContext:_store.context];
-  [_tenants addObject:tenant];
-  [_tenants setSelectedObjects:@[ tenant ]];
-  [self showChosen];
-  [self say:@"Give it a name and the group whose users are its own, then save."];
-  [self.window makeFirstResponder:_nameField];
-}
-
-- (IBAction)removeTenant:(id)sender
-{
-  FCATenant *tenant = [self chosen];
-  if (!tenant || ![self commit]) return;
-  if (tenant.isUnsaved) {
-    [_tenants removeObject:tenant];
-    [_store.context deleteObject:tenant];
-    [_store.context processPendingChanges];
-    [self showChosen];
-    return;
+  for (FCAListController *list in [self lists]) {
+    if (![list commit]) return NO;
   }
-  if ([FCASelfTest isRunning]) {
-    [self remove:tenant];
-    return;
-  }
-  NSAlert *alert = [[NSAlert alloc] init];
-  alert.messageText = [NSString stringWithFormat:@"Remove the tenant “%@”?", tenant.name];
-  alert.informativeText = @"Its devices are no longer served. Its data stays where it is kept.";
-  [alert addButtonWithTitle:@"Remove"];
-  [alert addButtonWithTitle:@"Cancel"];
-  [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse answer) {
-    if (answer == NSAlertFirstButtonReturn) [self remove:tenant];
-  }];
-}
-
-- (void)remove:(FCATenant *)tenant
-{
-  NSString *name = tenant.name;
-  [_tenants removeObject:tenant];
-  [_store.context deleteObject:tenant];
-  NSError *error = nil;
-  if ([_store save:&error]) {
-    [self say:[NSString stringWithFormat:@"Removed %@.", name]];
-  } else {
-    [_store revert];
-    [self reload:nil];
-    [self show:error doing:[NSString stringWithFormat:@"%@ was not removed", name]];
-  }
-  [self showChosen];
+  return YES;
 }
 
 - (IBAction)save:(id)sender
 {
   if (![self commit]) return;
   NSError *error = nil;
-  NSString *chosen = [self chosen].name;
+  NSMutableArray<NSString *> *chosen = [NSMutableArray array];
+  for (FCAListController *list in [self lists]) [chosen addObject:list.chosen.rowName ?: @""];
   BOOL saved = [_store save:&error];
-  // Refused, a tenant may have been made again: the list anew.
-  [self showTenants:_tenants.content ?: @[] choosing:chosen];
-  if (saved) {
-    [self say:@"Saved."];
-  } else {
-    [self show:error doing:@"Not saved"];
+  // Refused, a tenant may have been made again: the lists anew.
+  for (FCAListController *list in [self lists]) {
+    [list showAnewChoosing:chosen.firstObject];
+    [chosen removeObjectAtIndex:0];
   }
+  if (saved) [self say:@"Saved."];
+  else [self show:error doing:@"Not saved"];
 }
 
 - (IBAction)revertChanges:(id)sender
 {
-  [self.window makeFirstResponder:nil];
-  [_tenants discardEditing];
+  for (FCAListController *list in [self lists]) [list discard];
   [_store revert];
   [self reload:nil];
 }
@@ -189,49 +127,48 @@
 - (IBAction)reload:(id)sender
 {
   NSError *error = nil;
-  if (![self load:&error]) {
-    [self show:error doing:@"The tenants were not read"];
-    return;
-  }
-  [self say:@""];
+  if ([self load:&error]) [self say:@""];
+  else [self show:error doing:@"The server was not read"];
 }
 
-- (IBAction)checkTenant:(id)sender
+#pragma mark The menus' commands
+
+- (FCAContainersController *)shownContainers
 {
-  FCATenant *tenant = [self chosen];
-  if (!tenant) return;
-  [self say:@"Asking the server…"];
-  [tenant checkThen:^(BOOL ready, NSString *found) {
-    if ([self chosen] == tenant) [self say:found];
-  }];
+  [_tabs selectTabViewItemWithIdentifier:FCAContainersTab];
+  return _containers;
 }
 
-- (IBAction)moveTenant:(id)sender
+- (FCATenantsController *)shownTenants
 {
-  FCATenant *tenant = [self chosen];
-  if (!tenant || tenant.isUnsaved || _moveSheet || ![self commit]) return;
-  if (_store.hasChanges) {
-    [self say:@"Save or revert the changes first: a move is the server's, and done at once."];
-    return;
-  }
-  _moveSheet = [[FCAMoveSheetController alloc] initWithTenant:tenant];
-  [_moveSheet beginOnWindow:self.window then:^(NSNumber *rows) {
-    self->_moveSheet = nil;
-    if (!rows) return;
-    [self->_tenants rearrangeObjects];
-    [self showChosen];
-    [self say:[NSString stringWithFormat:@"Moved %@: %@ rows. Its devices read everything again when they next sync. "
-                                         @"The storage it had is left as it was.", tenant.name, rows]];
-  }];
+  if (_tenants) [_tabs selectTabViewItemWithIdentifier:FCATenantsTab];
+  return _tenants;
 }
+
+- (IBAction)addContainer:(id)sender { [[self shownContainers] addContainer:sender]; }
+- (IBAction)removeContainer:(id)sender { [[self shownContainers] removeContainer:sender]; }
+- (IBAction)checkContainer:(id)sender { [[self shownContainers] checkContainer:sender]; }
+- (IBAction)deployModel:(id)sender { [[self shownContainers] deployModel:sender]; }
+- (IBAction)exportSchema:(id)sender { [[self shownContainers] exportSchema:sender]; }
+
+- (IBAction)addTenant:(id)sender { [[self shownTenants] addTenant:sender]; }
+- (IBAction)removeTenant:(id)sender { [[self shownTenants] removeTenant:sender]; }
+- (IBAction)checkTenant:(id)sender { [[self shownTenants] checkTenant:sender]; }
+- (IBAction)moveTenant:(id)sender { [[self shownTenants] moveTenant:sender]; }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item
 {
   SEL action = item.action;
-  FCATenant *tenant = [self chosen];
-  if (FCASameSelector(action, @selector(save:)) || FCASameSelector(action, @selector(revertChanges:))) return _store.hasChanges;
-  if (FCASameSelector(action, @selector(removeTenant:))) return tenant != nil;
-  if (FCASameSelector(action, @selector(checkTenant:)) || FCASameSelector(action, @selector(moveTenant:))) return tenant && !tenant.isUnsaved;
+  BOOL (^asks)(SEL) = ^BOOL(SEL command) { return FCASameSelector(action, command); };
+  if (asks(@selector(save:)) || asks(@selector(revertChanges:))) return _store.hasChanges;
+  if (asks(@selector(addContainer:))) return _manager.addsContainers;
+  if (asks(@selector(removeContainer:)) || asks(@selector(checkContainer:)) || asks(@selector(deployModel:)) || asks(@selector(exportSchema:))) {
+    return _containers.chosen != nil;
+  }
+  FCATenant *tenant = _tenants.chosenTenant;
+  if (asks(@selector(addTenant:))) return _tenants != nil;
+  if (asks(@selector(removeTenant:))) return tenant != nil;
+  if (asks(@selector(checkTenant:)) || asks(@selector(moveTenant:))) return tenant && !tenant.isUnsaved;
   return YES;
 }
 
@@ -242,8 +179,8 @@
   [self.window makeFirstResponder:nil];
   if (!_store.hasChanges || [FCASelfTest isRunning]) return YES;
   NSAlert *alert = [[NSAlert alloc] init];
-  alert.messageText = @"Save the changes to the tenants?";
-  alert.informativeText = @"They are lost if you do not save them.";
+  alert.messageText = @"Save what you changed?";
+  alert.informativeText = @"It is lost if you do not save it.";
   [alert addButtonWithTitle:@"Save"];
   [alert addButtonWithTitle:@"Cancel"];
   [alert addButtonWithTitle:@"Don’t Save"];

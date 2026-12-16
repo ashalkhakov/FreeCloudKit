@@ -77,6 +77,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)performAndWait:(BOOL (^)(BOOL (^sync)(NSError **error), NSError **error))work error:(NSError **)error;
 // No more: the container is going.
 - (void)stop;
+// The app takes the store from its coordinator: stopped, the requests under
+// way ended, and the sync that made them waited for. Not on the queue. NO:
+// it is the mirror that takes it, to empty it, and goes on.
+- (BOOL)stopForRemoval;
 @end
 
 NS_ASSUME_NONNULL_END

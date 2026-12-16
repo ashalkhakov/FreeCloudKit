@@ -7,6 +7,7 @@
 #import "FCLPushListener.h"
 #import "FCLStoreShares.h"
 #import "FCLStoreZones.h"
+#import "FCLTransport.h"
 
 // What ODataSync keeps in a store's metadata: the name this device's
 // replica goes by in every version it wrote, and its count of changes.
@@ -32,8 +33,12 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
   // On the queue: the service synced with (nil: none found yet), and
   // whether the objects from before the cloud were named.
   ODataSyncRemote *_remote;
+  // Whether the service found was seen to keep all the model has.
+  BOOL _keepsModel;
   BOOL _named;
   FCLStoreZones *_zones;
+  // How the sync's requests go: ended when the mirror is stopped.
+  FCLEndingTransport *_transport;
   // Objects the engine took out of a store of the shared database, as the
   // service said: each its entity's name and its key as ODataSync writes
   // it. Under @synchronized (_takenOut).
@@ -41,6 +46,7 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
   // Under @synchronized (self): the sync that is due.
   BOOL _started;
   BOOL _stopped;
+  BOOL _emptying;
   NSTimeInterval _importInterval;
   BOOL _due;
   NSTimeInterval _dueAt;
@@ -97,6 +103,23 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
     _generation++;
   }
   [_cloudContainer.listener removeListener:self];
+}
+
+- (BOOL)stopForRemoval
+{
+  @synchronized (self) {
+    if (_emptying) return NO;
+  }
+  [self stop];
+  FCLEndingTransport *transport;
+  @synchronized (self) {
+    transport = _transport;
+  }
+  [transport end];
+  // A sync under way is at its end now, and leaves the store before it goes.
+  dispatch_sync(_queue, ^{
+  });
+  return YES;
 }
 
 #pragma mark Saves, and the account
@@ -259,6 +282,7 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
 {
   if (_remote) [_engine removeRemote:_remote];
   _remote = nil;
+  _keepsModel = NO;
 }
 
 // The service found, and the engine told of it.
@@ -278,11 +302,43 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
   ODataSyncRemote *remote = [ODataSyncRemote remoteWithServiceRoot:root];
   ODataConfiguration *configuration = [cloud configurationForDatabaseScope:scope];
   if (configuration) remote.configuration = configuration;
+  FCLEndingTransport *transport = [[FCLEndingTransport alloc] initWithTransport:cloud.transportOfRequests];
+  @synchronized (self) {
+    _transport = transport;
+    if (_stopped) [transport end];
+  }
   // (A public database has no zones to speak of.)
-  remote.transport = scope == FCLDatabaseScopePublic ? cloud.transportOfRequests : [_zones transportOver:cloud.transportOfRequests];
+  remote.transport = scope == FCLDatabaseScopePublic ? transport : [_zones transportOver:transport];
   [_engine addRemote:remote];
   _remote = remote;
   return YES;
+}
+
+// Whether the container has a schema with all the store's model has in it:
+// what a service has no place for, it would refuse row by row, and a
+// device would be left with them. Asked until it is so, so that the store
+// syncs by itself once the app's model is deployed (docs/server.md).
+- (BOOL)serviceKeepsModel:(NSError **)error
+{
+  if (_keepsModel) return YES;
+  NSData *metadata = [_cloudContainer metadataForDatabaseScope:_options.databaseScope transport:_transport error:error];
+  if (!metadata) return NO;
+  NSString *name = _cloudContainer.containerIdentifier;
+  if ([NSManagedObjectModel fcl_isMetadataOfNothing:metadata]) {
+    if (error) {
+      NSString *why = [NSString stringWithFormat:@"No schema is deployed to the container %@: the store syncs once the app's model is.", name];
+      *error = [NSError fcl_errorWithCode:FCLErrorBadContainer message:why];
+    }
+    return NO;
+  }
+  NSArray<NSString *> *problems = [_coordinator.managedObjectModel fcl_problemsWithServiceMetadata:metadata error:error];
+  _keepsModel = problems && !problems.count;
+  if (problems.count && error) {
+    NSString *why = [NSString stringWithFormat:@"The app keeps more than the container %@ does, and syncs once the app's model is deployed to it: %@.", name,
+                                               [problems componentsJoinedByString:@"; "]];
+    *error = [NSError fcl_errorWithCode:FCLErrorIncompatibleVersion message:why];
+  }
+  return _keepsModel;
 }
 
 // The store is that account's from here on. One that holds another's rows
@@ -312,9 +368,15 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
 - (BOOL)emptyStore:(NSError **)error
 {
   NSPersistentStore *store = self.store;
+  @synchronized (self) {
+    _emptying = YES;
+  }
   NSPersistentStore *emptied = [_coordinator fcl_storeEmptied:store keepingMetadataWithPrefixes:@[ FCLEngineMetadataPrefix ] error:error];
   // Not emptied: what the coordinator has there now, to try again with.
   self.store = emptied ?: [_coordinator persistentStoreForURL:_storeURL] ?: store;
+  @synchronized (self) {
+    _emptying = NO;
+  }
   _engine.persistentStore = self.store;
   if (emptied) [_shares beginWithIdentifier:emptied.identifier ?: @""];
   return emptied != nil;
@@ -472,7 +534,7 @@ static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
   }
   ODataSyncRemote *remote = _remote;
   BOOL imported = [self eventOfType:FCLPersistentCloudKitContainerEventTypeImport error:error doing:^BOOL(NSError **failure) {
-    return [engine downloadFromRemote:remote error:failure];
+    return [self serviceKeepsModel:failure] && [engine downloadFromRemote:remote error:failure];
   }];
   if (!imported) return NO;
   [self learnUser];
