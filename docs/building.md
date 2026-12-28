@@ -30,7 +30,7 @@ the repository root:
 ```
 
 On Linux the quickest start is ODataKit's SDK image,
-`ghcr.io/ashalkhakov/odatakit-sdk:0.7.18`, which has the whole stack
+`ghcr.io/ashalkhakov/odatakit-sdk:0.9.0`, which has the whole stack
 installed.
 
 ## GNUstep
