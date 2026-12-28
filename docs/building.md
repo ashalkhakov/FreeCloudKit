@@ -18,6 +18,7 @@ dependency:
 | FreeCoreData's PostgreSQL and MySQL stores (`libpq`, `libmariadb`) | GNUstep | A tenant kept in a database server ([Tenants](server.md#tenants)) |
 | GnuTLS and Nettle (`libgnutls28-dev` brings both) | GNUstep | Encrypting push messages. macOS has its own |
 | [Sparkle](https://sparkle-project.org) | macOS | FreeCloudKitAdmin's updates; embedded in the app |
+| node 18 or newer, and git | any | [The admin app for a browser](#the-admin-app-for-a-browser) only |
 
 [gnustep-release-actions](https://github.com/ashalkhakov/gnustep-release-actions)
 has a script that downloads all of them at the pinned versions. Run it from
@@ -36,12 +37,12 @@ installed.
 
 ```sh
 . /opt/gnustep/System/Library/Makefiles/GNUstep.sh
-make            # libFreeCloudKit, fcl-serve (Server/obj/), the examples (Examples/obj/), FreeCloudKitAdmin.app (Apps/Admin/)
+make            # libFreeCloudKit, fcl-serve (Server/obj/), fcltool (Tools/obj/), the examples (Examples/obj/), FreeCloudKitAdmin.app (Apps/Admin/)
 make check      # the tests
-make install    # the library, its headers, <CloudKit/CloudKit.h>, <CoreLocation/CoreLocation.h>, fcl-serve, and FreeCloudKitAdmin
+make install    # the library, its headers, <CloudKit/CloudKit.h>, <CoreLocation/CoreLocation.h>, fcl-serve, fcltool, and FreeCloudKitAdmin
 ```
 
-`make install` puts `fcl-serve` on the `PATH` and installs the headers:
+`make install` puts `fcl-serve` and `fcltool` on the `PATH` and installs the headers:
 `<FreeCloudKit/…>`, and `<CloudKit/CloudKit.h>` and
 `<CoreLocation/CoreLocation.h>` so that source written for Apple compiles
 without changes. The CoreLocation header has `CLLocation` as a value for
@@ -72,7 +73,7 @@ make && make check && make install
 With ODataKit's XCFrameworks in `.deps/`:
 
 ```sh
-make -f Makefile.apple                       # build/FreeCloudKit.framework, build/fcl-serve, build/records, build/FreeCloudKitAdmin.app
+make -f Makefile.apple                       # build/FreeCloudKit.framework, build/fcl-serve, build/fcltool, build/records, build/FreeCloudKitAdmin.app
 make -f Makefile.apple check                 # the tests
 make -f Makefile.apple install DESTDIR=out   # out/FreeCloudKit.xcframework, and out/FreeCloudKitAdmin.app with its frameworks inside
 make -f Makefile.apple ios                   # the library for iOS and its simulator alone (install builds it too)
@@ -98,13 +99,38 @@ For iOS the build looks beside that folder, in `Release-iphoneos` and
 The build is universal (arm64 and x86_64) by default. Pass `ARCHS=arm64` if
 the ODataKit frameworks you point at have one architecture.
 
-`build/fcl-serve` and `build/records` find their frameworks at the paths
+`build/fcl-serve`, `build/fcltool` and `build/records` find their frameworks at the paths
 they were built with, so they run from the build folder and are not
 installed.
 
+## The admin app for a browser
+
+`fcl-serve` serves FreeCloudKitAdmin to a browser from a folder of files
+([Apps/AdminWeb](../Apps/AdminWeb)). They are built by node, on either
+system, with [FreeCoreData](https://github.com/ashalkhakov/FreeCoreData-Cappuccino)
+and [ODataKit](https://github.com/ashalkhakov/ODataKit-Cappuccino) for
+Cappuccino at the commits [pins.env](../Apps/AdminWeb/pins.env) names:
+
+```sh
+Apps/AdminWeb/fetch.sh .deps-web       # once
+FREECOREDATA_CAPPUCCINO=.deps-web/FreeCoreData-Cappuccino \
+  ODATAKIT_CAPPUCCINO=.deps-web/ODataKit-Cappuccino Apps/AdminWeb/build.sh   # build/console
+```
+
+`make install` installs it with the server when it has been built. Without
+installing, name the folder: `fcl-serve -ConsoleFolder build/console …`.
+The Docker image builds it itself. The archives and the desktop apps'
+packages do not have it.
+
+To check it, in a headless Chrome or Chromium against a real `fcl-serve`:
+
+```sh
+node Apps/AdminWeb/check.js build/fcl-serve build/Notes.momd build/fcltool
+```
+
 ## Tests
 
-`make check` runs 129 XCTest cases:
+`make check` runs 153 XCTest cases:
 
 - devices syncing with each other through a service running inside the test
   process;
@@ -115,6 +141,8 @@ installed.
 - sharing, and apps that sync their own records with `CKSyncEngine`;
 - subscriptions and notifications: over held connections, and through
   stand-ins for UnifiedPush and Apple's push service on loopback ports;
+- many containers on one server: models deployed and deployed again, what is
+  refused, who may, and apps that must not see each other's data;
 - tenants: added through the admin API, used only by their group, kept
   apart, moved to other storage.
 
@@ -136,8 +164,8 @@ containers, as CI does.
 
 `make check` then drives FreeCloudKitAdmin from within
 ([Tests/admin-check.sh](../Tests/admin-check.sh)): every window and menu
-loaded and connected, then a tenant added, checked, moved and removed
-against an `fcl-serve` of its own. On GNUstep that needs a display
+loaded and connected, then a container deployed to and a tenant added,
+checked, moved and removed against an `fcl-serve` of its own. On GNUstep that needs a display
 (`xvfb-run` is used when there is none, and the step is skipped, saying
 so, when there is neither); Windows always has one.
 
@@ -156,7 +184,7 @@ produced as artifacts, kept for two weeks:
 
 | Artifact | Contents |
 |---|---|
-| `freecloudkit-<version>-ubuntu22.04-<arch>.tar.xz` | The GNUstep library, headers and `fcl-serve`; unpack at `/` |
+| `freecloudkit-<version>-ubuntu22.04-<arch>.tar.xz` | The GNUstep library, headers, `fcl-serve` and `fcltool`; unpack at `/` |
 | `freecloudkit-<version>-windows-clang64-x86_64.tar.xz` | The same for Windows; unpack at `C:\` |
 | `freecloudkit-<version>-apple.zip` | `FreeCloudKit.xcframework` (macOS, iOS, the iOS simulator); unpack into an app's `.deps/` |
 | `FreeCloudKitAdmin-<version>-x86_64.AppImage` | FreeCloudKitAdmin for Linux, with `fcl-serve` in it (`--server`) |
@@ -166,7 +194,7 @@ produced as artifacts, kept for two weeks:
 The server's Docker image ([Docker/server.Dockerfile](../Docker/server.Dockerfile))
 is built for amd64 and arm64 and tried too
 ([docker-test.sh](../.github/release/docker-test.sh)), with SQLite,
-PostgreSQL, MySQL, and a Keycloak signing users in.
+PostgreSQL, MySQL, two apps' containers, and a Keycloak signing users in.
 
 Pushing a `v*` tag attaches the same files to that tag's GitHub release, and
 publishes the image as `ghcr.io/ashalkhakov/freecloudkit-server:<version>`.

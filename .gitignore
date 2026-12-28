@@ -18,3 +18,4 @@ obj/
 # What it builds on: fetched (.deps), or built from ODataKit's source (.deps-build)
 .deps/
 .deps-build/
+.deps-web/

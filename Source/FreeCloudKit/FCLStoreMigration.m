@@ -3,6 +3,10 @@
 
 #import "FCLStoreMigration.h"
 
+// The entity whose rows are the deletions ODataSync remembers: in every
+// store it keeps its bookkeeping in.
+static NSString * const FCLEngineDeletionEntity = @"ODSTombstone";
+
 // A SQLite store's files: the database, its write-ahead log and shared
 // memory, and the folder of the Binary values it keeps outside itself.
 static NSArray<NSString *> *FCLStoreFiles(NSURL *url)
@@ -27,6 +31,19 @@ static NSArray<NSString *> *FCLStoreFiles(NSURL *url)
   _configuration = [configuration copy];
   _modelURLs = @[];
   return self;
+}
+
++ (NSDictionary *)metadataOfStoreAtURL:(NSURL *)storeURL error:(NSError **)error
+{
+  if (!storeURL.isFileURL || ![[NSFileManager defaultManager] fileExistsAtPath:storeURL.path]) return nil;
+  return [NSPersistentStoreCoordinator metadataForPersistentStoreOfType:NSSQLiteStoreType URL:storeURL options:nil error:error];
+}
+
+// It has what ODataSync keeps beside an app's entities.
++ (BOOL)isMirroredStoreAtURL:(NSURL *)storeURL
+{
+  NSDictionary *hashes = [self metadataOfStoreAtURL:storeURL error:NULL][NSStoreModelVersionHashesKey];
+  return [hashes isKindOfClass:[NSDictionary class]] && hashes[FCLEngineDeletionEntity] != nil;
 }
 
 + (NSArray<NSURL *> *)modelURLsInLoadedBundles
@@ -61,8 +78,7 @@ static NSArray<NSString *> *FCLStoreFiles(NSURL *url)
 
 - (NSDictionary *)storeMetadata:(NSError **)error
 {
-  if (!_storeURL.isFileURL || ![[NSFileManager defaultManager] fileExistsAtPath:_storeURL.path]) return nil;
-  return [NSPersistentStoreCoordinator metadataForPersistentStoreOfType:NSSQLiteStoreType URL:_storeURL options:nil error:error];
+  return [FCLStoreMigration metadataOfStoreAtURL:_storeURL error:error];
 }
 
 - (BOOL)isNeeded

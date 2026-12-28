@@ -2,7 +2,7 @@
 Type=Application
 Name=FreeCloudKitAdmin
 GenericName=Server administration
-Comment=The tenants of a FreeCloudKit server: who each is, and where its data is kept
+Comment=The containers and tenants of a FreeCloudKit server, for whoever manages them
 Exec=AppRun %F
 Icon=freecloudkitadmin
 Terminal=false

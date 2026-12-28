@@ -10,8 +10,8 @@ int main(void)
 {
   @autoreleasepool {
     CKContainer *cloud = [CKContainer containerWithIdentifier:@"iCloud.org.example.Notes"];
-    // FreeCloudKit's own: where the server is.
-    cloud.serviceRoot = [NSURL URLWithString:@"http://127.0.0.1:8765/"];
+    // FreeCloudKit's own: where the container is.
+    cloud.serviceRoot = [NSURL URLWithString:@"http://127.0.0.1:8765/iCloud.org.example.Notes/"];
     CKDatabase *database = cloud.privateCloudDatabase;
 
     CKRecord *note = [[CKRecord alloc] initWithRecordType:@"Note"];

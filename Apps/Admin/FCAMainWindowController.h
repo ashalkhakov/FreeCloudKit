@@ -1,52 +1,53 @@
-// FCAMainWindowController — a server's tenants (MainWindow.xib).
+// FCAMainWindowController — a server as whoever is signed in manages it
+// (MainWindow.xib).
 // Copyright (C) 2026 FreeCloudKit contributors
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //
-// The tenants in a list, and the one chosen beside it: who it is, the
-// group whose users are its own, where it is kept and whether it is
-// served. Changes are the context's until Save sends them; what the
-// server refuses is shown in its words. Check asks the server to open the
-// tenant's databases; Move… has it moved to other storage
-// (FCAMoveSheetController.h). The XIB binds the list and the fields to
-// the tenants; this controller starts what the buttons and menus ask for.
+// Two tabs: the containers they manage (FCAContainersController.h) and,
+// for an administrator, the server's tenants (FCATenantsController.h).
+// What is written in either is the context's until Save sends it; what the
+// server refuses is shown in its words. The menus' commands for a
+// container or a tenant come here, and go to the tab they are about, which
+// is shown.
 
 #pragma once
 #import <AppKit/AppKit.h>
+#import "FCAListController.h"
 
-@class FCAStore, FCATenant, FCAMoveSheetController;
+@class FCAContainersController, FCAManager, FCAStore, FCATenantsController;
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface FCAMainWindowController : NSWindowController <NSTableViewDelegate, NSWindowDelegate>
-@property (nonatomic, strong) IBOutlet NSArrayController *tenants;
-@property (nonatomic, strong) IBOutlet NSTableView *tenantsTable;
-@property (nonatomic, strong) IBOutlet NSTextField *nameField;
-@property (nonatomic, strong) IBOutlet NSPopUpButton *kindPopUp;
-@property (nonatomic, strong) IBOutlet NSTextField *locationField;
-@property (nonatomic, strong) IBOutlet NSTextField *schemaField;
-@property (nonatomic, strong) IBOutlet NSButton *removeButton;
-@property (nonatomic, strong) IBOutlet NSButton *moveButton;
-@property (nonatomic, strong) IBOutlet NSButton *checkButton;
+@interface FCAMainWindowController : NSWindowController <NSWindowDelegate, NSTabViewDelegate, FCAListDesk>
+@property (nonatomic, strong) IBOutlet NSTabView *tabs;
 @property (nonatomic, strong) IBOutlet NSTextField *statusLabel;
+@property (nonatomic, strong) IBOutlet NSButton *saveButton;
+@property (nonatomic, strong) IBOutlet NSButton *revertButton;
 
-- (instancetype)initWithStore:(FCAStore *)store;
+- (instancetype)initWithStore:(FCAStore *)store manager:(FCAManager *)manager;
 @property (nonatomic, readonly, strong) FCAStore *store;
-// What the XIB's storage pop-up lists: what the kinds of storage are called.
-@property (nonatomic, readonly, copy) NSArray<NSString *> *storageTitles;
-// The tenant chosen in the list.
-@property (nonatomic, readonly, nullable) FCATenant *chosen;
-// The sheet a move is asked in, while it is up.
-@property (nonatomic, readonly, strong, nullable) FCAMoveSheetController *moveSheet;
-// The server's tenants read; NO, with the error, when it refuses.
+@property (nonatomic, readonly, strong) FCAManager *manager;
+// The tabs' own controllers, once the window is loaded. No tenants: whoever
+// is signed in is no administrator.
+@property (nonatomic, readonly, strong, nullable) FCAContainersController *containers;
+@property (nonatomic, readonly, strong, nullable) FCATenantsController *tenants;
+// What is shown read from the server; NO, with the error, when it refuses.
 - (BOOL)load:(NSError **)error;
 // Nothing unsaved, or the user lets it go.
 - (BOOL)shouldClose;
 
-- (IBAction)addTenant:(nullable id)sender;
-- (IBAction)removeTenant:(nullable id)sender;
 - (IBAction)save:(nullable id)sender;
 - (IBAction)revertChanges:(nullable id)sender;
 - (IBAction)reload:(nullable id)sender;
+
+- (IBAction)addContainer:(nullable id)sender;
+- (IBAction)removeContainer:(nullable id)sender;
+- (IBAction)checkContainer:(nullable id)sender;
+- (IBAction)deployModel:(nullable id)sender;
+- (IBAction)exportSchema:(nullable id)sender;
+
+- (IBAction)addTenant:(nullable id)sender;
+- (IBAction)removeTenant:(nullable id)sender;
 - (IBAction)checkTenant:(nullable id)sender;
 - (IBAction)moveTenant:(nullable id)sender;
 @end

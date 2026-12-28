@@ -51,6 +51,7 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
 
 @implementation FCLTestAnswer {
   dispatch_semaphore_t _done;
+  NSDictionary *_headers;
 }
 
 - (instancetype)init
@@ -66,7 +67,16 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
   NSURLResponse *response = exchange.URLResponse;
   self.status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
   self.data = exchange.data;
+  _headers = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).allHeaderFields : nil;
   dispatch_semaphore_signal(_done);
+}
+
+- (NSString *)valueForHeader:(NSString *)name
+{
+  for (NSString *each in _headers) {
+    if ([each caseInsensitiveCompare:name] == NSOrderedSame) return _headers[each];
+  }
+  return nil;
 }
 
 - (BOOL)waitFor:(NSTimeInterval)seconds
@@ -184,11 +194,16 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
 
 - (NSTask *)startServerWithModelURL:(NSURL *)modelURL arguments:(NSArray<NSString *> *)arguments
 {
+  XCTAssertNotNil(modelURL, @"no compiled test model at FREECLOUDKIT_TEST_MODEL: the makefiles' check sets it");
+  return modelURL ? [self startServerOfManyWithArguments:[@[ @"-Model", modelURL.path ] arrayByAddingObjectsFromArray:arguments]] : nil;
+}
+
+- (NSTask *)startServerOfManyWithArguments:(NSArray<NSString *> *)arguments
+{
   NSString *tool = [self toolPath];
   XCTAssertTrue(tool.length && [[NSFileManager defaultManager] isExecutableFileAtPath:tool],
                 @"no fcl-serve at FREECLOUDKIT_SERVE (%@): the makefiles' check sets it", tool);
-  XCTAssertNotNil(modelURL, @"no compiled test model at FREECLOUDKIT_TEST_MODEL: the makefiles' check sets it");
-  if (!tool.length || !modelURL) return nil;
+  if (!tool.length) return nil;
   for (NSUInteger attempt = 0; attempt < 10; attempt++) {
     // The same port again for a server started again: the devices know it.
     NSUInteger chosen = (NSUInteger)[NSProcessInfo processInfo].processIdentifier * 7 + attempt * 131
@@ -197,7 +212,7 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
     NSTask *server = [[NSTask alloc] init];
     server.launchPath = tool;
     NSArray *folder = _keepsNoFolder ? @[] : @[ @"-StoreURL", _stores.path ];
-    server.arguments = [[@[ @"-Model", modelURL.path, @"-Port", [NSString stringWithFormat:@"%lu", (unsigned long)port],
+    server.arguments = [[@[ @"-Port", [NSString stringWithFormat:@"%lu", (unsigned long)port],
                             @"-ServiceRoot", [NSString stringWithFormat:@"http://127.0.0.1:%lu/notes/", (unsigned long)port],
                             @"-AccessLog", @"NO", @"-LogLevel", @"warn" ] arrayByAddingObjectsFromArray:folder]
         arrayByAddingObjectsFromArray:arguments];
@@ -248,6 +263,44 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
   return stopped && server.terminationStatus == 1 ? words : nil;
 }
 
+- (FCLTestAnswer *)deploy:(FCLSchema *)schema to:(NSString *)identifier asUser:(NSString *)user tries:(BOOL)tries
+{
+  XCTAssertNotNil(schema);
+  NSString *path = [identifier stringByAppendingString:tries ? @"/schema?tries=true" : @"/schema"];
+  return [self send:@"PUT" to:path body:schema ? [NSJSONSerialization JSONObjectWithData:schema.data options:0 error:NULL] : nil asUser:user groups:nil];
+}
+
+- (FCLTestAnswer *)deploy:(FCLSchema *)schema to:(NSString *)identifier asUser:(NSString *)user
+{
+  return [self deploy:schema to:identifier asUser:user tries:NO];
+}
+
+// The database servers the environment names, as the workflows and
+// docs/building.md start them (POSTGRES_URL, MYSQL_URL, MARIADB_URL): for
+// each, a name, the tenant storage kind it is, and its URL. None on a
+// server built against Apple's Core Data, which opens no such store.
+- (NSArray<NSArray<NSString *> *> *)databaseServers
+{
+  NSMutableArray *servers = [NSMutableArray array];
+#if !defined(__APPLE__)
+  NSDictionary *environment = [NSProcessInfo processInfo].environment;
+  for (NSArray<NSString *> *each in @[ @[ @"postgres", @"postgresql", @"POSTGRES_URL" ], @[ @"mysql", @"mysql", @"MYSQL_URL" ],
+                                       @[ @"mariadb", @"mysql", @"MARIADB_URL" ] ]) {
+    NSString *url = environment[each[2]];
+    if (url.length) [servers addObject:@[ each[0], each[1], url ]];
+  }
+#endif
+  if (!servers.count) NSLog(@"no POSTGRES_URL, MYSQL_URL or MARIADB_URL: the tenants in database servers are not tested");
+  return servers;
+}
+
+// A schema prefix no other run of the tests has used in that server.
+- (NSString *)schemaNamed:(NSString *)name
+{
+  NSString *run = [[self.run stringByReplacingOccurrencesOfString:@"-" withString:@""] substringToIndex:10].lowercaseString;
+  return [NSString stringWithFormat:@"t%@_%@", run, name];
+}
+
 - (void)stopServer:(NSTask *)server
 {
   if (server.isRunning) [server terminate];
@@ -268,6 +321,28 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
 - (FCLPersistentCloudKitContainer *)deviceOfUser:(NSString *)user groups:(NSString *)groups tenant:(NSString *)tenant
                                        container:(NSString *)name model:(NSManagedObjectModel *)model scope:(FCLDatabaseScope)scope
 {
+  // A tenant's service root is its name under the server's.
+  return [self deviceOfUser:user groups:groups at:tenant ? [tenant stringByAppendingString:@"/"] : @"" container:name model:model scope:scope];
+}
+
+- (FCLPersistentCloudKitContainer *)deviceOfUser:(NSString *)user identifier:(NSString *)identifier model:(NSManagedObjectModel *)model
+                                           scope:(FCLDatabaseScope)scope
+{
+  return [self deviceOfUser:user groups:nil tenant:nil identifier:identifier model:model scope:scope];
+}
+
+- (FCLPersistentCloudKitContainer *)deviceOfUser:(NSString *)user groups:(NSString *)groups tenant:(NSString *)tenant
+                                      identifier:(NSString *)identifier model:(NSManagedObjectModel *)model scope:(FCLDatabaseScope)scope
+{
+  NSString *path = [NSString stringWithFormat:@"%@%@/", tenant ? [tenant stringByAppendingString:@"/"] : @"", identifier];
+  return [self deviceOfUser:user groups:groups at:path container:[NSString stringWithFormat:@"%@.%@.%@", user, tenant ?: @"-", identifier] model:model
+                      scope:scope];
+}
+
+// path: the container's, under the server's root.
+- (FCLPersistentCloudKitContainer *)deviceOfUser:(NSString *)user groups:(NSString *)groups at:(NSString *)path
+                                       container:(NSString *)name model:(NSManagedObjectModel *)model scope:(FCLDatabaseScope)scope
+{
   NSString *identifier = [NSString stringWithFormat:@"iCloud.test.%@.%@", _run, name];
   FCLContainer *cloud = [FCLContainer containerWithIdentifier:identifier];
   // Once: told again, it tells its devices the account changed.
@@ -275,9 +350,7 @@ static NSString * const FCLTestGroupsHeader = @"X-Forwarded-Groups";
     cloud.secrets = [[FCLTestSecrets alloc] init];
     cloud.transport = [[FCLTestUserTransport alloc] initWithUser:user groups:groups];
     cloud.accountName = user;
-    // A tenant's service root is its name under the server's.
-    cloud.serviceRoot = tenant ? [NSURL URLWithString:[tenant stringByAppendingString:@"/"] relativeToURL:[self serviceRoot]].absoluteURL
-                               : [self serviceRoot];
+    cloud.serviceRoot = path.length ? [NSURL URLWithString:path relativeToURL:[self serviceRoot]].absoluteURL : [self serviceRoot];
   }
   FCLPersistentCloudKitContainerOptions *options = [[FCLPersistentCloudKitContainerOptions alloc] initWithContainerIdentifier:identifier];
   options.databaseScope = scope;

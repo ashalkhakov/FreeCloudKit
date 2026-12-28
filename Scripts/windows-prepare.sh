@@ -10,6 +10,6 @@ for app in "$stage"/runtime/Local/Applications/*.app; do
   echo "not FreeCloudKitAdmin's: ${app#"$stage"/}"
   rm -rf "$app"
 done
-for file in fcl-serve.exe CDPostgreSQLStore-0.dll CDMySQLStore-0.dll; do
+for file in fcl-serve.exe fcltool.exe CDPostgreSQLStore-0.dll CDMySQLStore-0.dll; do
   [ -f "$stage/runtime/Local/Tools/$file" ] || { echo "::error::no $file in the runtime" >&2; exit 1; }
 done

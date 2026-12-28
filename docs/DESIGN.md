@@ -12,8 +12,8 @@ engine runs, and makes an app's model and store fit for it.
 
 The server (`Server/`, the tool `fcl-serve`) is a facade too. Serving is
 ODataKit's (`HSApplication`, `ODataService`, `ODataSyncService`); what is
-here makes the app's model and a store fit for a database, and decides
-whose a row of the private database is.
+here keeps each app's schema, makes it and a store fit for a database, and
+decides whose a row of the private database is.
 
 ## Layout
 
@@ -24,9 +24,11 @@ whose a row of the private database is.
 | `Source/FreeCloudKit/gnustep/CoreLocation/CoreLocation.h` | `<CoreLocation/CoreLocation.h>` for GNUstep, installed there only: `CLLocation` as `FCLLocation.h` has it. In no build's include path but the tests' on GNUstep, so that Apple's is found where there is one |
 | `Source/FreeCloudKit/` | the implementation; `FCLInternal.h` is what its files share |
 | `Source/FreeCloudKit/apple/`, `gnustep/` | what each system does its own way: the arithmetic of push messages' encryption (`FCLPushSystem.h`), by the Security framework and CommonCrypto, or by GnuTLS and Nettle |
-| `Server/` | `fcl-serve`: the application, its settings, a database, its store, the sets' handlers; `FCLServerModel` is what a model needs to be served. `FCLStorage` is where databases are kept, the server's own and a tenant's. The tenants: a tenant (`FCLTenant`), the registry, a tenant as it is served, the handler that routes to it, the admin API, a move. Notifications: a subscription as the server asks it, a database's watch, the hub, a user's board, the senders |
+| `Server/` | `fcl-serve`: the application, its settings, a database, its store, the sets' handlers; `FCLServerModel` is what a model needs to be served. `FCLStorage` is where databases are kept, the server's own and a tenant's. The containers: a container's row and its deployments (`FCLRegisteredContainer`), the registry that deploys, a container as it is served, the handler that routes to it. The tenants: a tenant (`FCLTenant`), the registry, a tenant as it is served, a move. Who manages what (`FCLAdministration`), the admin API, and the admin app served to a browser (`FCLConsole`). Notifications: a subscription as the server asks it, a database's watch, the hub, a user's board, the senders |
+| `Tools/` | `fcltool`: a model deployed, a schema read, from the command line |
 | `Apps/Admin/` | FreeCloudKitAdmin, the desktop app over the admin API (`FCA…`): macOS and GNUstep, its windows and menus in XIBs |
-| `Tests/` | devices syncing, and a database's records read and saved (`FCLDatabaseTests`), through a service in the process, and through `fcl-serve` on a loopback port (`FCLServerTests`, `FCLZoneTests`, `FCLNotificationTests`, `FCLSyncEngineTests` and `FCLTenantTests`, on `FCLServerTestCase`, with `Notes.xcdatamodeld`, a model of two versions, and `Places.xcdatamodeld`, whose lists and locations a database can search); `admin-check.sh` drives FreeCloudKitAdmin against a server |
+| `Apps/AdminWeb/` | the same app for a browser: `Apps/Admin` translated to Objective-J, a file for a file, its XIBs made from the desktop's. [Its README](../Apps/AdminWeb/README.md) says what differs |
+| `Tests/` | devices syncing, and a database's records read and saved (`FCLDatabaseTests`), through a service in the process, and through `fcl-serve` on a loopback port (`FCLServerTests`, `FCLZoneTests`, `FCLNotificationTests`, `FCLSyncEngineTests`, `FCLTenantTests`, `FCLManyContainersTests` and `FCLConsoleTests`, on `FCLServerTestCase`, with `Notes.xcdatamodeld`, a model of two versions, and `Places.xcdatamodeld`, whose lists and locations a database can search); `admin-check.sh` drives FreeCloudKitAdmin against a server |
 
 The classes are named `FCL…` on every platform, and Apple's names are
 `#define`s, so that the library can be linked beside Apple's CloudKit.
@@ -40,12 +42,12 @@ vectors): what it writes is, to the sync, a change made at the service.
 
 | Role | Here |
 |---|---|
-| **Information holder** knows facts and answers questions about them | `FCLRecord`, `FCLRecordID`, `FCLRecordZoneID`, `FCLReference`, `FCLRecordZone`, `FCLQuery`, `FCLQueryCursor`, `FCLAnswer` (what a service answered one request), `FCLRecordType` (how a type's records are rows), `FCLPersistentCloudKitContainerOptions`, `FCLPersistentCloudKitContainerEvent`; a model, an entity and an object about the cloud (the `FCLModel` categories); a store about whose rows it holds (`NSPersistentStore (FCLStoreAccount)`); `FCLStoreEvents` (what was done for a store) and the request that asks of it; `FCLSubscription` and its kinds, `FCLNotificationInfo`, `FCLNotification` and its kinds, `FCLPushKey`. Server: `FCLServerSubscription` (what fires it, what it says), `FCLServerNotification`, `FCLPushDevice`; `FCLServerConfiguration` (the settings: where the model, the stores and each database are); a model and an entity about being served (`FCLServerModel`); a request about whose rows it asks for (`ODataRequest (FCLOwner)`); `FCLTenant` (a tenant: its name, its group, where it is kept) and `FCLStorage` (one storage, the server's own or a tenant's: its kind, its place, what is wrong with it). App: `FCATenant` |
-| **Structurer** keeps objects and the links between them | `FCLContainer`'s registry (one container for an identifier) and its databases (one for a scope); `FCLRecordSchema` (a database's record types and zones); `FCLRecordSearch` (which ID is looked for where, and which record each was); a coordinator about one of its stores emptied (`NSPersistentStoreCoordinator (FCLStoreAccount)`). Server: `FCLTenantRegistry` (the tenants, and each as it is served now); `FCLServerTenant` (a tenant's two databases, opened when asked for); `FCLPushBoard` (what a user's devices were told, and which of them wait) |
-| **Service provider** does one kind of work on request | `FCLStoreMigration` (a store brought to the container's model), `NSError (FCLError)` and `NSError (FCLRecordErrors)` (an error in CloudKit's terms). Server: `FCLServerStore` and `FCLServerSQLStore` (a database's store opened, brought to the model first); `FCLTenantMove` (one database copied from a store to another). Both: `FCLPushMessage` (a message encrypted). App: `FCAStore` (the admin API as a Core Data store, saved and reverted), `FCAUpdater` |
-| **Coordinator** passes events between others | `FCLPersistentCloudKitContainer` (the stack, its stores, their mirrors). Server: `FCLServer` (the settings' databases, the registry and the admin API made, and handed to HTTPServerKit as modules); `FCLPushHub` (a save's news passed to the boards and the senders). App: `FCAAppController` (one server at a time: the panel, then its tenants' window) |
-| **Controller** decides what happens next | `FCLStoreMirror` (when a store syncs, and in which steps); the operations (`FCLFetchRecordsOperation`, `FCLModifyRecordsOperation`, `FCLQueryOperation`: what is asked in which order, and what each record's outcome is). Server: `FCLOwnedSetHandler` (which rows a request sees, and whose a new row is); `FCLTenantHandler` (whether a request is its tenant's to have, and which database answers it); `FCLPushWatch` (which saves are news, and to whom). Client: `FCLPushListener` (when the service is asked for news). App: `FCAConnectPanel`, `FCAMainWindowController`, `FCAMoveSheetController` (what the user asked for started, and its outcome shown; they decide nothing of tenants) |
-| **Interfacer** stands between the library and what is outside it | `FCLContainer` (the service and its account: where it is, how it is reached, who is signed in); `FCLDatabase` (one database's service: its `$metadata`, a batch of requests sent, a page read); `FCLDevice` (this device, as the service knows it). Server: `FCLWebPushSender`, `FCLAPNsSender` (a push service); `FCLServerDatabase` (one database as HTTPServerKit's module and readiness check); `FCLAdminDatabase` (the registry as an OData service, for administrators) |
+| **Information holder** knows facts and answers questions about them | `FCLRecord`, `FCLRecordID`, `FCLRecordZoneID`, `FCLReference`, `FCLRecordZone`, `FCLQuery`, `FCLQueryCursor`, `FCLAnswer` (what a service answered one request), `FCLRecordType` (how a type's records are rows), `FCLPersistentCloudKitContainerOptions`, `FCLPersistentCloudKitContainerEvent`; a model, an entity and an object about the cloud (the `FCLModel` categories); a store about whose rows it holds (`NSPersistentStore (FCLStoreAccount)`); `FCLStoreEvents` (what was done for a store) and the request that asks of it; `FCLSubscription` and its kinds, `FCLNotificationInfo`, `FCLNotification` and its kinds, `FCLPushKey`; `FCLSchema` (what a container keeps, said as data) and `FCLSchemaDeployment`. Server: `FCLServerSubscription` (what fires it, what it says), `FCLServerNotification`, `FCLPushDevice`; `FCLServerConfiguration` (the settings: where the model, the stores and each database are); a model and an entity about being served (`FCLServerModel`); a request about whose rows it asks for (`ODataRequest (FCLOwner)`); `FCLTenant` (a tenant: its name, its group, where it is kept) and `FCLStorage` (one storage, the server's own or a tenant's: its kind, its place, what is wrong with it); `FCLRegisteredContainer` and `FCLDeployment` (a container, and the schemas it has had); `FCLModelVersions` (an app's model, version by version); `FCLAdministration` (who manages what). App: `FCAContainer`, `FCATenant`, `FCADeployment`, `FCAManager` (who is signed in, and what they may do), `FCAModelFile` |
+| **Structurer** keeps objects and the links between them | `FCLContainer`'s registry (one container for an identifier) and its databases (one for a scope); `FCLRecordSchema` (a database's record types and zones); `FCLRecordSearch` (which ID is looked for where, and which record each was); a coordinator about one of its stores emptied (`NSPersistentStoreCoordinator (FCLStoreAccount)`). Server: `FCLTenantRegistry` (the tenants, and each as it is served now); `FCLServerTenant` (a tenant's containers); `FCLContainerRegistry` (the containers, and each as it is served now); `FCLServerContainer` (a container's databases, opened when asked for); `FCLPushBoard` (what a user's devices were told, and which of them wait) |
+| **Service provider** does one kind of work on request | `FCLStoreMigration` (a store brought to the container's model), `NSError (FCLError)` and `NSError (FCLRecordErrors)` (an error in CloudKit's terms). Server: `FCLServerStore` and `FCLServerSQLStore` (a database's store opened, brought to the model first); `FCLTenantMove` (one database copied from a store to another). Both: `FCLPushMessage` (a message encrypted). App: `FCAStore` (the admin API as a Core Data store, saved and reverted), `FCAServerCall` (one function or action asked), `FCAUpdater` |
+| **Coordinator** passes events between others | `FCLPersistentCloudKitContainer` (the stack, its stores, their mirrors). Server: `FCLServer` (the settings' databases, the registries, the admin API and the console made, and handed to HTTPServerKit as modules); `FCLPushHub` (a save's news passed to the boards and the senders). App: `FCAAppController` (one server at a time: the panel, then its window) |
+| **Controller** decides what happens next | `FCLStoreMirror` (when a store syncs, and in which steps); the operations (`FCLFetchRecordsOperation`, `FCLModifyRecordsOperation`, `FCLQueryOperation`: what is asked in which order, and what each record's outcome is). Server: `FCLOwnedSetHandler` (which rows a request sees, and whose a new row is); `FCLContainerHandler` (whether a request is a tenant's to have, and which container's database answers it); `FCLPushWatch` (which saves are news, and to whom). Client: `FCLPushListener` (when the service is asked for news). App: `FCAConnectPanel`, `FCAMainWindowController`, `FCAContainersController`, `FCATenantsController`, `FCADeploySheetController`, `FCAMoveSheetController` (what the user asked for started, and its outcome shown; they decide nothing of containers or tenants) |
+| **Interfacer** stands between the library and what is outside it | `FCLContainer` (the service and its account: where it is, how it is reached, who is signed in); `FCLDatabase` (one database's service: its `$metadata`, a batch of requests sent, a page read); `FCLDevice` (this device, as the service knows it). Server: `FCLWebPushSender`, `FCLAPNsSender` (a push service); `FCLServerDatabase` (one database as HTTPServerKit's module and readiness check); `FCLAdminDatabase` (the registers as an OData service, for whoever manages something); `FCLConsole` (the admin app's files, for a browser). App, in a browser: `FCASignIn` (the identity provider's pages, by ODataKit's `ODataSignIn`) |
 
 ## Where a responsibility goes
 
@@ -167,6 +169,21 @@ At the server:
   has in the server's, whether it is the same as another) is
   `FCLStorage`'s. The admin API adds nothing to either: it serves
   the rows.
+- **What a schema is** (which parts of a model are in it, its JSON, what is
+  wrong with it, what joins two of them and what cannot) is `FCLSchema`'s,
+  for the device, the tool and the server alike: there is one reader and
+  one writer of it in Objective-C. (The browser's app makes it too, in
+  Objective-J; its check compares the two.)
+- **What a container may be** (its identifier's form, that it does not
+  change) is its row's (`FCLRegisteredContainer`). **Which versions it has
+  had, and which a store may be of**, is its deployments', asked through
+  `FCLModelVersions`, so that a store does not know whether its model was
+  compiled or deployed. **Deploying** (joined, kept, the container closed,
+  its stores opened again, gone back when one does not open) is
+  `FCLContainerRegistry`'s; the handler, the admin API and `fcltool` only
+  ask for it.
+- **Who manages what** is `FCLAdministration`'s, made of the settings.
+  Nobody else reads `Administrators` or compares an owner.
 - **Whether a user is a tenant's** is the served tenant's
   (`-[FCLServerTenant admits:byClaim:]`); the handler asks, and answers
   the refusal. **Which tenants there are, and that one is being moved**,
@@ -188,6 +205,12 @@ At the server:
 
 In the admin app:
 
+- **What a container is called, and asking the server to deploy to it, for
+  its schema or to check it** are the container's (`FCAContainer`). **What
+  a deployment came to, in words**, is `FCADeployment`'s. **Reading the
+  file someone chose** is `FCAModelFile`'s.
+- **What whoever is signed in may do** is asked of the server once
+  (`FCAManager`); the windows show no more than that.
 - **What a tenant is called, how its storage reads in a list, whether it
   is saved yet, and asking the server to check or move it** are the
   tenant's (`FCATenant`). Finding the server's tenants and making a new
@@ -257,7 +280,9 @@ In the admin app:
   share; tells each step as an event, begun and ended, with its error in
   CloudKit's terms, and has it kept; empties its store when its owner says,
   and writes whose it then is; after an export, has the process's other
-  stores of that database told.
+  stores of that database told. Stops before its store is taken from the
+  coordinator: the requests under way are ended (`FCLEndingTransport`), so
+  that nobody waits for a server.
 - **Collaborates with:** `ODataSyncEngine` (its own, of its store alone),
   `FCLContainer`, the store and its coordinator (`FCLStoreAccount`),
   `FCLStoreEvents`, `FCLStoreShares`, `FCLStoreZones`, its owner, the
@@ -633,30 +658,32 @@ send after the other.
   what was kept of it.
 
 ### Server application (`FCLServer`, an `HSApplication`; `fcl-serve` is `HSMain` with it)
-- **Knows:** its configuration; its databases, the private one then the
-  public one.
-- **Does:** makes each database from the settings before the modules are
-  made, its store asked of the server's own storage (settings that name
-  no storage it can open, or a store that does not open, stop the server
-  from starting); gives
-  each service the settings that are its own (`AllowAnonymous`,
-  `AllowAnonymousMetadata`, the page limits); warns when no sign-in is set;
-  adds the databases as modules.
-- **Makes:** the push hub of its own databases and of each tenant's, with
-  the senders its settings say; closes them when it drains, so that no
-  held request keeps it from stopping.
+- **Knows:** its configuration; the registries of containers and tenants;
+  the databases of the container it was started with (`Model`), if it was.
+- **Does:** opens the registers from the settings before the modules are
+  made (settings that name no storage it can open, or a store that does
+  not open, stop the server from starting); warns when no sign-in is set;
+  adds the modules: the admin API, the console, its own databases, then the
+  handler of everything else.
+- **Makes:** every container and its databases, the server's own and the
+  tenants' alike (`FCLContainerMaking`), each service given the settings
+  that are its own (`AllowAnonymous`, `AllowAnonymousMetadata`, the page
+  limits); the push hub of each, with the senders its settings say; closes
+  them when it drains, so that no held request keeps it from stopping.
 - **Lets a subclass:** change a database's service (`-configureDatabase:`).
-- **Collaborates with:** `FCLServerConfiguration`, `FCLServerStore`,
-  `FCLServerDatabase`, HTTPServerKit.
+- **Collaborates with:** `FCLServerConfiguration`, `FCLContainerRegistry`,
+  `FCLTenantRegistry`, `FCLServerStore`, `FCLServerDatabase`, HTTPServerKit.
 
 ### Server settings (`FCLServerConfiguration`, an `HSConfiguration`)
 - **Knows:** its environment prefix (`FCL_`) and settings' names; the
-  model's URL; the stores' folder; the server's own storage (`StoreKind`,
-  `StoreLocation`, `StoreSchema`, the password from the environment; with
-  none of them the folder) and what is wrong with those settings; the
-  container's service root and each database's root under it; whether a
-  sign-in is set; the push services it is set up to send through, and
-  what is wrong with those settings. (`HistoryRetention`, like the page limits, is the
+  model's URL, if there is one; the stores' folder; the server's own
+  storage (`StoreKind`, `StoreLocation`, `StoreSchema`, the password from
+  the environment; with none of them the folder) and what is wrong with
+  those settings; the service root, and each container's databases under
+  it; whether a sign-in is set; who manages what (it makes the
+  `FCLAdministration`); where the console is, and the client it signs in
+  as; the push services it is set up to send through, and what is wrong
+  with those settings. (`HistoryRetention`, like the page limits, is the
   service's own: the application hands it on.)
 
 ### A service's operations (`ODataService`, the server's category)
@@ -692,8 +719,9 @@ send after the other.
   as each generation did it, less the bookkeeping entities the store has
   none of).
 - **Does:** migrates into a folder beside the store (`NSMigrationManager`,
-  inferred mapping, history carried over), puts the result in the store's
-  place and keeps the old as `.old`; opens the store with history in a
+  inferred mapping, history carried over), puts the result's contents in
+  the store's place (copied by the stores, not moved as files: a store
+  just let go of may be open still) and keeps the old as `.old`; opens the store with history in a
   coordinator of the current model.
 - **Collaborates with:** the `FCLServerModel` category.
 
@@ -850,37 +878,104 @@ send after the other.
 - **Model makes:** the registry's model (`+fcl_tenantRegistryModel`).
 
 ### Tenant registry (`FCLTenantRegistry`)
-- **Knows:** the registry's coordinator, its store opened in the
-  server's own storage (`tenants.sqlite`, the server's alone to read, or
-  the schema `<schema>_tenants`); each tenant as it is served now, by name; which
-  are being moved; how many there are.
+- **Knows:** the registers' coordinator (`FCLRegisters`: `tenants.sqlite`
+  and `containers.sqlite`, the server's alone to read, or the schemas
+  `<schema>_tenants` and `<schema>_containers`); each tenant as it is
+  served now, by name; which are being moved; how many there are.
 - **Does:** finds a served tenant by name, made from its row and kept
   until any row is saved; moves a tenant to other storage (it closed, its
-  requests under way let end, each database copied, its row changed).
+  requests under way let end, each container's databases copied, its row
+  changed).
 - **Collaborates with:** `FCLTenant`, `FCLServerTenant`, `FCLTenantMove`,
-  whoever makes databases (`FCLTenantDatabaseMaking`: the application).
+  `FCLContainerRegistry`.
 
 ### Served tenant (`FCLServerTenant`)
 - **Knows:** its name, group, storage, whether it is enabled; its
-  databases, once opened; the requests under way.
+  containers, once asked for.
 - **Decides:** whether a principal is its own, by the claim's value.
+- **Does:** finds its container of an identifier, made by the registry of
+  containers on its storage; closes them all; checks them for the
+  administrator.
+
+### Schema (`FCLSchema`; `FCLSchemaDeployment`; `FCLContainer (FCLSchema)`)
+- **Schema knows:** a container's record types, their fields and what
+  they refer to, as data (JSON), with nothing of the app's own.
+- **Schema decides:** what of a model is in it; what is wrong with it for a
+  container; whether another can follow it (only what adds), and what
+  that adds and keeps, in words.
+- **Schema makes:** itself of a model, a file or data; a model of itself,
+  for the server to serve; the schema joined of two.
+- **Cloud container does:** deploys one to its service, and reads the one
+  deployed.
+
+### Registered container (`FCLRegisteredContainer`, `FCLDeployment`: rows of the register)
+- **Container knows:** its identifier, display name, owner, share links,
+  whether it is enabled; the version it has, when and by whom deployed,
+  its record types' names.
+- **Container decides:** whether it can be saved (its identifier's form,
+  one of an identifier whatever its capitals), and that the identifier
+  never changes.
+- **Deployment knows:** one version's schema, its number, who deployed it,
+  and whether the stores could not be brought to it. It outlives the
+  container's row, as the stores do.
+
+### Model's versions (`FCLModelVersions`, a value)
+- **Knows:** the versions of one app's model, the current one first:
+  a compiled model's, or the schemas deployed to a container.
+- **Makes:** each model anew, since making it ready for a database changes
+  it.
+
+### Container registry (`FCLContainerRegistry`)
+- **Knows:** each container as it is served now; which are being changed.
+- **Decides:** in which steps a schema is deployed, and that the version
+  before is the container's again when a store does not open.
+- **Does:** finds a served container, the server's own or a tenant's;
+  deploys a schema, or says what it would do.
+- **Collaborates with:** `FCLSchema`, `FCLRegisteredContainer`,
+  `FCLAdministration` (may whoever asks), the application
+  (`FCLContainerMaking`), the registry of tenants, whose containers change
+  with its own.
+
+### Served container (`FCLServerContainer`)
+- **Knows:** its identifier, its tenant's name, storage and model's
+  versions; its databases, once opened; the requests under way.
 - **Does:** opens a database when first asked (a failure remembered for
   five seconds, not for good); counts requests in and out, and closes;
-  checks both stores for the administrator.
+  says why a store does not open; finds a push hub its databases.
 
-### Tenant handler (`FCLTenantHandler`, HTTPServerKit's module and handler)
-- **Decides:** the answer when a request is not to be served: no such
-  tenant (404), no sign-in on this server or not this tenant's user (403),
-  not enabled, being moved or not opening (503).
-- **Does:** routes what is under `<root><tenant>/` to the tenant's
-  database of that name, counted while it is under way.
+### Container handler (`FCLContainerHandler`, HTTPServerKit's module and handler)
+- **Decides:** what an address names (a container has a dot in it, a
+  tenant has none); the answer when a request is not to be served: no such
+  tenant or container (404), no sign-in on this server or not this
+  tenant's user (403), not enabled, being changed or not opening (503).
+- **Does:** routes a request to the container's database of that name,
+  counted while it is under way; has a schema read and deployed at
+  `…/schema`.
+
+### Administration (`FCLAdministration`, a value)
+- **Knows:** the administrators, and whether everyone adds containers.
+- **Decides:** whether someone is an administrator, manages a container of
+  that owner, or may add one; on a server with no sign-in, that whoever
+  reaches its loopback is an administrator.
 
 ### Admin database (`FCLAdminDatabase`)
-- **Knows:** the admin API's service over the registry, and who may use
-  it (the administrators; on a server with no sign-in, whoever reaches
-  its loopback).
-- **Does:** serves the tenants; has a saved tenant keep its secret apart;
-  answers `CheckTenant` and `MoveTenant` by asking the registry.
+- **Knows:** the admin API's service over the registers.
+- **Does:** serves the containers whoever asks manages, and the tenants to
+  an administrator (asking `FCLAdministration`); has a saved tenant keep
+  its secret apart; answers its functions and actions by asking the
+  registries.
+
+### Console (`FCLConsole`, HTTPServerKit's module and handler)
+- **Knows:** the folder of the admin app for a browser; where one was
+  installed with the server; the client it signs in as.
+- **Decides:** which files are the app's (none hidden, none outside the
+  folder, by a link either).
+- **Does:** serves them, and sends a browser there from the service root.
+
+### Apps' client (`FCLClientStage`, HTTPServerKit's stage)
+- **Knows:** the identity provider's client the apps sign in as.
+- **Does:** says it with every `$metadata` (`FCL-Client-ID`), where an app
+  learns how to sign in.
 
 ### Tenant move (`FCLTenantMove`)
 - **Does:** opens both stores, refuses a destination that holds rows,
@@ -901,7 +996,11 @@ send after the other.
 - **Does:** has each row note who made it and who changed it, as a write
   goes through.
 
-### Admin app (`Apps/Admin`: `FCATenant`, `FCAStore`, the window controllers)
+### Admin app (`Apps/Admin`: `FCAContainer`, `FCATenant`, `FCAStore`, the window controllers)
+- **`FCAContainer` knows:** its attributes as the admin API serves them;
+  its address, and what is deployed, in words.
+- **`FCAContainer` does:** asks the server to deploy a model, for its
+  schema, and to check it. Its class deploys to one there is not yet.
 - **`FCATenant` knows:** its attributes as the admin API serves them;
   the kinds of storage and what each is called; whether it is unsaved,
   whether its location can be written, how its storage reads in a list;
@@ -909,33 +1008,60 @@ send after the other.
 - **`FCATenant` does:** asks the server to check it and to move it; makes
   itself again after a refusal (the store names a row by its key as
   first sent).
+- **`FCAManager` knows:** who is signed in, and what they may do here.
+- **`FCAModelFile` does:** reads the model in a file someone chose, and
+  makes the schema of the part that is synced.
 - **`FCAStore` knows:** the admin API's root for an address; its sign-in
   and its context; whether anything is unsaved.
 - **`FCAStore` does:** signs in, opens the API as an
   `ODataIncrementalStore`, saves (reading back what the server keeps
   otherwise) and reverts.
 - **`FCAConnectPanel`** asks which server and shows the sign-in's steps.
-  **`FCAMainWindowController`** shows the tenants and starts add, remove,
-  save, revert, check and move. **`FCAMoveSheetController`** asks where
-  to and stays up until the server has moved the tenant.
-  **`FCAAppController`** has one server open at a time.
+  **`FCAMainWindowController`** has the two lists in its tabs, saves,
+  reverts and says how things went. **`FCAListController`** is what the
+  lists have in common (a row chosen, removed, shown anew);
+  **`FCAContainersController`** and **`FCATenantsController`** start what
+  can be done with a row of theirs. **`FCADeploySheetController`** asks
+  which model, shows what the server says it would change, and deploys
+  what it showed. **`FCAMoveSheetController`** asks where to and stays up
+  until the server has moved the tenant. **`FCAAppController`** has one
+  server open at a time.
 - **`FCASelfTest`** loads every XIB and checks its outlets, actions and
   menu titles, then drives the app against a server.
 
+## How a container gets its schema
+
+1. The admin app, `fcltool` or an app makes an `FCLSchema` of the app's
+   model and sends it, to `…/schema` or the admin API's `DeploySchema`.
+   No compiled model crosses the network: it is an archive, and each
+   Core Data reads its own.
+2. `FCLContainerRegistry` asks `FCLAdministration` whether whoever sent it
+   may, and the schema deployed whether the one that came can follow it.
+   Asked only to try, it answers what would change and stops.
+3. The joined schema is kept as the container's next `FCLDeployment`. The
+   container is closed, and made anew with the deployments as its
+   `FCLModelVersions`.
+4. Its stores are opened, which brings each from the version it is of to
+   the current one (`FCLServerStore`). If one does not open, the deployment
+   is marked as failed and the version before is the container's again.
+5. A device asks the container's `$metadata` before its first sync
+   (`FCLStoreMirror`) and does not sync until all its model has is there.
+
 ## How a tenant is served
 
-1. A request under `<root><name>/…` that no route of the server's own
-   took reaches `FCLTenantHandler`. It asks the registry for the tenant
-   of that name.
+1. A request under the root that no route of the server's own took reaches
+   `FCLContainerHandler`. A first part with no dot in it is a tenant's
+   name, and it asks the registry for the tenant.
 2. The handler refuses it unless the server has a sign-in, and unless the
    request's principal carries the tenant's group in the tenant claim.
    (A request that names no one goes on to the database's service, which
    answers `$metadata` or 401, as for the server's own.)
-3. The tenant opens the database asked for if it has not yet: its storage
-   makes the store, the application makes the database over it (the same
+3. The tenant finds its container of the identifier that follows, made
+   with its storage and the same versions as the server's own. The
+   container opens the database asked for if it has not yet (the same
    `FCLServerDatabase` as the server's own, never open to anonymous
    requests), and the request is the database's from there.
-4. A change to any row of the registry forgets the served tenants, and
+4. A change to any tenant's row forgets the served tenants, and
    the next request makes each anew from its row: a group changed or a
    tenant disabled holds from then on.
 

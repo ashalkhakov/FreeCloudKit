@@ -1,22 +1,26 @@
-# The server a container syncs with
+# The server apps sync with
 
-A FreeCloudKit container is an OData service with ODataSync's part
-(`ODataSyncService`): an ODataKit server over a Core Data store of the same
-model the app has, made ready the same way. `fcl-serve` is that server, for
-any app: it is given the app's compiled model and a folder to keep its
-stores in.
+`fcl-serve` is one server for all of your apps. Each app has a container
+on it, by the identifier it has for iCloud (`iCloud.org.example.Notes`),
+with a private, a public and a shared database of its own. The server
+starts with no app's model. You deploy each app's to its container, as you
+deploy a schema to iCloud: [in the admin app](#the-admin-app), with
+[`fcltool`](#deploying-a-model), or from the app itself.
 
 ```sh
-fcl-serve -Model Notes.momd -StoreURL /var/lib/notes \
-          -ServiceRoot https://cloud.example.org/notes/ -Port 8080 \
-          -TrustedUserHeader X-Forwarded-User
+fcl-serve -StoreURL /var/lib/freecloudkit -Port 8080 \
+          -ServiceRoot https://cloud.example.org/ \
+          -JWTIssuer https://id.example.org/realms/home -JWTAudience freecloudkit \
+          -Administrators 5f0c…
 ```
 
-and the app is told the same service root
-(`[CKContainer containerWithIdentifier:…].serviceRoot`, or its defaults or
-Info.plist: [container.md](container.md#tell-the-app-where-the-server-is)). It is built with the library (`make`, or
-`make -f Makefile.apple`: `build/fcl-serve`), and installed with it on
-GNUstep.
+Open `https://cloud.example.org/` in a browser, sign in, and add a
+container by choosing the app's compiled model. Then tell the devices the
+server's address once, for every app
+([container.md](container.md#tell-the-app-where-the-server-is)).
+
+`make` (or `make -f Makefile.apple`: `build/fcl-serve`) builds it with the
+library, and on GNUstep `make install` installs it.
 
 ## Settings
 
@@ -25,19 +29,19 @@ From the property list `-Config` names, the environment (`FCL_PORT`,
 
 | Setting | What |
 |---|---|
-| `Model` | the app's compiled model: a `.momd` (its current version is served; the others are what an older store may be of) or a `.mom` |
-| `StoreURL` | a folder: each database's store is a SQLite file in it (`private.sqlite`, `public.sqlite`), made when first needed |
+| `StoreURL` | a folder the data is kept in, as SQLite files: a container's in `containers/<identifier>/`, made when first needed |
 | `StoreKind`, `StoreLocation`, `StoreSchema` | the server's data in a database server instead of files: `postgresql` or `mysql`, its connection URL, and a prefix for the names made there ([The server's data in a database server](#the-servers-data-in-a-database-server)). GNUstep only |
 | `StorePasswordEnvironment` | the environment variable that has the connection's password, so that it is not in `StoreLocation` |
 | `PublicWriters` | who changes and deletes a row of a public database: `creator` (the default: the user who made it) or `everyone` ([Who sees what](#who-sees-what)) |
-| `PublicPermissions` | a permissions file for the public databases, in place of that rule |
-| `ShareURL` | what a share's link begins with, the app's own scheme: `notes://share/` ([Sharing](#sharing)) |
-| `ServiceRoot` | the container's service root, as the apps are told it: the public URL the server is reached at. Default `http://127.0.0.1:<Port>/` |
+| `PublicPermissions` | a permissions file for the public databases, in place of that rule; or a folder with one for each container that needs it, `<identifier>.json` |
+| `ShareURL` | with `Model`: what a share's link begins with ([Sharing](#sharing)). A container deployed to has its own, set in the admin app |
+| `ServiceRoot` | the server's address, as the apps are told it: the public URL it is reached at. Default `http://127.0.0.1:<Port>/` |
 | `Port`, `Localhost` | default 8080, on loopback only (`Localhost NO`: every address) |
 | `TrustedUserHeader`, `ProxySecretHeader`, `ProxySecretEnvironment` | who is asking, from a header a proxy sets once it has signed them in |
 | `JWTIssuer`, `JWTAudience`, `JWTKeysURL` | or from the access token a device sends, a JWT of this issuer |
 | `IntrospectionEndpoint`, `IntrospectionClientID`, `IntrospectionSecretEnvironment` | or any access token, asked about at the provider |
 | `RequiredScopes` | scopes every token needs |
+| `ClientID` | the client the apps sign in as at the identity provider. The server tells each app, so nobody has to type it in. Default: what `JWTAudience` names |
 | `AllowAnonymous` | `YES`: a request that names no one is answered too, once a sign-in is set |
 | `AllowAnonymousMetadata` | `NO`: `$metadata` too is refused to one not signed in. Default `YES`: a device reads there how to sign in |
 | `MaxPageSize`, `MaxPageBytes` | what one response holds, the rest a next link away |
@@ -46,8 +50,13 @@ From the property list `-Config` names, the environment (`FCL_PORT`,
 | `APNsKey`, `APNsKeyID`, `APNsTeamID`, `APNsTopic` | sending through Apple's push service: the key's file (`.p8`), its ID, the team's ID, the apps' bundle identifiers ([Notifications](notifications.md#apples-push-service)) |
 | `APNsServer` | another address than Apple's push service, for a proxy or a test |
 | `TenantClaim` | where a sign-in says which tenants a user belongs to ([Tenants](#tenants)). Default `groups` |
-| `Administrators` | who may use the admin API: their sign-in's subjects, apart by spaces or commas |
-| `DefaultDatabases` | `NO`: only tenants are served, not the server's own two databases at the service root. Default `YES` |
+| `Administrators` | who manages the server: their sign-in's subjects, apart by spaces or commas; `*` is everyone who reaches it ([Who manages what](#who-manages-what)) |
+| `ContainerCreators` | who adds containers: `administrators` (the default) or `everyone` who signs in |
+| `Console` | `NO`: the admin app is not served to browsers. Default `YES`, where it is installed with the server |
+| `ConsoleFolder` | the folder it is in, in place of the installed one |
+| `ConsoleClientID` | the client it signs in as at the identity provider. Default `fcl-admin` |
+| `Model` | a compiled model (`.momd`, `.mom`) for [a server of one app](#a-server-of-one-app) |
+| `DefaultDatabases` | with `Model`, `NO`: only tenants have its databases. Default `YES` |
 
 Every other setting is HTTPServerKit's (ODataKit's `HSApplication.h`):
 `HealthPath`, `ReadyPath`, `AccessLog`, `Metrics`, `AdminPort`,
@@ -58,49 +67,53 @@ is meant to sit behind a reverse proxy that has the certificate (ODataKit's
 
 It serves until SIGINT or SIGTERM, logs to standard error, and exits 0 on a
 clean stop, 1 on settings it cannot use. `GET /health` answers whether it
-is up, `GET /ready` whether both stores and the list of tenants answer.
+is up, `GET /ready` whether its stores and its lists of containers and
+tenants answer.
 
 ## In Docker
 
 The image `ghcr.io/ashalkhakov/freecloudkit-server` (amd64, arm64) has
-`fcl-serve` in it, with the PostgreSQL and MySQL stores, and `momc`, the
-model compiler. It has no shell. Each release publishes one under its
-version, `:0.1.0`; `:latest` is the newest that is not a pre-release. To
-build it yourself, from the repository's root:
+`fcl-serve` in it, with the PostgreSQL and MySQL stores and the admin app;
+`fcltool`, which deploys a model; and `momc`, the model compiler. It has no
+shell. Each release publishes one under its version, `:0.1.0`; `:latest` is
+the newest that is not a pre-release. To build it yourself, from the
+repository's root:
 `docker build -f Docker/server.Dockerfile -t freecloudkit-server .`
 
-It needs your app's compiled model. Compile it with the image's `momc`:
+```yaml
+# compose.yaml
+services:
+  freecloudkit:
+    image: ghcr.io/ashalkhakov/freecloudkit-server:<version>
+    ports: [ "127.0.0.1:8080:8080" ]      # for the reverse proxy
+    volumes: [ "data:/data" ]
+    environment:
+      FCL_SERVICE_ROOT: https://cloud.example.org/
+      FCL_JWT_ISSUER: https://id.example.org/realms/home
+      FCL_JWT_AUDIENCE: freecloudkit
+      FCL_ADMINISTRATORS: 5f0c…           # your user's ID at the provider
+volumes:
+  data:
+```
+
+Every [setting](#settings) is an environment variable: `FCL_` and its
+name, words apart by `_` (`JWTIssuer` is `FCL_JWT_ISSUER`, `StoreKind`
+`FCL_STORE_KIND`). The image sets `FCL_STORE_URL` (`/data`), `FCL_PORT`
+(8080) and `FCL_LOCALHOST` (`NO`). It runs as user 10001: a folder mounted
+at `/data` in place of a volume has to be writable by it.
+
+In the image the server listens on every address, so it needs a sign-in
+before anyone can manage it: without one nobody can be told apart, and the
+admin app says so. (To try it on a network you trust, with no sign-in:
+`FCL_ADMINISTRATORS: "*"`.)
+
+An Xcode project's build, and a GNUstep app, have the compiled model in
+them. To compile one by itself, use the image's `momc`:
 
 ```sh
 docker run --rm --user "$(id -u)" -v "$PWD":/work --entrypoint /app/momc \
   ghcr.io/ashalkhakov/freecloudkit-server:<version> /work/Notes.xcdatamodeld /work/Notes.momd
 ```
-
-Then run the server, the model mounted at `/model.momd` and the data in a
-volume:
-
-```yaml
-# compose.yaml
-services:
-  notes:
-    image: ghcr.io/ashalkhakov/freecloudkit-server:<version>
-    ports: [ "127.0.0.1:8080:8080" ]      # for the reverse proxy
-    volumes:
-      - ./Notes.momd:/model.momd:ro
-      - notes:/data
-    environment:
-      FCL_SERVICE_ROOT: https://cloud.example.org/notes/
-      FCL_JWT_ISSUER: https://id.example.org/realms/home
-      FCL_JWT_AUDIENCE: notes
-volumes:
-  notes:
-```
-
-Every [setting](#settings) is an environment variable: `FCL_` and its
-name, words apart by `_` (`JWTIssuer` is `FCL_JWT_ISSUER`, `StoreKind`
-`FCL_STORE_KIND`). The image sets `FCL_MODEL`, `FCL_STORE_URL` (`/data`),
-`FCL_PORT` (8080) and `FCL_LOCALHOST` (`NO`). It runs as user 10001: a
-folder mounted at `/data` in place of a volume has to be writable by it.
 
 ## Signing in with Keycloak
 
@@ -108,11 +121,15 @@ Any OpenID Connect provider with the device flow will do; these are
 Keycloak's steps. CI runs the image against a Keycloak set up this way
 ([Tests/keycloak](../Tests/keycloak/notes-realm.json)).
 
-1. **A client for the app.** In your realm, Clients → Create client: an ID
-   (`notes`), *Client authentication* off, and *OAuth 2.0 Device
+1. **A client for the apps.** In your realm, Clients → Create client: an ID
+   (here `notes`; one client can serve all of your apps), *Client authentication* off, and *OAuth 2.0 Device
    Authorization Grant* on. It needs no redirect URI: a user signs in by a
-   code entered in any browser. The app is told the ID as its container's
-   `ClientID` ([container.md](container.md#tell-the-app-where-the-server-is)).
+   code entered in any browser. The server tells the apps this ID: it is
+   what `JWTAudience` names in the next step, or the `ClientID` setting if
+   the two differ.
+   Users need Keycloak's `offline_access` role, so that they stay signed in;
+   it is among a realm's default roles, which a user made in the console
+   has and one imported from a file may lack.
 2. **The audience.** Keycloak does not name a client in its own tokens. In
    the client's *Client scopes* → `notes-dedicated` → Add mapper → By
    configuration → **Audience**: *Included Client Audience* `notes`, *Add
@@ -127,33 +144,97 @@ Keycloak's steps. CI runs the image against a Keycloak set up this way
    **Group Membership**, *Token Claim Name* `groups`, *Full group path*
    off (on, a group is `/staff`, and a tenant's `Group` has to say so too),
    *Add to access token* on.
-5. **[FreeCloudKitAdmin](#freecloudkitadmin).** A second client, `fcl-admin`,
-   as in step 1, with an Audience mapper whose *Included Client Audience*
-   is still `notes`: it is the same server's token. The server's
-   `Administrators` are users by their ID, shown on a user's page in
-   Keycloak, not by name or e-mail address.
+5. **[The admin app](#the-admin-app).** A second client, `fcl-admin`, with an
+   Audience mapper whose *Included Client Audience* is still `notes`: it is
+   the same server's token. For the browser, turn *Standard flow* on, with
+   the app's address as a *Valid redirect URI*
+   (`https://cloud.example.org/console/`) and the server's as a *Web origin*
+   (`https://cloud.example.org`). For the desktop app, turn *OAuth 2.0
+   Device Authorization Grant* on. The server's `Administrators` are users
+   by their ID, shown on a user's page in Keycloak, not by name or e-mail
+   address.
 
-## The model
+## Containers
 
-The app's compiled model needs nothing of syncing in it. The server makes
-it ready as a container makes its own
-(`-[NSManagedObjectModel fcl_prepareForCloudKitInConfiguration:]`: each
-entity its record name, the OData key, its version vector and its stamp;
-[FCLModel.h](../Source/FreeCloudKit/include/FreeCloudKit/FCLModel.h)), and
-adds ODataSync's server bookkeeping. The app and the server have to agree
-on the model: `-initializeCloudKitSchemaWithOptions:error:` on the app's
-container reads the service's `$metadata` and says what does not match.
+A container is one app's databases. Its identifier is the one the app has
+in its source: letters, digits, `-` and dots, with at least one dot. On a
+server at `https://cloud.example.org/`:
 
-## Where each database is
+| | |
+|---|---|
+| `https://cloud.example.org/iCloud.org.example.Notes/` | the container's address, its service root |
+| `…/private/`, `…/public/`, `…/shared/` | its databases, each an OData service. The shared one has no store: it serves the private database's rows that their owners share with whoever asks |
+| `…/schema` | the schema deployed to it |
 
-A container whose service root is `https://cloud.example.org/notes/` asks
-for its private database at `https://cloud.example.org/notes/private/` and
-its public one at `…/public/`, and `fcl-serve` serves both there, each an
-OData service of its own over a store of its own. A third, at `…/shared/`,
-has no store: it serves the private database's rows that their owners share
-with whoever asks. (A database that is
-somewhere else is named by itself:
-`-[FCLContainer setServiceRoot:forDatabaseScope:]`.)
+One app's containers know nothing of another's: a user of two apps has
+their own rows in each.
+
+### Deploying a model
+
+A container comes to be when a model is first deployed to it. When the
+app's model gains entities or attributes, deploy it again, before you
+release the app. There are three ways:
+
+- **The admin app**: Add…, or Deploy a Model…, and choose the compiled
+  model. In a browser, which cannot choose a folder, that is the current
+  version's `.mom` inside the `.momd`. It lists what will change before
+  anything does.
+- **The command line**:
+
+  ```sh
+  fcltool deploy Notes.momd -Server https://cloud.example.org/ -Container iCloud.org.example.Notes -DryRun YES
+  fcltool deploy Notes.momd -Server https://cloud.example.org/ -Container iCloud.org.example.Notes
+  fcltool export -Server https://cloud.example.org/ -Container iCloud.org.example.Notes > Notes.json
+  ```
+
+  It takes a `.momd`, a `.mom`, an app with one in it, or a saved schema
+  (`.json`). It signs in through a browser; a script gives it a token
+  (`-TokenEnvironment <variable>`).
+- **The app**, in a development build, signed in as someone who manages the
+  container: `-initializeCloudKitSchemaWithOptions:error:`, as with iCloud
+  ([container.md](container.md#deploy-the-apps-model)).
+
+The rules are iCloud's production ones:
+
+- **A schema only grows.** New entities, attributes and relationships are
+  added. What a model no longer has stays at the server, so the app's older
+  versions go on working, and the deployment says what was kept. Changing
+  an attribute's type, or what a relationship leads to, is refused.
+- **A released app never changes the schema.** One whose model has
+  something that is not deployed yet does not sync, and its event's error
+  says what is missing. It syncs once the model is deployed.
+- **There is no separate development copy.** Try a model in a second
+  container, such as `iCloud.org.example.Notes.dev`, and point your
+  development build at that one.
+
+While a deployment changes the stores, the container answers 503, and its
+devices wait. If a store cannot be brought to the new schema, the container
+goes on with the one it had, and you are told why.
+
+What is deployed is the model without what only the app uses: entities
+that stay on the device (`ODataSync.direction` = `local`), transient and
+fetched properties, validation rules and class names. An app that uses the
+record API alone, with no Core Data store, deploys a model file the same
+way: its entities are the record types.
+
+### Who manages what
+
+| | Containers | Tenants |
+|---|---|---|
+| An administrator (`Administrators`) | all of them: add, deploy to, name, give to an owner, disable, remove | all of them |
+| A container's owner | their own: deploy to, name, remove | none |
+| Anyone else who signs in | none; with `ContainerCreators everyone` they add containers of their own | none |
+
+An administrator gives a container to a user by the subject their sign-in
+has (in Keycloak, the user's ID). On a server with no sign-in, whoever
+reaches it is an administrator, but only while it listens on loopback alone
+(`Localhost YES`, the default): from the server's own machine. To open such
+a server to a whole network, set `Administrators` to `*`; everyone on that
+network then manages it, and shares one private database in each container.
+
+Removing a container stops serving it. Its data and its schema stay where
+they are kept, and deploying to the same identifier again goes on with
+them.
 
 ## Who sees what
 
@@ -165,7 +246,10 @@ through a relationship, in a delta. A row a write of theirs makes is
 theirs. A row of someone else's is not there for them: asked for by its
 key, it is a 404.
 
-How: in the private database's model each entity has one attribute more,
+How: the server makes the model ready as a container on a device makes its
+own (each entity its record name, its version vector and its stamp;
+[FCLModel.h](../Source/FreeCloudKit/include/FreeCloudKit/FCLModel.h)). In
+the private database's model each entity has one attribute more,
 `fclOwner`, the subject of whoever wrote the row
 ([FCLServerModel.h](../Server/FCLServerModel.h)). It is the server's
 alone: the app's model has no such attribute, `$metadata` does not name it,
@@ -311,14 +395,10 @@ headers it puts them in:
 told that user's ID and name. Nobody can list users. Tenants have separate
 users: one tenant's are never found from another.
 
-**The link** opens the app; the server has no web page for it. Set
-`ShareURL` to a URL scheme your app handles:
-
-```sh
-fcl-serve … -ShareURL notes://share/
-```
-
-A link is then `notes://share/<secret>`. With no `ShareURL` the library
+**The link** opens the app; the server has no web page for it. In the
+admin app, set the container's *Share links* to a URL scheme your app
+handles, such as `notes://share/`. A link is then
+`notes://share/<secret>`. With none set the library
 makes `cloudkit-<container identifier>://share/<secret>`. The secret alone
 lets nobody in: unless the owner opened the share to anyone with the link
 (`publicPermission`), only those invited can accept it, and to others the
@@ -329,23 +409,22 @@ same user.
 
 ## Tenants
 
-A tenant is a client organisation with two databases of its own on the
-same server, a private one and a public one, kept in storage of its own:
-apart from every other tenant's, and from the server's own two.
+A tenant is a client organisation with databases of its own on the same
+server, kept in storage of its own: apart from every other tenant's, and
+from the server's own. A tenant has every app's container, each with the
+same schema as the server's own one, and data of its own in it.
 
-A tenant named `acme` is served under its name. On a server whose service
-root is `https://cloud.example.org/notes/`, its devices are told the
-service root `https://cloud.example.org/notes/acme/`, and ask for
-`…/acme/private/` and `…/acme/public/`. Nothing else changes for the app.
-The server's own two databases stay where they were, at the service root
-(or are not served at all: `DefaultDatabases NO`).
+A tenant named `acme` is served under its name. On a server at
+`https://cloud.example.org/`, its devices are told that their server is
+`https://cloud.example.org/acme/`, and a container is at
+`https://cloud.example.org/acme/iCloud.org.example.Notes/`. Nothing else
+changes for the apps.
 
-Tenants are added, changed and moved while the server runs, through its
-[admin API](#the-admin-api) or the desktop app over it,
-[FreeCloudKitAdmin](#freecloudkitadmin). No restart is needed. A tenant's
-storage is opened when one of its devices first asks. One whose storage
-does not open answers 503, with the reason in the server's log, and the
-other tenants are served meanwhile.
+Tenants are added, changed and moved while the server runs, in the
+[admin app](#the-admin-app) or through the [admin API](#the-admin-api) it
+uses. No restart is needed. A tenant's storage is opened when one of its
+devices first asks. One whose storage does not open answers 503, with the
+reason in the server's log, and the other tenants are served meanwhile.
 
 ### Who uses a tenant
 
@@ -371,9 +450,9 @@ users share its public one ([Who sees what](#who-sees-what)).
 
 | `StoreKind` | `StoreLocation` | What is made |
 |---|---|---|
-| `sqlite` (the default) | empty, or a folder on the server | `private.sqlite` and `public.sqlite` in that folder; with no folder, in `<StoreURL>/tenants/<name>/` |
-| `postgresql` | a connection URL: `postgresql://user:password@host:5432/database` | two schemas in that database, `<StoreSchema>_private` and `<StoreSchema>_public` (`fcl_private`, `fcl_public` when `StoreSchema` is empty) |
-| `mysql` (MySQL 8, MariaDB 11) | a connection URL: `mysql://user:password@host:3306/database` | two databases, `<StoreSchema>_private` and `<StoreSchema>_public`; with no `StoreSchema`, named after the URL's database |
+| `sqlite` (the default) | empty, or a folder on the server | `containers/<identifier>/` in that folder, with `private.sqlite` and `public.sqlite`; with no folder, in `<StoreURL>/tenants/<name>/` |
+| `postgresql` | a connection URL: `postgresql://user:password@host:5432/database` | two schemas in that database for each container, `<StoreSchema>_<container>_private` and `_public` (`fcl_…` when `StoreSchema` is empty) |
+| `mysql` (MySQL 8, MariaDB 11) | a connection URL: `mysql://user:password@host:3306/database` | two databases for each container, named the same way; with no `StoreSchema`, after the URL's database |
 
 Schemas and databases are made when first needed, so the database user
 has to be allowed to make them. Give each tenant a `StoreSchema` of its
@@ -391,56 +470,52 @@ schema of the server's own database server), and no answer of the admin
 API has it again. To change it, write the same URL with the new
 password.
 
-When the app's model gains a version, a tenant in SQLite files is brought
-over as the server's own stores are (below). One in a database server is
-changed in place when it is first opened: entities and properties added,
-removed or renamed, and types widened. Any other change is refused, and
-the tenant answers 503.
+When a model is deployed again, a tenant's stores of that container are
+brought to it when they are next opened, as the server's own are.
 
 ### The admin API
 
-An OData service at `<ServiceRoot>admin/`. Who may use it:
-
-- on a server with a sign-in, the users `Administrators` names (their
-  sign-in's subject). Everyone else is refused (403);
-- on a server with no sign-in, anyone, but only while it listens on
-  loopback alone (`Localhost YES`, the default): from the server's own
-  machine.
+An OData service at `<ServiceRoot>admin/`, for whoever
+[manages something](#who-manages-what). Others are refused (403).
 
 ```sh
 # add a tenant in a PostgreSQL database
-curl -X POST https://cloud.example.org/notes/admin/Tenants \
+curl -X POST https://cloud.example.org/admin/Tenants \
      -H 'Authorization: Bearer …' -H 'Content-Type: application/json' \
      -d '{"Name": "acme", "DisplayName": "Acme Ltd", "Group": "acme-staff",
           "StoreKind": "postgresql", "StoreSchema": "acme",
           "StoreLocation": "postgresql://fcl:secret@db.example.org/tenants"}'
 
-# ask the server to open both its databases now
+# ask the server to open its databases now
 curl -X POST …/admin/CheckTenant -d '{"Name": "acme"}' …
-# {"value": {"Ready": true, "Private": "ready", "Public": "ready"}}
 ```
 
 | | |
 |---|---|
+| `Containers` | the containers whoever asks manages: `Identifier` (the key), `DisplayName`, `Owner`, `ShareURL`, `Enabled`, `Created`, and what is deployed: `Version`, `Deployed`, `DeployedBy`, `RecordTypes`. One is added by deploying to it |
+| `DeploySchema` | an action, `{"Identifier": …, "Schema": …, "Tries": …}`: a schema deployed, as `PUT <container>/schema` does; `Tries` `true`: only told what would change |
+| `ContainerSchema(Identifier='…')` | a function: the schema a container has |
+| `CheckContainer` | an action, `{"Identifier": …}`: its databases opened now, and what came of it |
+| `Manager()` | a function: who asks, and what they may do |
 | `Tenants` | the tenants: `Name` (the key), `DisplayName`, `Group`, `StoreKind`, `StoreLocation`, `StoreSchema`, `Enabled`, `Created` |
-| `CheckTenant` | an action, `{"Name": …}`: both databases opened now, and what came of each |
+| `CheckTenant` | an action, `{"Name": …}`: its databases opened now, and what came of it |
 | `MoveTenant` | an action, `{"Name": …, "StoreKind": …, "StoreLocation": …, "StoreSchema": …}`: the tenant [moved to other storage](#moving-a-tenant) |
 
-A name is 1 to 63 lower-case letters, digits and hyphens, starting with a
-letter or a digit, and not one of the server's own paths (`private`,
-`public`, `shared`, `admin`, `tenants`, `health`, `ready`, `metrics`). It
-is part of the devices' address, so it does not change once the tenant is
-saved. `DisplayName`, `Group` and `Enabled` can be changed at any time
-(`PATCH …/admin/Tenants('acme')`), and take effect at the next request: a
-tenant that is not enabled answers 503. A tenant's storage changes only
-by moving it.
+A tenant's name is 1 to 63 lower-case letters, digits and hyphens, starting
+with a letter or a digit, and not one of the server's own paths (`private`,
+`public`, `shared`, `admin`, `console`, `tenants`, `health`, `ready`,
+`metrics`). It is part of the devices' address, so it does not
+change once the tenant is saved. `DisplayName`, `Group` and `Enabled` can
+be changed at any time (`PATCH …/admin/Tenants('acme')`), and take effect
+at the next request: a tenant that is not enabled answers 503. A tenant's
+storage changes only by moving it.
 
 Deleting a tenant stops serving it. Its data stays where it is kept.
 
 ### Moving a tenant
 
-`MoveTenant` copies a tenant's two databases from the storage it has to
-another: from SQLite files to PostgreSQL, from one database server to
+`MoveTenant` copies a tenant's databases, of every container, from the
+storage it has to another: from SQLite files to PostgreSQL, from one database server to
 another, to another folder.
 
 1. The tenant stops being served (503). Requests under way are let finish.
@@ -458,51 +533,67 @@ The devices need nothing done. Each is told, at its next sync, that its
 place in the old storage's history is gone, reads the tenant's data whole
 again, and sends what it had not sent yet.
 
-### FreeCloudKitAdmin
+## The admin app
 
-A desktop app for the admin API, for macOS and GNUstep
-([Apps/Admin](../Apps/Admin)): the tenants in a list, and the one chosen
-beside it, to add, change, check, move and remove. Releases carry it as a
-zip for macOS and an AppImage for Linux (which has `fcl-serve` in it too:
-`FreeCloudKitAdmin-….AppImage --server -Model …`). `make` builds it with
-the rest ([building.md](building.md)).
+FreeCloudKitAdmin is the app for whoever manages something on the server.
+It is there twice, with the same windows:
 
-It asks for the server's address, the one its devices are given
-(`cloud.example.org/notes/`), and signs in as the server asks:
+- **in a browser**, served by the server itself at its own address
+  (`https://cloud.example.org/`, which leads to `…/console/`). Nothing is
+  installed on your computer. The Docker image has it; a server built from
+  source has it once you build it ([building.md](building.md#the-admin-app-for-a-browser));
+- **on the desktop**, for macOS and GNUstep ([Apps/Admin](../Apps/Admin)).
+  Releases carry it as a zip for macOS, an installer for Windows and an
+  AppImage for Linux (which has `fcl-serve` in it too:
+  `FreeCloudKitAdmin-….AppImage --server -StoreURL …`). It asks for the
+  server's address, the one its devices are given.
 
-- a server on this computer's loopback with no sign-in lets it in as it
-  is, to try things out;
-- a server with tokens (`JWTIssuer`) has it sign in by OpenID Connect's
-  device flow: the app shows a code and a page, and you sign in there in
-  any browser. The identity provider needs a public client for it with
-  the device flow on, named `fcl-admin` (or what the app's `FCAClientID`
-  default names), whose tokens the server accepts. Whoever signs in has
-  to be one of the server's `Administrators`.
+**Containers** lists the ones you manage. Add… makes one by deploying an
+app's model to it. For the one chosen, you can deploy a newer model, save
+its schema to a file, have its databases checked, and change what it is
+shown as. An administrator also gives it an owner and can stop serving it.
+**Tenants**, for administrators, is where tenants are added, checked,
+moved and removed.
 
-It cannot sign in through a proxy that signs users in itself
-(`TrustedUserHeader`); use the admin API directly there, with what the
-proxy asks.
+It signs in as the server asks:
+
+| The server has | In a browser | On the desktop |
+|---|---|---|
+| no sign-in, on loopback | it lets you in, to try things out | the same |
+| tokens (`JWTIssuer`) | the provider's own sign-in page, and back | OpenID Connect's device flow: the app shows a code and a page to enter it at |
+| a proxy that signs users in (`TrustedUserHeader`) | the proxy has signed you in before the page opens | it cannot sign in there |
+
+With tokens, the identity provider needs a public client for it,
+`fcl-admin` (`ConsoleClientID` names another for the browser, the app's
+`FCAClientID` default for the desktop): [Keycloak's
+steps](#signing-in-with-keycloak). In a browser the sign-in is kept for the
+tab, and gone when it is closed.
+
+The server has no users and passwords of its own: whoever is to manage it
+from another computer signs in with an OpenID Connect provider or through
+a proxy.
 
 ## The stores, and a new version of the model
 
 With `StoreURL` alone, each database's store is a SQLite file with
-persistent history (delta links are read from it): do not delete its
-history, and back up the folder as a whole (`*.sqlite`, `-wal`, `-shm`,
-and the hidden `_SUPPORT` folders of large values). The folder has the
-list of tenants in it too (`tenants.sqlite`), and the tenants kept in the
-server's own files (`tenants/`).
+persistent history (delta links are read from it), in
+`containers/<identifier>/` (the identifier in small letters): do not delete its history, and back up the
+folder as a whole (`*.sqlite`, `-wal`, `-shm`, and the hidden `_SUPPORT`
+folders of large values). The folder has the list of containers with their
+schemas (`containers.sqlite`) and the list of tenants (`tenants.sqlite`) in
+it too, and the tenants kept in the server's own files (`tenants/`).
 
 ### The server's data in a database server
 
 On GNUstep the server can keep everything of its own in PostgreSQL, MySQL
-or MariaDB instead: the private and the public database at the service
-root, and the list of tenants.
+or MariaDB instead: the containers' databases, and the lists of containers
+and tenants.
 
 ```sh
-FCL_STORE_PASSWORD=… fcl-serve -Model Notes.momd \
-  -StoreKind postgresql -StoreLocation postgresql://notes@db.example.org/notes \
-  -StoreSchema notes -StorePasswordEnvironment FCL_STORE_PASSWORD \
-  -ServiceRoot https://cloud.example.org/notes/ -TrustedUserHeader X-Forwarded-User
+FCL_STORE_PASSWORD=… fcl-serve \
+  -StoreKind postgresql -StoreLocation postgresql://fcl@db.example.org/cloud \
+  -StoreSchema cloud -StorePasswordEnvironment FCL_STORE_PASSWORD \
+  -ServiceRoot https://cloud.example.org/ -TrustedUserHeader X-Forwarded-User
 ```
 
 | Setting | What |
@@ -512,9 +603,9 @@ FCL_STORE_PASSWORD=… fcl-serve -Model Notes.momd \
 | `StoreSchema` | what the names made there start with. Default `fcl`; for `mysql`, the URL's database name |
 | `StorePasswordEnvironment` | the environment variable the password is read from, in place of one in the URL (which a process list shows) |
 
-The server makes three PostgreSQL schemas in the URL's database, or three
-MySQL databases: `<schema>_private`, `<schema>_public` and
-`<schema>_tenants`. The user it connects as has to be allowed to make
+The server makes PostgreSQL schemas in the URL's database, or MySQL
+databases: `<schema>_containers` and `<schema>_tenants` for its lists, and
+`<schema>_<container>_private` and `_public` for each container. The user it connects as has to be allowed to make
 them. They are the same stores a tenant's are
 ([Where a tenant is kept](#where-a-tenant-is-kept)), with the same
 limits. Back them up with the database server's own tools.
@@ -529,7 +620,7 @@ connection URL, a missing password, or a build that has no SQL stores (the
 macOS build, which keeps files only).
 
 To take a server that has files to a database server, there is no tool
-yet for its own two databases: tenants are moved with
+yet for its own databases: tenants are moved with
 [`MoveTenant`](#moving-a-tenant).
 
 ### History, and a new version of the model
@@ -547,18 +638,44 @@ token older than that expires. Set it to longer than your devices are
 ever offline (30 days is `2592000`). Without the setting nothing is
 deleted.
 
+When a model is [deployed again](#deploying-a-model), each of the
+container's stores is brought to it before it is opened. A SQLite store is
+carried over whole (`NSMigrationManager`, an inferred mapping), its history
+and its rows' owners with it, and the one before is kept beside it as
+`private.sqlite.old` (and `public.sqlite.old`) until the next time. A store
+in a database server is changed in place. A store made by an older
+`fcl-serve`, from before it kept each row's dates and users or the record
+zones, is brought up to date the same way the first time this build opens
+it.
+
+## A server of one app
+
+With `Model`, the server has one app's databases at the service root
+itself, from its compiled model, and nothing is deployed to them:
+
+```sh
+fcl-serve -Model Notes.momd -StoreURL /var/lib/notes \
+          -ServiceRoot https://cloud.example.org/notes/ -TrustedUserHeader X-Forwarded-User
+```
+
+The app is told that address as its container's service root. The private
+database is at `…/notes/private/`, the public one at `…/notes/public/`, in
+`private.sqlite` and `public.sqlite` in `StoreURL` (or the schemas
+`<schema>_private` and `<schema>_public`), and a tenant's at
+`…/notes/<tenant>/private/`.
+
 When the app's model gains a version, start the server with the new
 compiled model (the `.momd`, which has the older versions in it too). A
-store made with an older version is brought to the current one before it
-is opened: its model is looked for among the versions, each made ready the
-same way, and the store carried over whole (`NSMigrationManager`, an
-inferred mapping), its history and its rows' owners with it. The store
-before is kept beside it as `private.sqlite.old` (and `public.sqlite.old`)
-until the next time. A store in a database server is changed in place
-instead, as a tenant's is. A store made by an older `fcl-serve`, from
-before it kept each row's dates and users or the record zones, is brought
-up to date the same way the first time this build opens it. A store of a model that is no version of the compiled
-model stops the server from starting, with the store left as it was.
+store of a model that is none of its versions stops the server from
+starting, with the store left as it was. A model may remove things here:
+the server has what the model says, no more.
+
+The Docker image of 0.1.0-beta.1 was such a server and set `FCL_MODEL` to
+`/model.momd` itself. To go on with its data in a newer image, keep the
+model mounted there and set `FCL_MODEL: /model.momd`.
+
+Such a server can have containers beside it, deployed to as above. There is
+no tool that moves its data into one.
 
 ## A server of one's own
 
@@ -606,13 +723,18 @@ without them sharing fails with an error, and everything else works.
 
 - A database server on macOS: that build keeps SQLite files only, for the
   server's own databases and for tenants.
-- A tool that moves the server's own two databases from files to a
+- A tool that moves the server's own databases from files to a
   database server. A tenant's are moved with `MoveTenant`.
-- A limit on how many tenants' stores are open at once: each stays open
+- A tool that moves a server of one app (`Model`) into a container.
+- A limit on how many containers' and tenants' stores are open at once: each stays open
   once it has been asked for.
-- A web interface for the admin API (there is the desktop app), and a way
-  for the app to sign in through a proxy.
-- Deleting a removed or moved tenant's data: it is left where it was.
+- Users and passwords of the server's own: it needs an identity provider,
+  or a proxy, to be managed from another computer.
+- A way for the desktop admin app to sign in through a proxy. (The one in a
+  browser can.)
+- Removing a record type or a field from a deployed schema.
+- Deleting the data of a removed container, or of a removed or moved
+  tenant: it is left where it was.
 - A way to give the rows no one owns to a user, or to move a user's rows
   to another subject.
 - Several server processes over one database telling each other's devices

@@ -66,6 +66,11 @@
                                     <action selector="revertChanges:" target="-1" id="revertAction"/>
                                 </connections>
                             </menuItem>
+                            <menuItem title="Reload" keyEquivalent="r" id="reload">
+                                <connections>
+                                    <action selector="reload:" target="-1" id="reloadAction"/>
+                                </connections>
+                            </menuItem>
                             <menuItem isSeparatorItem="YES" id="fileSeparator2"/>
                             <menuItem title="Close" keyEquivalent="w" id="close">
                                 <connections>
@@ -113,23 +118,46 @@
                         </items>
                     </menu>
                 </menuItem>
+                <menuItem title="Container" id="containerMenuItem">
+                    <menu key="submenu" title="Container" id="containerMenu">
+                        <items>
+                            <menuItem title="New Container…" keyEquivalent="n" id="newContainer">
+                                <connections>
+                                    <action selector="addContainer:" target="-1" id="newContainerAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Deploy a Model…" keyEquivalent="d" id="deployModel">
+                                <connections>
+                                    <action selector="deployModel:" target="-1" id="deployModelAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem title="Save Schema As…" id="exportSchema">
+                                <connections>
+                                    <action selector="exportSchema:" target="-1" id="exportSchemaAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="containerSeparator1"/>
+                            <menuItem title="Check" keyEquivalent="k" id="checkContainer">
+                                <connections>
+                                    <action selector="checkContainer:" target="-1" id="checkContainerAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="containerSeparator2"/>
+                            <menuItem title="Remove…" id="removeContainer">
+                                <connections>
+                                    <action selector="removeContainer:" target="-1" id="removeContainerAction"/>
+                                </connections>
+                            </menuItem>
+                        </items>
+                    </menu>
+                </menuItem>
                 <menuItem title="Tenant" id="tenantMenuItem">
                     <menu key="submenu" title="Tenant" id="tenantMenu">
                         <items>
                             <menuItem title="New Tenant" keyEquivalent="n" id="newTenant">
+                                <modifierMask key="keyEquivalentModifierMask" shift="YES" command="YES"/>
                                 <connections>
                                     <action selector="addTenant:" target="-1" id="newTenantAction"/>
-                                </connections>
-                            </menuItem>
-                            <menuItem title="Remove…" id="removeTenant">
-                                <connections>
-                                    <action selector="removeTenant:" target="-1" id="removeTenantAction"/>
-                                </connections>
-                            </menuItem>
-                            <menuItem isSeparatorItem="YES" id="tenantSeparator1"/>
-                            <menuItem title="Check" keyEquivalent="k" id="checkTenant">
-                                <connections>
-                                    <action selector="checkTenant:" target="-1" id="checkTenantAction"/>
                                 </connections>
                             </menuItem>
                             <menuItem title="Move to Other Storage…" id="moveTenant">
@@ -137,10 +165,17 @@
                                     <action selector="moveTenant:" target="-1" id="moveTenantAction"/>
                                 </connections>
                             </menuItem>
-                            <menuItem isSeparatorItem="YES" id="tenantSeparator2"/>
-                            <menuItem title="Reload" keyEquivalent="r" id="reload">
+                            <menuItem isSeparatorItem="YES" id="tenantSeparator1"/>
+                            <menuItem title="Check" keyEquivalent="k" id="checkTenant">
+                                <modifierMask key="keyEquivalentModifierMask" shift="YES" command="YES"/>
                                 <connections>
-                                    <action selector="reload:" target="-1" id="reloadAction"/>
+                                    <action selector="checkTenant:" target="-1" id="checkTenantAction"/>
+                                </connections>
+                            </menuItem>
+                            <menuItem isSeparatorItem="YES" id="tenantSeparator2"/>
+                            <menuItem title="Remove…" id="removeTenant">
+                                <connections>
+                                    <action selector="removeTenant:" target="-1" id="removeTenantAction"/>
                                 </connections>
                             </menuItem>
                         </items>

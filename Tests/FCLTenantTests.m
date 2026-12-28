@@ -45,7 +45,12 @@ static NSString * const FCLTestAdministrator = @"root";
   // No one reads how to sign in, and nothing else.
   XCTAssertEqual([self get:@"admin/$metadata" asUser:nil].status, (NSInteger)200);
   XCTAssertEqual([self get:@"admin/Tenants" asUser:nil].status, (NSInteger)401);
-  XCTAssertEqual([self get:@"admin/Tenants" asUser:@"alice"].status, (NSInteger)403);
+  // Anyone else signed in has the containers that are theirs, and sees no
+  // tenant.
+  FCLTestAnswer *seen = [self get:@"admin/Tenants" asUser:@"alice"];
+  XCTAssertEqual(seen.status, (NSInteger)200);
+  XCTAssertEqualObjects([seen.JSON objectForKey:@"value"], @[]);
+  XCTAssertEqual([self send:@"POST" to:@"admin/CheckTenant" body:(@{ @"Name": @"mine" }) asUser:@"alice" groups:nil].status, (NSInteger)403);
   XCTAssertEqual([self send:@"POST" to:@"admin/Tenants" body:(@{ @"Name": @"mine", @"Group": @"mine" }) asUser:@"alice" groups:@"mine"].status,
                  (NSInteger)403);
   FCLTestAnswer *tenants = [self administratorSends:@"GET" to:@"Tenants" body:nil];
@@ -626,32 +631,6 @@ static NSString * const FCLTestAdministrator = @"root";
 }
 
 #pragma mark Database servers
-
-// The database servers the environment names, as the workflows and
-// docs/building.md start them (POSTGRES_URL, MYSQL_URL, MARIADB_URL): for
-// each, a name, the tenant storage kind it is, and its URL. None on a
-// server built against Apple's Core Data, which opens no such store.
-- (NSArray<NSArray<NSString *> *> *)databaseServers
-{
-  NSMutableArray *servers = [NSMutableArray array];
-#if !defined(__APPLE__)
-  NSDictionary *environment = [NSProcessInfo processInfo].environment;
-  for (NSArray<NSString *> *each in @[ @[ @"postgres", @"postgresql", @"POSTGRES_URL" ], @[ @"mysql", @"mysql", @"MYSQL_URL" ],
-                                       @[ @"mariadb", @"mysql", @"MARIADB_URL" ] ]) {
-    NSString *url = environment[each[2]];
-    if (url.length) [servers addObject:@[ each[0], each[1], url ]];
-  }
-#endif
-  if (!servers.count) NSLog(@"no POSTGRES_URL, MYSQL_URL or MARIADB_URL: the tenants in database servers are not tested");
-  return servers;
-}
-
-// A schema prefix no other run of the tests has used in that server.
-- (NSString *)schemaNamed:(NSString *)name
-{
-  NSString *run = [[self.run stringByReplacingOccurrencesOfString:@"-" withString:@""] substringToIndex:10].lowercaseString;
-  return [NSString stringWithFormat:@"t%@_%@", run, name];
-}
 
 - (NSString *)URL:(NSString *)url withPassword:(NSString *)password
 {

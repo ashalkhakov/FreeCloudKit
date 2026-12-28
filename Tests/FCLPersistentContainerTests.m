@@ -61,6 +61,26 @@ static NSAttributeDescription *FCLRecordNameOfNotes(NSManagedObjectModel *model)
 
 @end
 
+// A server that takes requests and never answers.
+@interface FCLTestSilentTransport : NSObject <ODataTransport>
+@property (atomic, copy) void (^asked)(void);
+@end
+
+@implementation FCLTestSilentTransport {
+  NSMutableArray *_held;
+}
+
+- (void)startExchange:(ODataExchange *)exchange
+{
+  @synchronized (self) {
+    if (!_held) _held = [NSMutableArray array];
+    [_held addObject:exchange];
+  }
+  self.asked();
+}
+
+@end
+
 // The service as a transport that tells a block of each request first.
 @interface FCLTestWatchedTransport : NSObject <ODataTransport>
 - (instancetype)initWithTransport:(id<ODataTransport>)transport before:(void (^)(NSURLRequest *request))before;
@@ -406,6 +426,88 @@ static NSAttributeDescription *FCLRecordNameOfNotes(NSManagedObjectModel *model)
   XCTAssertFalse([shown canUpdateRecordForManagedObjectWithID:note.objectID]);
   XCTAssertFalse([shown canDeleteRecordForManagedObjectWithID:note.objectID]);
   XCTAssertTrue([own canModifyManagedObjectsInStore:own.persistentStoreCoordinator.persistentStores.firstObject], @"the private one, always");
+}
+
+// An app's switch for syncing: the same file loaded with the cloud and
+// without it.
+- (FCLPersistentCloudKitContainer *)containerOf:(NSURL *)storeURL inTheCloud:(BOOL)cloud
+{
+  FCLPersistentCloudKitContainer *container = [[FCLPersistentCloudKitContainer alloc] initWithName:@"Notes" managedObjectModel:FCLTestModel()];
+  NSPersistentStoreDescription *description = [NSPersistentStoreDescription persistentStoreDescriptionWithURL:storeURL];
+  if (cloud) description.fclCloudKitContainerOptions = [[FCLPersistentCloudKitContainerOptions alloc] initWithContainerIdentifier:self.containerIdentifier];
+  container.persistentStoreDescriptions = @[ description ];
+  container.modelURLs = @[ [self compiledTestModel] ];
+  container.importInterval = 0;
+  container.exportDelay = 3600;
+  __block NSError *failure = nil;
+  [container loadPersistentStoresWithCompletionHandler:^(NSPersistentStoreDescription *loaded, NSError *error) {
+    failure = error;
+  }];
+  XCTAssertNil(failure, @"%@", failure);
+  return container;
+}
+
+- (void)takeStoreOf:(FCLPersistentCloudKitContainer *)container
+{
+  NSError *error = nil;
+  [container.viewContext reset];
+  NSPersistentStoreCoordinator *coordinator = container.persistentStoreCoordinator;
+  XCTAssertTrue([coordinator removePersistentStore:coordinator.persistentStores.firstObject error:&error], @"%@", error);
+}
+
+- (void)testAStoreIsTakenOutOfTheCloudAndPutBack
+{
+  NSURL *storeURL = [self temporaryURLNamed:@"switched.sqlite"];
+  FCLPersistentCloudKitContainer *container = [self containerOf:storeURL inTheCloud:YES];
+  for (NSString *title in @[ @"Bread", @"Milk", @"Salt" ]) [self noteTitled:title inFolderNamed:nil context:container.viewContext];
+  [self save:container.viewContext];
+  [self sync:container];
+  [self takeStoreOf:container];
+  XCTAssertNil(container.syncEngine, @"a store taken is mirrored no more");
+
+  // On the device alone: all there, and changed in each way there is.
+  container = [self containerOf:storeURL inTheCloud:NO];
+  XCTAssertNil(container.syncEngine);
+  XCTAssertNil(container.cloudContainer);
+  XCTAssertEqualObjects([self titlesOn:container], (@[ @"Bread", @"Milk", @"Salt" ]));
+  NSArray<NSManagedObject *> *notes = [self objectsOf:@"Note" in:container.viewContext sortedBy:@"title"];
+  [notes[0] setValue:@"Brown" forKey:@"body"];
+  [container.viewContext deleteObject:notes[1]];
+  [self noteTitled:@"Eggs" inFolderNamed:nil context:container.viewContext];
+  [self save:container.viewContext];
+  FCLPersistentCloudKitContainer *other = [self device];
+  XCTAssertEqualObjects([self titlesOn:other], (@[ @"Bread", @"Milk", @"Salt" ]), @"nothing is sent meanwhile");
+  [self takeStoreOf:container];
+
+  // Back: what was changed goes.
+  container = [self containerOf:storeURL inTheCloud:YES];
+  [self sync:container];
+  [self sync:other];
+  for (FCLPersistentCloudKitContainer *each in @[ container, other ]) {
+    XCTAssertEqualObjects([self titlesOn:each], (@[ @"Bread", @"Eggs", @"Salt" ]));
+    [each.viewContext reset];
+    XCTAssertEqualObjects([[self objectsOf:@"Note" in:each.viewContext sortedBy:@"title"].firstObject valueForKey:@"body"], @"Brown");
+  }
+  [self takeStoreOf:container];
+}
+
+- (void)testAStoreIsTakenWhileTheServerDoesNotAnswer
+{
+  dispatch_semaphore_t asked = dispatch_semaphore_create(0);
+  FCLTestSilentTransport *silent = [[FCLTestSilentTransport alloc] init];
+  silent.asked = ^{
+    dispatch_semaphore_signal(asked);
+  };
+  // (Who is signed in is known: it is the sync that asks.)
+  self.cloud.accountName = @"alice";
+  id<ODataTransport> before = self.cloud.transport;
+  self.cloud.transport = silent;
+  FCLPersistentCloudKitContainer *container = [self containerOf:[self temporaryURLNamed:@"silent.sqlite"] inTheCloud:YES];
+  XCTAssertEqual(dispatch_semaphore_wait(asked, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)), 0L, @"a sync asks the server");
+  NSDate *then = [NSDate date];
+  [self takeStoreOf:container];
+  XCTAssertTrue(-[then timeIntervalSinceNow] < 5, @"not kept waiting");
+  self.cloud.transport = before;
 }
 
 - (void)testAStoreIsEmptiedWhenItsUserSignsOut

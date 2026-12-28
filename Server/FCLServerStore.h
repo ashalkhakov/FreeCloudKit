@@ -18,14 +18,15 @@
 
 #pragma once
 #import <FreeCloudKit/FreeCloudKit.h>
+#import "FCLModelVersions.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
 @interface FCLServerStore : NSObject
-// The store at url (a file, made when first opened), of the compiled model
-// at modelURL (.momd: its current version, the others what an older store
-// may be of; .mom: that one), for the database of that scope.
-- (instancetype)initWithURL:(NSURL *)url modelURL:(NSURL *)modelURL scope:(FCLDatabaseScope)scope NS_DESIGNATED_INITIALIZER;
+// The store at url (a file, made when first opened), of an app's model (its
+// current version, the others what an older store may be of), for the
+// database of that scope.
+- (instancetype)initWithURL:(NSURL *)url versions:(FCLModelVersions *)versions scope:(FCLDatabaseScope)scope NS_DESIGNATED_INITIALIZER;
 - (instancetype)init FCL_UNAVAILABLE;
 @property (nonatomic, readonly) NSURL *URL;
 // How much the server keeps of each row in it (FCLServerModel.h's
@@ -40,12 +41,12 @@ NS_ASSUME_NONNULL_BEGIN
 // (from its metadata alone).
 - (BOOL)needsMigration;
 // The store brought to the current model, the one before kept beside it
-// (.old). Nothing to do: YES. A store of no version the compiled model
-// has: NO, with the error.
+// (.old). Nothing to do: YES. A store of no version there is: NO, with the
+// error.
 - (BOOL)migrate:(NSError **)error;
 // The store opened, migrated first when it has to be: a coordinator of the
-// current model with the store in it. nil, with the error, for no model
-// at modelURL, a store that cannot be migrated, or one that does not open.
+// current model with the store in it. nil, with the error, for no model,
+// a store that cannot be migrated, or one that does not open.
 - (nullable NSPersistentStoreCoordinator *)open:(NSError **)error;
 @end
 
@@ -63,21 +64,21 @@ NS_ASSUME_NONNULL_BEGIN
 // type: the store type (CDPostgreSQLStore, CDMySQLStore). url: the
 // connection URL. schema: the PostgreSQL schema, or MySQL database, the
 // store keeps to, made when first needed.
-- (instancetype)initWithType:(NSString *)type URL:(NSURL *)url schema:(nullable NSString *)schema modelURL:(NSURL *)modelURL
-                       scope:(FCLDatabaseScope)scope;
+- (instancetype)initWithType:(NSString *)type URL:(NSURL *)url schema:(nullable NSString *)schema
+                    versions:(FCLModelVersions *)versions scope:(FCLDatabaseScope)scope;
 @property (nonatomic, readonly, copy) NSString *type;
 @property (nonatomic, readonly, copy, nullable) NSString *schema;
 // Whether a coordinator here can open stores of that type: registered
 // already, or registered by its library (lib<type>), loaded now.
 + (BOOL)canOpenType:(NSString *)type;
 
-// A coordinator of that model with the store of that type, URL and schema
-// in it, the schema made and brought to the model as it is opened.
-// options: what the store is opened with besides. nil, with the error,
-// when the type cannot be opened here or the store does not open.
-+ (nullable NSPersistentStoreCoordinator *)coordinatorOfModel:(NSManagedObjectModel *)model type:(NSString *)type URL:(NSURL *)url
-                                                        schema:(nullable NSString *)schema options:(NSDictionary *)options
-                                                         error:(NSError **)error;
+// The store of that type, URL and schema added to a coordinator, for a
+// configuration of its model (nil: all of it), the schema made and brought
+// to the model as it is opened. options: what the store is opened with
+// besides. NO, with the error, when the type cannot be opened here or the
+// store does not open.
++ (BOOL)addStoreOfType:(NSString *)type URL:(NSURL *)url schema:(nullable NSString *)schema configuration:(nullable NSString *)configuration
+               options:(NSDictionary *)options toCoordinator:(NSPersistentStoreCoordinator *)coordinator error:(NSError **)error;
 @end
 
 NS_ASSUME_NONNULL_END

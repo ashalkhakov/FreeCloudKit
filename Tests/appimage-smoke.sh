@@ -17,7 +17,7 @@ for i in $(seq 1 60); do
 done
 out=$(mktemp)
 status=0
-timeout -k 15 300 xvfb-run -a "$image" --self-test http://127.0.0.1:18090/notes/admin/ -NSQuitAlwaysKeepsWindows NO >"$out" 2>&1 || status=$?
+timeout -k 15 300 xvfb-run -a "$image" --self-test http://127.0.0.1:18090/notes/admin/ -FCATestModel "$PWD/$model" -NSQuitAlwaysKeepsWindows NO >"$out" 2>&1 || status=$?
 cat "$out"
 grep -q "^self-test done" "$out" || { echo "FAIL the self-test did not finish"; status=1; }
 [ $status -eq 0 ] || { echo "the server's log:"; cat /tmp/server.log; }

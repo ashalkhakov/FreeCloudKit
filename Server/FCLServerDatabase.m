@@ -260,6 +260,7 @@ static NSDictionary *FCLSharingOf(ODataRequest *request, NSString *shareURL)
   // The owners' handlers, and the database's own operations, before
   // ODataSync's part, which keeps them.
   [FCLOwnedSetHandler serveOwnedSetsOfService:_service];
+  [self takeEveryVersionOfTheApp];
   FCLDatabaseOperations *operations = scope == FCLDatabaseScopePrivate ? [[FCLPrivateDatabaseOperations alloc] init] : [[FCLDatabaseOperations alloc] init];
   _operations = operations;
   [_service fcl_serveOperations:operations];
@@ -276,6 +277,17 @@ static NSDictionary *FCLSharingOf(ODataRequest *request, NSString *shareURL)
   return self;
 }
 
+// An app names its model's version in what it asks ($schemaversion), and a
+// service refuses any but its own. A container's schema only grows, so
+// what any version of the app sends is as this one has it; what a newer
+// one has besides is refused by its name.
+- (void)takeEveryVersionOfTheApp
+{
+  _service.upgradeBody = ^NSDictionary *(NSDictionary *body, NSString *version, NSEntityDescription *entity, ODataRequest *request, NSError **error) {
+    return body;
+  };
+}
+
 + (instancetype)databaseSharedOf:(FCLServerDatabase *)database serviceRoot:(NSURL *)serviceRoot
 {
   return database->_directory ? [[self alloc] initSharedOf:database serviceRoot:serviceRoot] : nil;
@@ -287,6 +299,7 @@ static NSDictionary *FCLSharingOf(ODataRequest *request, NSString *shareURL)
   if (!self) return nil;
   _scope = FCLDatabaseScopeShared;
   _service = [[ODataService alloc] initWithPersistentStoreCoordinator:database.service.coordinator serviceRoot:serviceRoot];
+  [self takeEveryVersionOfTheApp];
   _sharedOperations = [[FCLSharedDatabaseOperations alloc] init];
   [_service fcl_serveOperations:_sharedOperations];
   _histories = database.histories;

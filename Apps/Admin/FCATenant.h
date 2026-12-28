@@ -12,11 +12,11 @@
 // only by moving it, which the server does (-moveToStorageOfKind:...).
 
 #pragma once
-#import <CoreData/CoreData.h>
+#import "FCARow.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface FCATenant : NSManagedObject
+@interface FCATenant : NSManagedObject <FCARow>
 @property (nonatomic, copy, nullable) NSString *name;
 @property (nonatomic, copy, nullable) NSString *displayName;
 // The value of the server's tenant claim its users carry.
@@ -69,11 +69,6 @@ NS_ASSUME_NONNULL_BEGIN
                    location:(nullable NSString *)location
                      schema:(nullable NSString *)schema
                        then:(void (^)(NSNumber *_Nullable rows, NSError *_Nullable error))done;
-@end
-
-@interface NSManagedObjectModel (FCATenants)
-// The admin API's model, as the app reads it: the Tenant entity.
-+ (NSManagedObjectModel *)fca_adminModel;
 @end
 
 NS_ASSUME_NONNULL_END

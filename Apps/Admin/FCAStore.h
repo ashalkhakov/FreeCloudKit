@@ -8,8 +8,8 @@
 // sign-in, to try it out), or by OpenID Connect's device flow, as the
 // client the FCAClientID default names ("fcl-admin" when it names none): a
 // public client of the identity provider with the device flow on, whose
-// tokens the server accepts (its JWTAudience). Whoever signs in has to be
-// one of the server's Administrators.
+// tokens the server accepts (its JWTAudience). What whoever signs in finds
+// there is theirs to manage (FCAManager.h).
 
 #pragma once
 #import <CoreData/CoreData.h>
@@ -35,6 +35,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, readonly, strong, nullable) ODataSignIn *signIn;
 @property (nonatomic, readonly, copy, nullable) NSURL *root;
+// What an app is given as the address of the server's container of that
+// identifier; nil: for none.
+- (nullable NSString *)addressOfContainerNamed:(nullable NSString *)identifier;
 // The main thread's context.
 @property (nonatomic, readonly, strong) NSManagedObjectContext *context;
 // The context's changes sent to the server, and what it keeps otherwise
@@ -45,7 +48,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)save:(NSError **)error;
 // The context's changes dropped.
 - (void)revert;
-// Whether there is anything to save: a tenant added, changed or removed.
+// Whether there is anything to save: a tenant added, anything changed or
+// removed.
 // (Not the context's own answer, which stays YES once a tenant that was
 // never saved is removed.)
 @property (nonatomic, readonly) BOOL hasChanges;

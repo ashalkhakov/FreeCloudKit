@@ -8,9 +8,10 @@
 #
 #   . /usr/share/GNUstep/Makefiles/GNUstep.sh
 #   make              libFreeCloudKit, fcl-serve (Server/), the server a
-#                     container syncs with, and the examples (Examples/)
+#                     container syncs with, fcltool (Tools/), which deploys an
+#                     app's model to it, and the examples (Examples/)
 #   make install      libFreeCloudKit, <FreeCloudKit/...>, <CloudKit/CloudKit.h>
-#                     and fcl-serve
+#                     fcl-serve and fcltool
 #   make check        the tests (Tests/, GNUstep's XCTest)
 #
 
@@ -74,6 +75,8 @@ FreeCloudKit_OBJC_FILES = \
 	Source/FreeCloudKit/FCLSyncEngine.m \
 	Source/FreeCloudKit/FCLContainer.m \
 	Source/FreeCloudKit/FCLModel.m \
+	Source/FreeCloudKit/FCLSchema.m \
+	Source/FreeCloudKit/FCLContainerSchema.m \
 	Source/FreeCloudKit/FCLStoreMigration.m \
 	Source/FreeCloudKit/FCLStoreAccount.m \
 	Source/FreeCloudKit/FCLStoreEvents.m \
@@ -108,6 +111,7 @@ FreeCloudKit_HEADER_FILES = \
 	FCLSyncEngine.h \
 	FCLSyncEngineEvent.h \
 	FCLModel.h \
+	FCLSchema.h \
 	FCLPersistentCloudKitContainer.h \
 	FCLPersistentCloudKitContainerEventRequest.h \
 	FCLPersistentCloudKitContainerSharing.h
@@ -129,12 +133,13 @@ include $(GNUSTEP_MAKEFILES)/library.make
 FCL_CLOUDKIT_HEADERS = $(GNUSTEP_HEADERS)/CloudKit
 FCL_CORELOCATION_HEADERS = $(GNUSTEP_HEADERS)/CoreLocation
 
-# fcl-serve and the examples link the library just built (obj/); the
-# tenants' desktop app (Apps/Admin) is over ODataKit's libraries alone.
-# (FCL_SERVER_ONLY=yes: the library and the server, for the server's image:
+# fcl-serve, fcltool, the examples and the admin app (Apps/Admin) link the
+# library just built (obj/).
+# (FCL_SERVER_ONLY=yes: the library, the server and fcltool, for the server's image:
 # Docker/server.Dockerfile.)
 after-all::
 	$(MAKE) -C Server
+	$(MAKE) -C Tools
 ifneq ($(FCL_SERVER_ONLY),yes)
 	$(MAKE) -C Examples
 	$(MAKE) -C Apps/Admin
@@ -146,6 +151,7 @@ after-install::
 	$(MKDIRS) "$(FCL_CORELOCATION_HEADERS)"
 	$(INSTALL_DATA) Source/FreeCloudKit/gnustep/CoreLocation/CoreLocation.h "$(FCL_CORELOCATION_HEADERS)/CoreLocation.h"
 	$(MAKE) -C Server install
+	$(MAKE) -C Tools install
 ifneq ($(FCL_SERVER_ONLY),yes)
 	$(MAKE) -C Apps/Admin install
 endif
@@ -156,10 +162,12 @@ after-uninstall::
 	rm -f "$(FCL_CORELOCATION_HEADERS)/CoreLocation.h"
 	-rmdir "$(FCL_CORELOCATION_HEADERS)" 2>/dev/null
 	$(MAKE) -C Server uninstall
+	$(MAKE) -C Tools uninstall
 	$(MAKE) -C Apps/Admin uninstall
 
 after-clean::
 	$(MAKE) -C Server clean
+	$(MAKE) -C Tools clean
 	$(MAKE) -C Examples clean
 	$(MAKE) -C Apps/Admin clean
 	$(MAKE) -C Tests clean

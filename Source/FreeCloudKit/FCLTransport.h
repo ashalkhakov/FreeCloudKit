@@ -24,4 +24,16 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)init FCL_UNAVAILABLE;
 @end
 
+// A transport whose owner may be done with it while a request is under
+// way: a store taken from its container does not wait for a server that
+// may never answer.
+@interface FCLEndingTransport : NSObject <ODataTransport>
+// Hands each request on to that transport (nil: the network).
+- (instancetype)initWithTransport:(nullable id<ODataTransport>)transport NS_DESIGNATED_INITIALIZER;
+- (instancetype)init FCL_UNAVAILABLE;
+// Every request under way is answered at once, as cancelled, and so is
+// each one after. What comes of them later is dropped.
+- (void)end;
+@end
+
 NS_ASSUME_NONNULL_END

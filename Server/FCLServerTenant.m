@@ -3,23 +3,16 @@
 
 #import "FCLServerTenant.h"
 
-// How long a store that did not open is left alone before it is tried
-// again: a database server that is down is not asked by every request.
-static const NSTimeInterval FCLServerTenantRetryInterval = 5;
-
 @implementation FCLServerTenant {
-  __weak id<FCLTenantDatabaseMaking> _maker;
-  NSMutableDictionary<NSNumber *, FCLServerDatabase *> *_databases;
-  NSMutableDictionary<NSNumber *, NSError *> *_failures;
-  NSMutableDictionary<NSNumber *, NSDate *> *_failed;
-  FCLPushHub *_hub;
-  NSCondition *_requests;
-  NSUInteger _underWay;
+  __weak FCLContainerRegistry *_registry;
+  // Under @synchronized (self): by identifier, the one the server was
+  // started with by none.
+  NSMutableDictionary<NSString *, FCLServerContainer *> *_containers;
   BOOL _closed;
 }
 
 - (instancetype)initWithName:(NSString *)name group:(NSString *)group enabled:(BOOL)enabled storage:(FCLStorage *)storage
-                       maker:(id<FCLTenantDatabaseMaking>)maker
+                  containers:(FCLContainerRegistry *)containers
 {
   self = [super init];
   if (!self) return nil;
@@ -27,11 +20,8 @@ static const NSTimeInterval FCLServerTenantRetryInterval = 5;
   _group = [group copy];
   _enabled = enabled;
   _storage = storage;
-  _maker = maker;
-  _databases = [NSMutableDictionary dictionary];
-  _failures = [NSMutableDictionary dictionary];
-  _failed = [NSMutableDictionary dictionary];
-  _requests = [[NSCondition alloc] init];
+  _registry = containers;
+  _containers = [NSMutableDictionary dictionary];
   return self;
 }
 
@@ -44,99 +34,78 @@ static const NSTimeInterval FCLServerTenantRetryInterval = 5;
   return NO;
 }
 
-- (FCLServerDatabase *)databaseWithScope:(FCLDatabaseScope)scope error:(NSError **)error
+- (FCLServerContainer *)containerNamed:(NSString *)identifier
 {
+  NSString *key = identifier ?: @"";
   @synchronized(self) {
-    FCLServerDatabase *database = _databases[@(scope)];
-    if (database) return database;
-    NSDate *failed = _failed[@(scope)];
-    if (failed && -failed.timeIntervalSinceNow < FCLServerTenantRetryInterval) {
-      if (error) *error = _failures[@(scope)];
-      return nil;
-    }
-    id<FCLTenantDatabaseMaking> maker = _maker;
-    NSError *failure = nil;
-    if (scope == FCLDatabaseScopeShared) {
-      // Over the private one's store, opened for it when it was not.
-      FCLServerDatabase *private = [self databaseWithScope:FCLDatabaseScopePrivate error:&failure];
-      database = private ? [maker databaseSharedOf:private tenantNamed:_name error:&failure] : nil;
-    } else {
-      FCLServerStore *store = [maker storeOfTenantNamed:_name scope:scope storage:_storage error:&failure];
-      database = store ? [maker databaseOfTenantNamed:_name scope:scope store:store error:&failure] : nil;
-    }
-    if (!database) {
-      failure = failure ?: [NSError errorWithDomain:HSErrorDomain code:503 userInfo:@{ NSLocalizedDescriptionKey: @"the server is stopping" }];
-      _failures[@(scope)] = failure;
-      _failed[@(scope)] = [NSDate date];
-      if (error) *error = failure;
-      return nil;
-    }
-    [_failures removeObjectForKey:@(scope)];
-    [_failed removeObjectForKey:@(scope)];
-    _databases[@(scope)] = database;
-    if (!_hub) _hub = [maker pushHubOfDatabases:self];
-    [database joinPushHub:_hub];
-    return database;
+    if (_closed) return nil;
+    if (_containers[key]) return _containers[key];
+  }
+  // Asked with nothing locked: the register may be telling this tenant, as
+  // it answers, of a container that changed.
+  FCLServerContainer *made = [_registry containerNamed:identifier ofTenantNamed:_name storage:_storage];
+  if (!made) return nil;
+  @synchronized(self) {
+    if (_closed) return nil;
+    if (!_containers[key]) _containers[key] = made;
+    return _containers[key];
   }
 }
 
-- (BOOL)beginRequest
+- (NSArray<FCLServerContainer *> *)containers
 {
-  [_requests lock];
-  BOOL begun = !_closed;
-  if (begun) _underWay++;
-  [_requests unlock];
-  return begun;
-}
-
-- (void)endRequest
-{
-  [_requests lock];
-  if (_underWay) _underWay--;
-  [_requests broadcast];
-  [_requests unlock];
-}
-
-- (void)closePushHub
-{
-  FCLPushHub *hub;
   @synchronized(self) {
-    hub = _hub;
+    return _containers.allValues;
   }
-  [hub close];
+}
+
+- (NSArray<FCLServerContainer *> *)takeContainersPassing:(BOOL (^)(FCLServerContainer *))test
+{
+  NSMutableArray<FCLServerContainer *> *taken = [NSMutableArray array];
+  @synchronized(self) {
+    for (NSString *key in _containers.allKeys) {
+      if (!test(_containers[key])) continue;
+      [taken addObject:_containers[key]];
+      [_containers removeObjectForKey:key];
+    }
+  }
+  return taken;
+}
+
+- (void)closePushHubs
+{
+  for (FCLServerContainer *each in self.containers) [each closePushHub];
 }
 
 - (BOOL)closeAndWait:(NSTimeInterval)seconds
 {
   NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
-  [_requests lock];
-  _closed = YES;
-  [_requests unlock];
-  [self closePushHub];
-  [_requests lock];
-  while (_underWay && [_requests waitUntilDate:until]) {
+  NSArray<FCLServerContainer *> *containers;
+  @synchronized(self) {
+    _closed = YES;
+    containers = _containers.allValues;
   }
-  BOOL ended = _underWay == 0;
-  [_requests unlock];
+  BOOL ended = YES;
+  for (FCLServerContainer *each in containers) ended = [each closeAndWait:MAX(until.timeIntervalSinceNow, 0)] && ended;
   return ended;
 }
 
 - (NSDictionary<NSString *, id> *)check
 {
-  NSMutableDictionary *found = [NSMutableDictionary dictionary];
-  BOOL ready = YES;
-  for (NSNumber *each in @[ @(FCLDatabaseScopePrivate), @(FCLDatabaseScopePublic) ]) {
-    @synchronized(self) {
-      // Asked for now, whatever failed a moment ago.
-      [_failed removeObjectForKey:each];
+  NSArray<FCLServerContainer *> *all = [_registry containersOfTenantNamed:_name storage:_storage];
+  if (!all.count) return @{ @"Ready": @YES, @"Private": @"no container is on the server yet", @"Public": @"no container is on the server yet" };
+  NSMutableDictionary<NSString *, NSMutableArray<NSString *> *> *found = [NSMutableDictionary dictionary];
+  for (FCLServerContainer *listed in all) {
+    // (Its stores are opened once, by the one that is served.)
+    FCLServerContainer *container = [self containerNamed:listed.identifier] ?: listed;
+    NSDictionary<NSString *, NSString *> *problems = [container problems];
+    for (NSString *database in problems) {
+      if (!found[database]) found[database] = [NSMutableArray array];
+      [found[database] addObject:container.identifier ? [NSString stringWithFormat:@"%@: %@", container.identifier, problems[database]] : problems[database]];
     }
-    NSError *error = nil;
-    BOOL opened = [self databaseWithScope:each.integerValue error:&error] != nil;
-    ready = ready && opened;
-    found[each.integerValue == FCLDatabaseScopePrivate ? @"Private" : @"Public"] = opened ? @"ready" : (error.localizedDescription ?: @"not ready");
   }
-  found[@"Ready"] = @(ready);
-  return found;
+  return @{ @"Ready": @(found.count == 0), @"Private": [found[@"private"] componentsJoinedByString:@"; "] ?: @"ready",
+            @"Public": [found[@"public"] componentsJoinedByString:@"; "] ?: @"ready" };
 }
 
 @end
